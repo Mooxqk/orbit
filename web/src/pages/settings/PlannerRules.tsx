@@ -3,6 +3,7 @@ import type { PlannerRules } from "../../lib/types";
 import { act, put, QUEUED, toast } from "../../lib/api";
 import { useApi } from "../../lib/useApi";
 import { Field, PageHead, Seg, Spinner, Toggle } from "../../components/ui";
+import { useStore } from "../../lib/store";
 
 const DAYS = [1, 2, 3, 4, 5, 6, 0];
 const DAY_LABEL = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
@@ -145,6 +146,7 @@ function RulesForm({ initial, defaults, auto }: { initial: PlannerRules; default
           </p>
         </div>
       </div>
+      <SubjectRulesCard rules={r} onChange={(subjectRules) => setR({ ...r, subjectRules })} />
       <div className="card">
         <div className="card-title">Blöcke</div>
         <div className="stack" style={{ gap: 12 }}>
@@ -173,7 +175,7 @@ function RulesForm({ initial, defaults, auto }: { initial: PlannerRules; default
             <Toggle checked={autoReplan} onChange={setAuto} />
           </div>
           <button className="btn primary block" onClick={async () => {
-              const res = await act(() => put<{ replanned?: boolean }>("/plan/rules", { ...r, autoReplan }));
+              const res = await act(() => put<{ replanned?: boolean }>("/plan/rules", { ...r, subjectRules: cleanSubjectRules(r.subjectRules), autoReplan }));
               if (res && (res as unknown) !== QUEUED) toast(res.replanned ? "Gespeichert, der Lernplan ist angepasst." : "Gespeichert. Der nächste Lernplan richtet sich danach.");
             }}>
             Speichern
@@ -182,6 +184,69 @@ function RulesForm({ initial, defaults, auto }: { initial: PlannerRules; default
             Standardwerte
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** Unvollständige Zeiträume (leer oder nur halb ausgefüllt) weglassen, bevor gespeichert wird */
+function cleanSubjectRules(rules: PlannerRules["subjectRules"]) {
+  const out: Record<string, { only: Range[]; skip: Range[]; reviewOnly: boolean }> = {};
+  for (const [id, rule] of Object.entries(rules ?? {})) {
+    const full = (x: Range) => Boolean(x.from && x.to);
+    out[id] = { only: rule.only.filter(full), skip: rule.skip.filter(full), reviewOnly: rule.reviewOnly };
+  }
+  return out;
+}
+
+type Range = { from: string; to: string };
+type SubjRule = { only: Range[]; skip: Range[]; reviewOnly: boolean };
+
+/** Zeitregeln pro Fach: nur in bestimmten Zeiträumen planen, Zeiträume sperren, nur Wiederholung */
+function SubjectRulesCard({ rules, onChange }: { rules: PlannerRules; onChange: (next: Record<string, SubjRule>) => void }) {
+  const { subjects } = useStore();
+  const all = rules.subjectRules ?? {};
+  const update = (id: number, patch: Partial<SubjRule>) => {
+    const cur: SubjRule = all[String(id)] ?? { only: [], skip: [], reviewOnly: false };
+    onChange({ ...all, [String(id)]: { ...cur, ...patch } });
+  };
+  const ranges = (id: number, key: "only" | "skip") => (all[String(id)]?.[key] ?? []) as Range[];
+  const setRanges = (id: number, key: "only" | "skip", list: Range[]) => update(id, { [key]: list } as Partial<SubjRule>);
+  return (
+    <div className="card">
+      <div className="card-title">Zeitregeln pro Fach</div>
+      <p className="small muted" style={{ margin: "0 0 12px" }}>
+        „Nur in“: Das Fach wird nur an diesen Tagen geplant. Mehrere Zeiträume sind möglich, z. B. Ferien und die letzten zwei Wochen vor der Klausur. „Sperren“: An diesen Tagen wird das Fach nicht geplant.
+      </p>
+      <div className="stack" style={{ gap: 16 }}>
+        {subjects.map((s) => {
+          const rule = all[String(s.id)];
+          return (
+            <div key={s.id} className="stack" style={{ gap: 8, borderTop: "1px solid var(--line, #2a2a2a)", paddingTop: 10 }}>
+              <div className="hstack between">
+                <strong>{s.code}</strong>
+                <span>
+                  Nur wiederholen
+                  <Toggle checked={Boolean(rule?.reviewOnly)} onChange={(v) => update(s.id, { reviewOnly: v })} label={`${s.code} nur wiederholen`} />
+                </span>
+              </div>
+              {(["only", "skip"] as const).map((key) => (
+                <div key={key} className="stack" style={{ gap: 6 }}>
+                  <span className="small muted">{key === "only" ? "Nur in diesen Zeiträumen" : "Gesperrte Zeiträume"}</span>
+                  {ranges(s.id, key).map((rg, i) => (
+                    <div key={i} className="hstack" style={{ flexWrap: "nowrap" }}>
+                      <input className="input" type="date" aria-label="Von" value={rg.from} onChange={(e) => setRanges(s.id, key, ranges(s.id, key).map((x, j) => (j === i ? { ...x, from: e.target.value } : x)))} />
+                      <input className="input" type="date" aria-label="Bis" value={rg.to} onChange={(e) => setRanges(s.id, key, ranges(s.id, key).map((x, j) => (j === i ? { ...x, to: e.target.value } : x)))} />
+                      <button className="btn ghost small" aria-label="Zeitraum entfernen" onClick={() => setRanges(s.id, key, ranges(s.id, key).filter((_, j) => j !== i))}>✕</button>
+                    </div>
+                  ))}
+                  <button className="btn ghost small" onClick={() => setRanges(s.id, key, [...ranges(s.id, key), { from: "", to: "" }])}>+ Zeitraum</button>
+                </div>
+              ))}
+            </div>
+          );
+        })}
+        <p className="tiny muted" style={{ margin: 0 }}>Leere Zeiträume werden ignoriert. Änderungen gelten nach „Speichern“ oben.</p>
       </div>
     </div>
   );

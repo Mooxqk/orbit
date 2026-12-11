@@ -38,6 +38,22 @@ export interface PlannerRules {
   focusDays: number;
   /** Faktor auf alle Zeitschätzungen der Themen (1,5 = 50 % mehr Zeit) */
   effortFactor: number;
+  /**
+   * Zeitregeln pro Fach (Schlüssel = Fach-ID): nur an bestimmten Tagen planen (only), bestimmte Tage
+   * sperren (skip), oder nur Wiederholungen statt neuem Stoff (reviewOnly).
+   */
+  subjectRules: Record<string, SubjectRule>;
+}
+
+export interface DayRange {
+  from: string; // JJJJ-MM-TT
+  to: string;
+}
+
+export interface SubjectRule {
+  only: DayRange[];
+  skip: DayRange[];
+  reviewOnly: boolean;
 }
 
 /** Fenster und Länge der Mittagspause (Minuten seit Mitternacht) */
@@ -70,6 +86,7 @@ export const DEFAULT_RULES: PlannerRules = {
   learnDoneDays: 14,
   focusDays: 7,
   effortFactor: 1.5,
+  subjectRules: {},
 };
 
 export interface PlannerExam {
@@ -276,10 +293,20 @@ export function planStudy(input: PlannerInput): PlanResult {
   }
   /** Tag ist Fokustag eines anderen Fachs */
   const focusedElsewhere = (sid: number, day: string) => focusOf.has(day) && focusOf.get(day) !== sid;
+  /** Darf das Fach an diesem Tag geplant werden (Zeitregeln pro Fach) */
+  const allowed = (sid: number, day: string) => {
+    const r = rules.subjectRules?.[String(sid)];
+    if (!r) return true;
+    const inRange = (list: DayRange[]) => list.some((x) => day >= x.from && day <= x.to);
+    if ((r.skip ?? []).length && inRange(r.skip)) return false;
+    if ((r.only ?? []).length && !inRange(r.only)) return false;
+    return true;
+  };
+  const reviewOnly = (sid: number) => Boolean(rules.subjectRules?.[String(sid)]?.reviewOnly);
 
   const queues = new Map<number, WorkItem[]>();
   // Reste bis 10 Minuten gelten als erledigt (Schätzungen sind nie so genau)
-  const sortedTopics = [...input.topics].filter((t) => t.remainingMinutes > 10 && examBySubject.has(t.subjectId)).sort((a, b) => a.position - b.position);
+  const sortedTopics = [...input.topics].filter((t) => t.remainingMinutes > 10 && examBySubject.has(t.subjectId) && !reviewOnly(t.subjectId)).sort((a, b) => a.position - b.position);
   for (const t of sortedTopics) {
     const q = queues.get(t.subjectId) ?? [];
     q.push({ topicId: t.id, subjectId: t.subjectId, title: t.title, minutes: t.remainingMinutes });
@@ -311,7 +338,7 @@ export function planStudy(input: PlannerInput): PlanResult {
     for (let i = fromIdx; i < queueSlots.length; i++) {
       const s = queueSlots[i];
       if (s.end > dl) break;
-      if (focusedElsewhere(sid, s.day)) continue;
+      if (focusedElsewhere(sid, s.day) || !allowed(sid, s.day)) continue;
       byDay.set(s.day, (byDay.get(s.day) ?? 0) + minutesOf(s));
     }
     let sum = 0;
@@ -355,7 +382,7 @@ export function planStudy(input: PlannerInput): PlanResult {
       const dl = learnDeadline.get(sid)!;
       let goal = addDays(dl, -SPREAD_BUFFER_DAYS);
       if (!firstDay || ymd(goal) <= firstDay) goal = dl;
-      const days = [...new Set(slots.filter((x) => x.end <= goal && !focusedElsewhere(sid, x.day)).map((x) => x.day))];
+      const days = [...new Set(slots.filter((x) => x.end <= goal && !focusedElsewhere(sid, x.day) && allowed(sid, x.day)).map((x) => x.day))];
       paceIndex.set(sid, new Map(days.map((d, i) => [d, (i + 1) / days.length])));
     }
   }
@@ -398,7 +425,7 @@ export function planStudy(input: PlannerInput): PlanResult {
     const othersBehind = () =>
       [...queues.entries()].some(([sid, q]) => sid !== focus && q.length > 0 && slot.end <= learnDeadline.get(sid)! && q.reduce((x, w) => x + w.minutes, 0) / Math.max(1, remainingCapacity(sid, i)) > 1);
     const prepCap = (sid: number) => (focus === sid && !othersBehind() ? Math.max(rules.reviewBlocksPerDay, dayCap(slot.day)) : rules.reviewBlocksPerDay);
-    const prepSubjects = (prepDays.get(slot.day) ?? []).filter((sid) => !focusedElsewhere(sid, slot.day) && (info.prep.get(sid) ?? 0) < prepCap(sid));
+    const prepSubjects = (prepDays.get(slot.day) ?? []).filter((sid) => !focusedElsewhere(sid, slot.day) && allowed(sid, slot.day) && (info.prep.get(sid) ?? 0) < prepCap(sid));
     if (prepSubjects.length > 0) {
       prepSubjects.sort((a, b) => examBySubject.get(a)!.startsAt.getTime() - examBySubject.get(b)!.startsAt.getTime());
       const sid = prepSubjects[0];
@@ -410,7 +437,7 @@ export function planStudy(input: PlannerInput): PlanResult {
     }
 
     // 2) Fällige Kurzwiederholungen (Spaced Repetition), höchstens eine pro Fenster
-    const dueReviewIdx = reviews.findIndex((r) => r.notBefore <= slot.start && learnDeadline.get(r.subjectId)! >= slot.end && !focusedElsewhere(r.subjectId, slot.day));
+    const dueReviewIdx = reviews.findIndex((r) => r.notBefore <= slot.start && learnDeadline.get(r.subjectId)! >= slot.end && !focusedElsewhere(r.subjectId, slot.day) && allowed(r.subjectId, slot.day));
     if (dueReviewIdx >= 0) {
       const r = reviews.splice(dueReviewIdx, 1)[0];
       const e = examBySubject.get(r.subjectId);
@@ -423,7 +450,7 @@ export function planStudy(input: PlannerInput): PlanResult {
       const practice = [...examBySubject.values()]
         .filter((e) => {
           const sid = e.subjectId;
-          if ((queues.get(sid)?.length ?? 0) > 0 || rules.practiceDays <= 0 || focusedElsewhere(sid, slot.day)) return false;
+          if ((queues.get(sid)?.length ?? 0) > 0 || rules.practiceDays <= 0 || focusedElsewhere(sid, slot.day) || !allowed(sid, slot.day)) return false;
           if (slot.end > learnDeadline.get(sid)! || slot.start < addDays(startOfDay(e.startsAt), -rules.practiceDays)) return false;
           // für die nächste Klausur bis zu reviewBlocksPerDay am Tag, für spätere höchstens einer
           const next = exams.find((x) => x.startsAt > slot.start);
@@ -438,7 +465,7 @@ export function planStudy(input: PlannerInput): PlanResult {
     };
 
     // 3) Lernstoff nach Dringlichkeit
-    const candidates = [...queues.entries()].filter(([sid, q]) => q.length > 0 && slot.end <= learnDeadline.get(sid)!);
+    const candidates = [...queues.entries()].filter(([sid, q]) => q.length > 0 && slot.end <= learnDeadline.get(sid)! && allowed(sid, slot.day));
     if (candidates.length === 0) {
       tryPractice();
       continue;

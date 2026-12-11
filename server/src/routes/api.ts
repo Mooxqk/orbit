@@ -447,6 +447,7 @@ export function apiRoutes(db: Db) {
   // Lernplan
   api.get("/plan/rules", (c) => c.json({ rules: study.getRules(db), defaults: DEFAULT_RULES, autoReplan: db.getSetting<boolean>("planner.autoReplan", true) }));
   api.put("/plan/rules", async (c) => {
+    const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Datum im Format JJJJ-MM-TT");
     const r = await body(
       c,
       z.object({
@@ -471,6 +472,16 @@ export function apiRoutes(db: Db) {
         learnDoneDays: z.number().int().min(0).max(60).optional(),
         focusDays: z.number().int().min(0).max(30).optional(),
         effortFactor: z.number().min(0.5).max(3).optional(),
+        subjectRules: z
+          .record(
+            z.string().regex(/^\d+$/),
+            z.object({
+              only: z.array(z.object({ from: day, to: day })).max(10),
+              skip: z.array(z.object({ from: day, to: day })).max(10),
+              reviewOnly: z.boolean(),
+            }),
+          )
+          .optional(),
         autoReplan: z.boolean().optional(),
       }),
     );

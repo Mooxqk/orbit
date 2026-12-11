@@ -349,6 +349,7 @@ export interface PlannerRules {
   learnDoneDays: number;
   focusDays: number;
   effortFactor: number;
+  subjectRules?: Record<string, { only: { from: string; to: string }[]; skip: { from: string; to: string }[]; reviewOnly: boolean }>;
 }
 
 export interface NotifySettings {
