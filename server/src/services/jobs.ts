@@ -1,0 +1,201 @@
+import { isIdle } from "./presence.js";
+import { Cron } from "croner";
+import type { Db } from "../db.js";
+import { config } from "../config.js";
+import { addDays, hm, startOfDay, ymd } from "../lib/time.js";
+import { buildBriefing, pushText, saveBriefing } from "./briefing.js";
+import { inQuietHours, sendPush } from "./push.js";
+import { refreshMensa } from "./mensa.js";
+import { getWeather } from "./weather.js";
+import { scanIlias } from "./ilias.js";
+import { applyPlan, markMissed, NIGHTLY_AT, StudyBlock } from "./study.js";
+import { runningEntry } from "./timetracking.js";
+import { Task } from "./tasks.js";
+import { upcomingExams } from "./subjects.js";
+import { notionConfigured, syncNotion } from "./notion.js";
+import { buildWeekReview, reviewPushText } from "./review.js";
+import { makeBackup } from "./backup.js";
+
+export interface NotifySettings {
+  morningTime: string | null;
+  weekendMorningTime: string | null;
+  eveningTime: string | null;
+  blockReminderMin: number | null;
+  taskReminders: boolean;
+  timerNagHours: number | null;
+  mensaReminderTime: string | null;
+  /** Sonntags: Wochenrückblick als Mitteilung. */
+  weeklyReviewTime: string | null;
+}
+
+export const DEFAULT_NOTIFY: NotifySettings = {
+  morningTime: "07:00",
+  weekendMorningTime: "09:30",
+  eveningTime: "21:00",
+  blockReminderMin: 10,
+  taskReminders: true,
+  timerNagHours: 3,
+  mensaReminderTime: null,
+  weeklyReviewTime: "19:00",
+};
+
+export function notifySettings(db: Db): NotifySettings {
+  return { ...DEFAULT_NOTIFY, ...db.getSetting<Partial<NotifySettings>>("notify", {}) };
+}
+
+function once(db: Db, key: string, value: string): boolean {
+  const k = `jobs.${key}`;
+  if (db.getSetting<string | null>(k, null) === value) return false;
+  db.setSetting(k, value);
+  return true;
+}
+
+async function safe(name: string, fn: () => Promise<unknown> | unknown) {
+  try {
+    await fn();
+  } catch (e) {
+    console.warn(`[jobs] ${name}:`, (e as Error).message);
+  }
+}
+
+export async function runBriefing(db: Db, kind: "morning" | "evening", now = new Date(), push = true) {
+  const b = await buildBriefing(db, kind, now);
+  saveBriefing(db, b);
+  if (push) {
+    const t = pushText(b);
+    const badge = b.tasks.filter((x) => x.bucket === "ueberfaellig" || x.bucket === "heute").length;
+    await sendPush(db, { title: t.title, body: t.body, url: "/", tag: `briefing-${kind}`, badge }, { force: true });
+  }
+  return b;
+}
+
+/** Wird jede Minute aufgerufen. */
+export async function tick(db: Db, now = new Date()) {
+  const s = notifySettings(db);
+  const today = ymd(now);
+  const time = hm(now);
+  const weekend = now.getDay() === 0 || now.getDay() === 6;
+
+  const morning = weekend ? s.weekendMorningTime : s.morningTime;
+  if (morning && time >= morning && time < "12:00" && once(db, "morning", today)) {
+    await safe("Morgenbriefing", () => runBriefing(db, "morning", now));
+  }
+  if (s.eveningTime && time >= s.eveningTime && once(db, "evening", today)) {
+    // Seit Tagen nicht in Orbit (Urlaub, krank): abends nicht nachbohren, das Morgenbriefing reicht
+    await safe("Abendbriefing", () => runBriefing(db, "evening", now, !isIdle(db, now)));
+  }
+
+  // Erinnerung vor Lernblöcken
+  if (s.blockReminderMin) {
+    const soon = new Date(now.getTime() + s.blockReminderMin * 60_000).toISOString();
+    const blocks = db.all<StudyBlock>("SELECT * FROM study_blocks WHERE status = 'planned' AND reminded = 0 AND start_at > ? AND start_at <= ?", now.toISOString(), soon);
+    for (const b of blocks) {
+      db.run("UPDATE study_blocks SET reminded = 1 WHERE id = ?", b.id);
+      await safe("Block-Erinnerung", () =>
+        sendPush(db, { title: `Um ${hm(new Date(b.start_at))}: Lernblock`, body: `${b.title} (bis ${hm(new Date(b.end_at))}). Tippe, um den Timer zu starten.`, url: `/?block=${b.id}`, tag: `block-${b.id}` }),
+      );
+    }
+  }
+
+  // Deadline-Erinnerungen
+  if (s.taskReminders) {
+    const tasks = db.all<Task>("SELECT * FROM tasks WHERE done_at IS NULL AND due_at IS NOT NULL AND due_at > ? AND due_at <= ?", now.toISOString(), addDays(now, 2).toISOString());
+    for (const t of tasks) {
+      const due = new Date(t.due_at!);
+      const sent = new Set(t.reminders_sent.split(",").filter(Boolean));
+      let key: string | null = null;
+      let body = "";
+      if (t.all_day) {
+        if (ymd(due) === ymd(addDays(now, 1)) && time >= "18:00" && !sent.has("1d")) {
+          key = "1d";
+          body = `Morgen fällig: ${t.title}`;
+        }
+      } else {
+        const h = (due.getTime() - now.getTime()) / 3_600_000;
+        if (h <= 2 && !sent.has("2h")) {
+          key = "2h";
+          body = `Um ${hm(due)} fällig: ${t.title}`;
+        } else if (h <= 24 && !sent.has("24h") && !sent.has("2h")) {
+          key = "24h";
+          body = `Fällig ${ymd(due) === today ? "heute" : "morgen"} um ${hm(due)}: ${t.title}`;
+        }
+      }
+      if (key) {
+        sent.add(key);
+        db.run("UPDATE tasks SET reminders_sent = ? WHERE id = ?", [...sent].join(","), t.id);
+        await safe("Aufgaben-Erinnerung", () => sendPush(db, { title: "Deadline", body, url: "/aufgaben", tag: `task-${t.id}` }));
+      }
+    }
+  }
+
+  // Timer: Pomodoro-Ende und vergessene Timer
+  const run = runningEntry(db);
+  if (run) {
+    const mins = (now.getTime() - new Date(run.start_at).getTime()) / 60_000;
+    if (run.pomodoro > 0 && mins >= run.pomodoro && run.nag_sent === 0) {
+      db.run("UPDATE time_entries SET nag_sent = 1 WHERE id = ?", run.id);
+      await safe("Pomodoro", () => sendPush(db, { title: "Pause!", body: `${run.pomodoro} Minuten geschafft. Zeit für eine kurze Pause.`, url: "/zeit", tag: "pomodoro" }, { force: true }));
+    }
+    if (s.timerNagHours && mins >= s.timerNagHours * 60 && run.nag_sent < 2) {
+      db.run("UPDATE time_entries SET nag_sent = 2 WHERE id = ?", run.id);
+      await safe("Timer-Hinweis", () => sendPush(db, { title: "Timer läuft noch", body: `Der Timer läuft seit ${Math.floor(mins / 60)} Stunden. Vergessen zu stoppen?`, url: "/zeit", tag: "timer-nag" }, { force: true }));
+    }
+  }
+
+  if (s.mensaReminderTime && !weekend && time >= s.mensaReminderTime && once(db, "mensaReminder", today)) {
+    await safe("Mensa-Erinnerung", async () => {
+      const b = await buildBriefing(db, "morning", now);
+      if (b.mensa?.recommendation) await sendPush(db, { title: "Mensa", body: `${b.mensa.recommendation.title} (${b.mensa.recommendation.line})`, url: "/mensa", tag: "mensa" });
+    });
+  }
+
+  if (s.weeklyReviewTime && now.getDay() === 0 && time >= s.weeklyReviewTime && once(db, "weeklyReview", today)) {
+    await safe("Wochenrückblick", async () => {
+      const r = buildWeekReview(db, now, now);
+      // Woche ohne Lernzeit und ohne Orbit (Ferien): keine „0 h“-Mitteilung
+      if (r.totalMinutes === 0 && isIdle(db, now)) return;
+      const t = reviewPushText(r);
+      await sendPush(db, { title: t.title, body: t.body, url: `/rueckblick?woche=${r.weekStart}`, tag: "review" });
+    });
+  }
+
+  // Jede Nacht eine Sicherung der Datenbank (backups/ neben der Datenbank, 14 Tage)
+  if (time >= "03:30" && db.file !== ":memory:" && once(db, "backup", today)) {
+    await safe("Sicherung", () => makeBackup(db, db.file, now));
+  }
+
+  // Nachts: verpasste Blöcke markieren und neu planen
+  if (time >= NIGHTLY_AT && once(db, "nightly", today)) {
+    await safe("Nachtlauf", async () => {
+      const missed = markMissed(db, now);
+      const auto = db.getSetting<boolean>("planner.autoReplan", true);
+      if (auto && upcomingExams(db, now).length > 0 && db.getSetting("planner.lastApplied", null)) {
+        const r = await applyPlan(db, now);
+        if (missed > 0 && !inQuietHours(db, now)) {
+          await sendPush(db, { title: "Lernplan angepasst", body: `${missed} verpasste Blöcke neu eingeplant. ${r.plan.unplaced.length ? "Achtung: nicht alles passt mehr." : "Der Plan geht noch auf."}`, url: "/lernen" });
+        }
+      }
+    });
+  }
+}
+
+export function startJobs(db: Db) {
+  if (config.disableJobs) return [];
+  // Erste Sicherung gleich beim ersten Start, nicht erst in der Nacht
+  if (db.file !== ":memory:" && !db.getSetting("backup.last", null)) void safe("Sicherung", () => makeBackup(db, db.file));
+  const opts = { timezone: config.timezone, protect: true };
+  const jobs = [
+    new Cron("* * * * *", opts, () => safe("tick", () => tick(db))),
+    new Cron("15 6,10 * * 1-5", opts, () => safe("Mensa", () => refreshMensa(db))),
+    new Cron("*/30 * * * *", opts, () => safe("Wetter", () => getWeather(db, 25))),
+    new Cron("*/15 * * * *", opts, () => safe("ILIAS", () => config.iliasDir && scanIlias(db))),
+    new Cron("*/10 * * * *", opts, () => safe("Notion", () => notionConfigured() && syncNotion(db))),
+  ];
+  // Beim Start einmal Daten holen
+  void safe("Start-Mensa", () => refreshMensa(db));
+  void safe("Start-Wetter", () => getWeather(db, 25));
+  if (config.iliasDir) void safe("Start-ILIAS", () => scanIlias(db));
+  if (notionConfigured()) void safe("Start-Notion", () => syncNotion(db));
+  void startOfDay;
+  return jobs;
+}

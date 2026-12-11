@@ -1,0 +1,6 @@
+# HTTPS für Orbit auf einem Server im Internet (z. B. Azure), ohne Cloudflare.
+# Caddy holt das Zertifikat selbst bei Let's Encrypt. ORBIT_DOMAIN kommt aus der .env.
+{$ORBIT_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy orbit:8080
+}

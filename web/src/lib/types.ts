@@ -1,0 +1,512 @@
+// Spiegel der Server-Antworten (vereinfacht)
+
+export interface Subject {
+  id: number;
+  code: string;
+  name: string;
+  color: string;
+  ects: number | null;
+  ilias_match: string | null;
+  archived: number;
+  position: number;
+  /** "exam" = Fach mit Klausur, "project" = Projektfach mit Fristen (z. B. PSE) */
+  kind?: "exam" | "project";
+  /** Beginn der letzten Klausur (aus /subjects) */
+  lastExamAt?: string | null;
+  /** Alle Klausuren des Fachs sind geschrieben */
+  examsOver?: boolean;
+}
+
+export interface Milestone {
+  id: number;
+  subject_id: number;
+  title: string;
+  /** YYYY-MM-DD, null = Datum noch offen */
+  due_date: string | null;
+  note: string | null;
+  done_at: string | null;
+  created_at: string;
+}
+
+export interface ProjectView {
+  start: string;
+  end: string | null;
+  ects: number | null;
+  budgetMinutes: number | null;
+  trackedMinutes: number;
+  priorMinutes: number;
+  totalMinutes: number;
+  expectedMinutes: number | null;
+  pace: "ahead" | "ok" | "behind" | null;
+  remainingMinutes: number | null;
+  weeksLeft: number | null;
+  perWeekNeededMinutes: number | null;
+  recentPerWeekMinutes: number;
+  weeks: { week: string; minutes: number }[];
+  byActivity: { activity: string; minutes: number }[];
+  milestones: Milestone[];
+  next: Milestone | null;
+}
+
+export interface Exam {
+  id: number;
+  subject_id: number;
+  title: string;
+  starts_at: string;
+  duration_min: number;
+  location: string | null;
+  review_days: number;
+  effort_hours: number | null;
+  notes: string | null;
+  code: string;
+  color: string;
+  subject_name: string;
+}
+
+export interface ExamReport {
+  examId: number;
+  subjectId: number;
+  label: string;
+  neededMinutes: number;
+  plannedMinutes: number;
+  prepMinutes: number;
+  status: "ok" | "knapp" | "rueckstand";
+  learnDeadline: string;
+}
+
+export interface SubjectOverview extends Subject {
+  progress: { total: number; done: number; minutes_total: number; minutes_done: number };
+  nextExam: Exam | null;
+  semesterMinutes: number;
+  weekMinutes?: number;
+  planStatus: ExamReport | null;
+  cards?: { due: number; fresh: number; total: number; mature: number; resting: boolean } | null;
+  practice?: PracticeSummary | null;
+  nextMilestone?: Milestone | null;
+}
+
+export interface PracticeExam {
+  id: number;
+  subject_id: number;
+  title: string;
+  done_at: string;
+  points: number | null;
+  max_points: number | null;
+  minutes: number | null;
+  notes: string | null;
+  block_id: number | null;
+  pct: number | null;
+}
+
+/** PDF im ILIAS-Ordner, das nach Altklausur aussieht */
+export interface PracticeFile {
+  id: number;
+  title: string;
+  name: string;
+  relPath: string;
+  solutionId: number | null;
+  done: boolean;
+}
+
+export interface PracticeSummary {
+  subjectId: number;
+  count: number;
+  scored: number;
+  avgPct: number | null;
+  lastPct: number | null;
+  bestPct: number | null;
+  trend: number | null;
+  lastAt: string | null;
+}
+
+export interface Topic {
+  id: number;
+  subject_id: number;
+  title: string;
+  est_minutes: number;
+  done_at: string | null;
+  position: number;
+  source: string;
+}
+
+export type BlockStatus = "planned" | "done" | "partial" | "missed" | "skipped" | "cancelled";
+
+export interface StudyBlock {
+  id: number;
+  subject_id: number;
+  topic_id: number | null;
+  kind: string;
+  title: string;
+  start_at: string;
+  end_at: string;
+  status: BlockStatus;
+  gcal_event_id?: string | null;
+}
+
+export interface Task {
+  id: number;
+  title: string;
+  notes: string | null;
+  subject_id: number | null;
+  due_at: string | null;
+  all_day: number;
+  done_at: string | null;
+  recurrence: "daily" | "weekly" | "biweekly" | null;
+  priority: number;
+  bucket: "ueberfaellig" | "heute" | "morgen" | "woche" | "spaeter" | "ohne" | "erledigt";
+  notion_id?: string | null;
+}
+
+export interface TimeEntry {
+  id: number;
+  subject_id: number | null;
+  activity: string;
+  topic_id: number | null;
+  task_id: number | null;
+  block_id: number | null;
+  start_at: string;
+  end_at: string | null;
+  note: string | null;
+  source: string;
+  pomodoro: number;
+  /** Nur beim Stoppen: so lange lief ein vergessener Timer wirklich, bevor Orbit ihn gekürzt hat */
+  ranMinutes?: number;
+}
+
+export interface TimeStats {
+  range: { from: string; to: string };
+  totalMinutes: number;
+  /** gleicher Abschnitt davor (Woche: Vorwoche bis zur gleichen Uhrzeit); null im Semester */
+  previousMinutes?: number | null;
+  sessions: number;
+  avgSessionMinutes: number;
+  longestSessionMinutes: number;
+  bySubject: { subjectId: number | null; code: string; color: string; minutes: number; ects: number | null; minutesPerEcts: number | null }[];
+  byActivity: { activity: string; minutes: number; bySubject: Record<string, number> }[];
+  byDay: { day: string; minutes: number; bySubject: Record<string, number> }[];
+  byWeek: { week: string; minutes: number; bySubject: Record<string, number> }[];
+  heatmap: number[][];
+  planVsActual: { subjectId: number; code: string; plannedMinutes: number; actualMinutes: number }[];
+  streakDays: number;
+  semester: { start: string; bySubject: { code: string; minutes: number; ects: number | null; hoursPerEcts: number | null }[] };
+  goals: { subjectId: number; code: string; goalMinutes: number; weekMinutes: number }[];
+}
+
+export interface Forecast {
+  examId: number;
+  code: string;
+  color: string;
+  daysLeft: number;
+  /** Ø pro Tag in den letzten 14 Tagen, ohne Vorlesungen */
+  avgDailyMinutes: number;
+  projectedMinutes: number;
+  /** offener Stoff laut Themenliste, erledigte Blöcke anteilig abgezogen */
+  remainingMinutes: number;
+  neededDailyMinutes: number;
+  status: "ok" | "knapp" | "zu_wenig" | "fertig";
+}
+
+export interface MensaMeal {
+  title: string;
+  extra?: string;
+  additives: string[];
+  prices: { student: number | null; guest: number | null; staff: number | null; pupil: number | null };
+  tags: string[];
+}
+export interface ScoredMeal extends MensaMeal {
+  line: string;
+  score: number;
+  favorite: boolean;
+  isMain: boolean;
+}
+export interface MensaLine {
+  name: string;
+  info?: string;
+  meals: MensaMeal[];
+  closed?: boolean;
+}
+export interface MensaDay {
+  date: string;
+  lines: MensaLine[];
+  filtered: MensaDay;
+  recommendation: ScoredMeal | null;
+  favorites: string[];
+}
+export interface MensaPrefs {
+  favorites: string[];
+  hiddenLines: string[];
+  avoidTags: string[];
+}
+export interface MensaResponse {
+  canteen: string;
+  canteenName: string;
+  prefs: MensaPrefs;
+  days: MensaDay[];
+  fetchedAt: string | null;
+  error?: string;
+}
+
+export interface WeatherSummary {
+  line: string;
+  advice: string[];
+  icon: string;
+  temp: number;
+  max: number;
+  min: number;
+  rain: { from: number; to: number }[];
+}
+export interface WeatherResponse {
+  weather: {
+    current: { time: string; temp: number; code: number; precip: number; wind: number; isDay: boolean };
+    hourly: { time: string; temp: number; precipProb: number; precip: number; code: number }[];
+    daily: { date: string; max: number; min: number; precipSum: number; precipProbMax: number; code: number; sunrise: string; sunset: string }[];
+  } | null;
+  fetchedAt: string | null;
+  error?: string;
+  location: string;
+  summary: WeatherSummary | null;
+  currentText: { text: string; icon: string } | null;
+}
+
+export interface BriefingEvent {
+  title: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+  location?: string;
+  calendar?: string;
+}
+export type BriefingBlock = Pick<StudyBlock, "id" | "title" | "start_at" | "end_at" | "status" | "kind" | "subject_id"> & { code: string; color: string };
+
+export interface Briefing {
+  kind: "morning" | "evening";
+  date: string;
+  dateLabel: string;
+  generatedAt: string;
+  greeting: string;
+  summary: string;
+  weather: WeatherSummary | null;
+  events: BriefingEvent[];
+  blocks: BriefingBlock[];
+  tasks: { id: number; title: string; due_at: string | null; all_day: number; bucket: string; code?: string }[];
+  mensa: {
+    recommendation: ScoredMeal | null;
+    alternatives: ScoredMeal[];
+    open: boolean;
+    closed?: "weekend" | "noplan";
+    next?: { date: string; title: string; line: string } | null;
+  } | null;
+  exams: { id: number; title: string; code: string; color: string; startsAt: string; daysLeft: number; location?: string | null; notes?: string | null }[];
+  /** Projekt-Fristen in den nächsten 14 Tagen (fehlt in älteren Briefings) */
+  milestones?: { id: number; title: string; code: string; color: string; date: string; daysLeft: number }[];
+  ilias: { count: number; files: { id: number; name: string; course: string }[] };
+  cards?: { due: number; fresh: number };
+  time: { todayMinutes: number; yesterdayMinutes: number; streak: number; bySubjectToday: { code: string; minutes: number }[] };
+  tomorrow?: { events: BriefingEvent[]; blocks: BriefingBlock[]; mensa: Briefing["mensa"]; weather?: WeatherSummary | null };
+  /** Letzte Klausur eines Fachs in den letzten 3 Tagen geschrieben */
+  examsDone?: { id: number; code: string; title: string; color: string; startsAt: string; openTasks: { id: number; title: string }[] }[];
+  /** Heute freigenommen: keine Lernblöcke */
+  dayOff?: boolean;
+  dayOffReason?: string;
+  /** Fächer, für die nicht mehr aller Stoff vor die Klausur passt */
+  behind?: { subjectId: number; code: string; missingMinutes: number }[];
+  noPlan?: boolean;
+  away?: { since: string; days: number; missed: number; tight: { code: string; status: "knapp" | "rueckstand" }[] };
+  /** Nur abends: Uhrzeit des Nachtlaufs, null wenn automatisches Neuplanen aus ist */
+  replanAt?: string | null;
+  warnings: string[];
+}
+
+export interface PlanResult {
+  blocks: { subjectId: number; topicId: number | null; kind: string; title: string; start: string; end: string }[];
+  exams: ExamReport[];
+  unplaced: { topicId: number | null; subjectId: number; title: string; minutes: number }[];
+  capacityMinutes: number;
+  calendarError?: string;
+}
+
+export interface PlannerRules {
+  dayStart: string;
+  dayEnd: string;
+  weekendStart: string;
+  blockMinutes: number;
+  minBlockMinutes: number;
+  breakMinutes: number;
+  maxBlocksPerDay: number;
+  maxSameSubjectPerDay: number;
+  freeWeekdays: number[];
+  bufferMinutes: number;
+  reviewBlocksPerDay: number;
+  spacedReview: boolean;
+  examPhaseDays: number;
+  examPhaseMaxBlocksPerDay: number;
+  restOnExamDay: boolean;
+  practiceDays: number;
+  /** Gleichmäßig verteilen (Standard) statt so früh wie möglich */
+  spread?: boolean;
+  /** Mittags 45 Minuten zwischen 11:30 und 14 Uhr freihalten */
+  lunchBreak?: boolean;
+  learnDoneDays: number;
+  focusDays: number;
+  effortFactor: number;
+}
+
+export interface NotifySettings {
+  morningTime: string | null;
+  weekendMorningTime: string | null;
+  eveningTime: string | null;
+  blockReminderMin: number | null;
+  taskReminders: boolean;
+  timerNagHours: number | null;
+  mensaReminderTime: string | null;
+  weeklyReviewTime: string | null;
+}
+
+export interface Settings {
+  name: string;
+  notify: NotifySettings;
+  quiet: { start: string; end: string } | null;
+  semesterStart: string | null;
+  hideTitles: string[];
+  iliasDir: string | null;
+  iliasLastScan: { at: string; scanned: number; added: number } | null;
+  publicUrl: string;
+  lastPush: { at: string; title: string } | null;
+}
+
+export interface IliasFile {
+  id: number;
+  rel_path: string;
+  course: string;
+  name: string;
+  size: number;
+  mtime: string;
+  first_seen: string;
+  read_at: string | null;
+  subject_id: number | null;
+  notion_url?: string | null;
+}
+
+export interface CalendarEvent {
+  id: string;
+  calendarId: string;
+  calendarName?: string;
+  title: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+  location?: string;
+  color?: string;
+}
+
+// ---------- Notion ----------
+
+export interface NotionProp {
+  name: string;
+  type: string;
+  options?: string[];
+  groups?: { name: string; options: string[] }[];
+}
+
+export interface NotionSource {
+  id: string;
+  title: string;
+  url?: string;
+  properties: NotionProp[];
+}
+
+export interface NotesMapping {
+  sourceId: string;
+  sourceName: string;
+  title: string;
+  subject: string | null;
+  kind: string | null;
+  date: string | null;
+  summaryKind: string | null;
+  template: { id: string; name: string } | null;
+  defaults: Record<string, string>;
+  props: NotionProp[];
+}
+
+export interface TasksMapping {
+  sourceId: string;
+  sourceName: string;
+  title: string;
+  done: string;
+  doneType: "checkbox" | "status";
+  doneOptions: string[];
+  doneOption: string | null;
+  openOption: string | null;
+  due: string | null;
+  subject: string | null;
+  pushNew: boolean;
+  props: NotionProp[];
+}
+
+export interface NotionStatus {
+  configured: boolean;
+  bot: { name: string; workspace: string | null } | null;
+  error: string | null;
+  notes: NotesMapping | null;
+  tasks: TasksMapping | null;
+  noteCount: number;
+  linkedTasks: number;
+  lastSync: { at: string; notes: number; tasks: { imported: number; updated: number; completed: number } | null; error?: string } | null;
+  lastError: { at: string; message: string } | null;
+}
+
+export interface NotionNote {
+  id: string;
+  title: string;
+  url: string;
+  subject_id: number | null;
+  kind: string | null;
+  date: string | null;
+  edited_at: string;
+}
+
+export interface TopicSuggestion {
+  title: string;
+  source: "ilias" | "notion";
+  file?: string;
+  url?: string;
+  note?: string;
+}
+
+export interface FlashCard {
+  id: number;
+  subject_id: number;
+  topic_id: number | null;
+  front: string;
+  back: string;
+  source: string;
+  ease: number;
+  interval_days: number;
+  reps: number;
+  lapses: number;
+  due_at: string;
+  last_reviewed: string | null;
+  suspended: number;
+  created_at: string;
+}
+
+export type CardRating = 1 | 2 | 3 | 4;
+export type QueueCard = FlashCard & { previews: Record<CardRating, string> };
+
+export interface CardSummary {
+  due: number;
+  fresh: number;
+  room?: number;
+  reviewedToday: number;
+  total: number;
+  newPerDay: number;
+  bySubject: { subjectId: number; code: string; color: string; due: number; fresh: number; total: number; mature: number; resting?: boolean }[];
+}
+
+export interface SubjectTemplate {
+  note: string;
+  topics: { title: string; minutes: number; exists: boolean }[];
+  cards: { front: string; back: string; exists: boolean }[];
+  topicsText: string;
+  cardsText: string;
+}

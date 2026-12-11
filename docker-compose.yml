@@ -1,0 +1,69 @@
+# Orbit auf dem Raspberry Pi oder einem Server im Internet
+#   Am einfachsten: ./scripts/einrichten.sh (fragt alles ab und startet), auf einem Server: --server
+#   Von Hand: cp .env.example .env, ausfüllen, docker compose up -d --build
+# Daten liegen in ./data (SQLite), ILIAS-Dateien von PFERD in ./ilias.
+
+services:
+  orbit:
+    build: .
+    image: orbit:latest
+    container_name: orbit
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      ORBIT_DATA_DIR: /data
+      ORBIT_ILIAS_DIR: /ilias
+    volumes:
+      - ./data:/data
+      - ./ilias:/ilias:ro
+    ports:
+      # Pi: im Heimnetz erreichbar, von außen über den Cloudflare Tunnel.
+      # Server im Internet: ORBIT_BIND=127.0.0.1, von außen nur über Caddy (https).
+      - "${ORBIT_BIND:-0.0.0.0}:8080:8080"
+
+  # HTTPS von außen ohne Portfreigabe am Router (nötig für Mitteilungen auf dem iPhone)
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: orbit-tunnel
+    restart: unless-stopped
+    # läuft nur mit COMPOSE_PROFILES=tunnel in der .env (Standard)
+    profiles:
+      - tunnel
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - orbit
+
+  # HTTPS direkt auf einem Server mit eigener Adresse (z. B. Azure), statt Cloudflare Tunnel
+  caddy:
+    image: caddy:2-alpine
+    container_name: orbit-https
+    restart: unless-stopped
+    profiles:
+      - https
+    environment:
+      ORBIT_DOMAIN: ${ORBIT_DOMAIN:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/daten:/data
+    depends_on:
+      - orbit
+
+  # ILIAS-Synchronisation mit PFERD, alle paar Stunden
+  pferd:
+    build: ./pferd
+    container_name: orbit-pferd
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Berlin
+      PFERD_INTERVAL_MINUTES: ${PFERD_INTERVAL_MINUTES:-180}
+    volumes:
+      - ./ilias:/ilias
+      - ./pferd:/config
+    profiles:
+      - pferd

@@ -1,0 +1,575 @@
+import { netErrorText } from "../lib/http.js";
+import type { Db } from "../db.js";
+import { addDays, Interval, MINUTE, parseYmd, startOfDay, ymd } from "../lib/time.js";
+import { BlockPart, DEFAULT_RULES, planStudy, PlannedBlock, PlannerExam, PlannerInput, PlannerReview, PlannerRules, PlannerTopic, PlanResult, spacedReviewDates } from "./planner.js";
+import { listSubjects, listTopics, upcomingExams } from "./subjects.js";
+import * as google from "./google.js";
+import * as time from "./timetracking.js";
+import { practiceFiles } from "./practice.js";
+
+export interface StudyBlock {
+  id: number;
+  subject_id: number;
+  topic_id: number | null;
+  kind: string;
+  title: string;
+  start_at: string;
+  end_at: string;
+  status: "planned" | "done" | "partial" | "missed" | "skipped" | "cancelled";
+  gcal_event_id: string | null;
+  reminded: number;
+  parts: string | null;
+  created_at: string;
+}
+
+/** Faktor auf die Zeitschätzungen (Lernregel „Zeitschätzung“) */
+export function effortFactor(db: Db): number {
+  const f = getRules(db).effortFactor;
+  return Number.isFinite(f) && f > 0 ? f : 1;
+}
+
+export function getRules(db: Db): PlannerRules {
+  return { ...DEFAULT_RULES, ...db.getSetting<Partial<PlannerRules>>("planner.rules", {}) };
+}
+
+export function listBlocks(db: Db, from: Date, to: Date): StudyBlock[] {
+  return db.all<StudyBlock>("SELECT * FROM study_blocks WHERE start_at < ? AND end_at > ? AND status != 'cancelled' ORDER BY start_at", to.toISOString(), from.toISOString());
+}
+
+export function getBlock(db: Db, id: number): StudyBlock | undefined {
+  return db.get<StudyBlock>("SELECT * FROM study_blocks WHERE id = ?", id);
+}
+
+/** Bereits geleistete Minuten je Thema (erledigte Blöcke voll, teilweise erledigte halb).
+ * Blöcke über mehrere Themen werden nach ihrem geplanten Anteil aufgeteilt. */
+function doneMinutesByTopic(db: Db): Map<string, number> {
+  const rows = db.all<{ subject_id: number; topic_id: number | null; status: string; parts: string | null; minutes: number }>(
+    `SELECT subject_id, topic_id, status, parts, (julianday(end_at) - julianday(start_at)) * 1440 AS minutes
+     FROM study_blocks WHERE kind = 'learn' AND status IN ('done', 'partial')`,
+  );
+  const m = new Map<string, number>();
+  for (const r of rows) {
+    const factor = r.status === "done" ? 1 : 0.5;
+    let parts = parseParts(r.parts);
+    if (parts.length === 0) parts = [{ topicId: r.topic_id, minutes: r.minutes }];
+    const sum = parts.reduce((s, p) => s + p.minutes, 0) || 1;
+    for (const p of parts) {
+      const key = `${r.subject_id}:${p.topicId ?? "x"}`;
+      m.set(key, (m.get(key) ?? 0) + (p.minutes / sum) * r.minutes * factor);
+    }
+  }
+  return m;
+}
+
+export function parseParts(raw: string | null | undefined): BlockPart[] {
+  if (!raw) return [];
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((p) => p && typeof p.minutes === "number" && p.minutes > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function calendarBusy(db: Db, from: Date, to: Date): Promise<{ busy: Interval[]; calendarError?: string }> {
+  if (!google.googleStatus(db).connected) return { busy: [], calendarError: "Google Calendar ist nicht verbunden – der Plan berücksichtigt keine Termine." };
+  try {
+    const events = await google.listEvents(db, from, to, { maxAgeMin: 5 });
+    return { busy: events.filter((e) => !e.allDay).map((e) => ({ start: new Date(e.start), end: new Date(e.end) })) };
+  } catch (e) {
+    return { busy: [], calendarError: `Google Calendar nicht erreichbar (${netErrorText(e)}) – der Plan berücksichtigt gerade keine Termine.` };
+  }
+}
+
+export function buildPlannerInput(db: Db, now: Date, busy: Interval[]): PlannerInput {
+  const exams = upcomingExams(db, now);
+  const subjects = new Map(listSubjects(db, true).map((s) => [s.id, s]));
+  const plannerExams: PlannerExam[] = exams.map((e) => ({
+    id: e.id,
+    subjectId: e.subject_id,
+    label: subjects.get(e.subject_id)?.code ?? e.title,
+    startsAt: new Date(e.starts_at),
+    durationMin: e.duration_min,
+    reviewDays: e.review_days,
+  }));
+  const done = doneMinutesByTopic(db);
+  const factor = effortFactor(db);
+  const topics: PlannerTopic[] = [];
+  const allTopics = listTopics(db);
+  for (const e of exams) {
+    const own = allTopics.filter((t) => t.subject_id === e.subject_id);
+    if (own.length === 0 && e.effort_hours) {
+      const already = done.get(`${e.subject_id}:x`) ?? 0;
+      topics.push({ id: null, subjectId: e.subject_id, title: "Stoff durcharbeiten", remainingMinutes: Math.max(0, Math.round(e.effort_hours * 60 * factor - already)), position: 0 });
+    }
+  }
+  for (const t of allTopics) {
+    if (t.done_at) continue;
+    const already = done.get(`${t.subject_id}:${t.id}`) ?? 0;
+    topics.push({ id: t.id, subjectId: t.subject_id, title: t.title, remainingMinutes: Math.max(0, Math.round(t.est_minutes * factor - already)), position: t.position });
+  }
+  const reviews: PlannerReview[] = [];
+  const cutoff = addDays(startOfDay(now), -2);
+  for (const t of allTopics) {
+    if (!t.done_at) continue;
+    for (const d of spacedReviewDates(new Date(t.done_at))) {
+      if (d < cutoff) continue;
+      reviews.push({ topicId: t.id, subjectId: t.subject_id, title: t.title, notBefore: d < now ? now : d, minutes: 30 });
+    }
+  }
+  // Erledigte Reviews nicht erneut einplanen
+  const doneReviews = db.all<{ topic_id: number; c: number }>("SELECT topic_id, COUNT(*) AS c FROM study_blocks WHERE kind = 'review' AND status IN ('done','partial') GROUP BY topic_id");
+  for (const r of doneReviews) {
+    let n = r.c;
+    for (let i = 0; i < reviews.length && n > 0; i++) {
+      if (reviews[i].topicId === r.topic_id) {
+        reviews.splice(i, 1);
+        i--;
+        n--;
+      }
+    }
+  }
+  // Blöcke, die schon laufen oder erledigt sind, blockieren ihre Zeit
+  const fixed = db
+    .all<StudyBlock>("SELECT * FROM study_blocks WHERE end_at > ? AND (status != 'planned' OR start_at <= ?) AND status NOT IN ('cancelled','skipped','missed')", now.toISOString(), now.toISOString())
+    .map((b) => ({ start: new Date(b.start_at), end: new Date(b.end_at) }));
+  // Was heute schon gelernt wurde (oder gerade läuft), zählt bei „Blöcke pro Tag“ mit
+  const taken = db
+    .all<StudyBlock>("SELECT * FROM study_blocks WHERE start_at >= ? AND (status IN ('done','partial') OR (status = 'planned' AND start_at <= ?))", startOfDay(now).toISOString(), now.toISOString())
+    .map((b) => ({ subjectId: b.subject_id, start: new Date(b.start_at) }));
+  return { now, rules: getRules(db), exams: plannerExams, topics, reviews, busy: [...busy, ...fixed], taken, daysOff: getDaysOff(db, now), extraDays: getExtraDays(db, now) };
+}
+
+export async function previewPlan(db: Db, now = new Date()): Promise<PlanResult & { calendarError?: string }> {
+  const exams = upcomingExams(db, now);
+  const until = exams.length ? new Date(exams[exams.length - 1].starts_at) : addDays(now, 1);
+  const { busy, calendarError } = await calendarBusy(db, now, until);
+  const result = planStudy(buildPlannerInput(db, now, busy));
+  namePracticeBlocks(db, result.blocks);
+  return { ...result, calendarError };
+}
+
+/**
+ * Altklausur-Blöcke bekommen der Reihe nach die noch nicht gerechneten Altklausuren aus dem
+ * ILIAS-Ordner (älteste zuerst): „OS: Klausur WS22-23 rechnen“ statt fünfmal „Altklausur rechnen“.
+ * Sind alle gerechnet, bleibt der allgemeine Titel.
+ */
+export function namePracticeBlocks(db: Db, blocks: PlannedBlock[]) {
+  const bySubject = new Map<number, PlannedBlock[]>();
+  for (const b of blocks) {
+    if (b.kind !== "exam_prep" || !b.title.endsWith(": Altklausur rechnen")) continue;
+    bySubject.set(b.subjectId, [...(bySubject.get(b.subjectId) ?? []), b]);
+  }
+  for (const [subjectId, list] of bySubject) {
+    const files = practiceFiles(db, subjectId);
+    const open = files.filter((f) => !f.done);
+    list.sort((a, b) => a.start.getTime() - b.start.getTime());
+    list.forEach((b, i) => {
+      const f = open[i];
+      const label = b.title.slice(0, b.title.indexOf(": "));
+      if (!f) {
+        // Alle bekannten Altklausuren verplant: ehrlich sagen, was dann sinnvoll ist
+        if (files.length) b.title = `${label}: Übungsblatt oder Altklausur nochmal rechnen`;
+        return;
+      }
+      const name = f.title.replace(new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\s_-]*`, "i"), "") || f.title;
+      b.title = `${label}: ${/klausur/i.test(name) ? name : `Altklausur ${name}`} rechnen`;
+    });
+  }
+}
+
+/**
+ * Plan übernehmen und Kalender abgleichen laufen nacheinander. Sonst legen zwei gleichzeitige Läufe
+ * (Regel geändert + Knopf, Nacht-Job + Abhaken) für denselben Block zwei Kalendereinträge an, und im
+ * Kalender überlappen sich Lernblöcke.
+ */
+let queue: Promise<unknown> = Promise.resolve();
+function serialized<T>(fn: () => Promise<T>): Promise<T> {
+  const run = queue.then(fn, fn);
+  queue = run.catch(() => undefined);
+  return run;
+}
+
+export interface ApplyResult {
+  /** Blöcke im neuen Plan */
+  created: number;
+  removed: number;
+  /** Davon unverändert übernommen bzw. nur umbenannt (behalten ihren Kalendereintrag) */
+  kept: number;
+  synced: boolean;
+  syncError?: string;
+  plan: PlanResult & { calendarError?: string };
+}
+
+/**
+ * Ersetzt alle zukünftigen geplanten Blöcke durch einen neuen Plan und spiegelt ihn in Google Calendar.
+ * Blöcke, die zur selben Zeit wieder vorkommen, behalten Zeile und Kalendereintrag (höchstens der Titel
+ * ändert sich). So kostet ein „Verschieben“ nur wenige Kalender-Aufrufe statt alle Blöcke neu.
+ */
+export function applyPlan(db: Db, now = new Date()): Promise<ApplyResult> {
+  return serialized(() => applyPlanNow(db, now));
+}
+
+async function applyPlanNow(db: Db, now: Date): Promise<ApplyResult> {
+  const plan = await previewPlan(db, now);
+  const old = db.all<StudyBlock>("SELECT * FROM study_blocks WHERE start_at > ? AND status = 'planned'", now.toISOString());
+  const bySlot = new Map<string, StudyBlock>();
+  for (const o of old) if (!bySlot.has(`${o.start_at}|${o.end_at}`)) bySlot.set(`${o.start_at}|${o.end_at}`, o);
+  const keep = new Set<number>();
+  const changed: number[] = [];
+  db.tx(() => {
+    const ts = new Date().toISOString();
+    for (const b of plan.blocks) {
+      const parts = b.parts?.length ? JSON.stringify(b.parts) : null;
+      const o = bySlot.get(`${b.start.toISOString()}|${b.end.toISOString()}`);
+      if (o && !keep.has(o.id)) {
+        keep.add(o.id);
+        if (o.subject_id !== b.subjectId || o.topic_id !== b.topicId || o.kind !== b.kind || o.title !== b.title || (o.parts ?? null) !== parts) {
+          db.run("UPDATE study_blocks SET subject_id = ?, topic_id = ?, kind = ?, title = ?, parts = ?, reminded = 0 WHERE id = ?", b.subjectId, b.topicId, b.kind, b.title, parts, o.id);
+          if (o.gcal_event_id) changed.push(o.id);
+        }
+        continue;
+      }
+      db.run(
+        "INSERT INTO study_blocks(subject_id, topic_id, kind, title, start_at, end_at, status, parts, created_at) VALUES(?, ?, ?, ?, ?, ?, 'planned', ?, ?)",
+        b.subjectId,
+        b.topicId,
+        b.kind,
+        b.title,
+        b.start.toISOString(),
+        b.end.toISOString(),
+        parts,
+        ts,
+      );
+    }
+    for (const o of old) if (!keep.has(o.id)) db.run("DELETE FROM study_blocks WHERE id = ?", o.id);
+  });
+  const removed = old.filter((o) => !keep.has(o.id));
+  db.setSetting("planner.lastApplied", { at: new Date().toISOString(), blocks: plan.blocks.length });
+  db.setSetting("planner.lastReport", { at: new Date().toISOString(), exams: plan.exams, unplaced: plan.unplaced, calendarError: plan.calendarError });
+  const sync = await syncBlocksNow(
+    db,
+    removed.map((o) => o.gcal_event_id).filter((x): x is string => Boolean(x)),
+    changed,
+  );
+  return { created: plan.blocks.length, removed: removed.length, kept: keep.size, synced: sync.ok, syncError: sync.error, plan };
+}
+
+function blockDescription(b: StudyBlock, topics: Map<number, { title: string }>): string {
+  const topic = b.topic_id ? topics.get(b.topic_id) : undefined;
+  const parts = parseParts(b.parts);
+  const topicLine =
+    parts.length > 1 ? `Themen: ${parts.map((p) => `${(p.topicId && topics.get(p.topicId)?.title) || "Stoff"} (${Math.round(p.minutes)} min)`).join(", ")}` : topic ? `Thema: ${topic.title}` : "";
+  return [
+    b.kind === "exam_prep"
+      ? b.title.endsWith(" rechnen")
+        ? "Eine Altklausur unter Klausurbedingungen rechnen und danach korrigieren. Ergebnis in Orbit eintragen."
+        : "Wiederholung, Altklausuren rechnen, offene Fragen klären."
+      : b.kind === "review"
+        ? "Kurzwiederholung (Spaced Repetition)."
+        : topicLine,
+    "Geplant von Orbit. Abhaken oder verschieben in der App.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
+ * Löscht alte Kalendereinträge, aktualisiert geänderte und legt für alle zukünftigen Blöcke ohne
+ * Eintrag einen an. Was beim Löschen wegen eines Fehlers liegen bleibt, wird beim nächsten Mal nachgeholt.
+ */
+export function syncBlocksToGoogle(db: Db, removeEventIds: string[] = [], changedBlockIds: number[] = []): Promise<{ ok: boolean; error?: string; created: number }> {
+  return serialized(() => syncBlocksNow(db, removeEventIds, changedBlockIds));
+}
+
+async function syncBlocksNow(db: Db, removeEventIds: string[], changedBlockIds: number[]): Promise<{ ok: boolean; error?: string; created: number }> {
+  const pendingDeletes = [...new Set([...db.getSetting<string[]>("google.pendingDeletes", []), ...removeEventIds])];
+  if (!google.googleStatus(db).connected) return { ok: false, error: "Google Calendar ist nicht verbunden", created: 0 };
+  if (google.isDemo()) return { ok: true, created: 0 };
+  let created = 0;
+  try {
+    const calId = await google.ensureOrbitCalendar(db);
+    while (pendingDeletes.length > 0) {
+      await google.deleteOrbitEvent(db, calId, pendingDeletes[0]);
+      pendingDeletes.shift();
+    }
+    const topics = new Map(listTopics(db).map((t) => [t.id, t]));
+    for (const id of changedBlockIds) {
+      const b = getBlock(db, id);
+      if (!b?.gcal_event_id || b.status !== "planned") continue;
+      try {
+        await google.patchOrbitEvent(db, calId, b.gcal_event_id, { title: b.title, description: blockDescription(b, topics) });
+      } catch (e) {
+        // Eintrag fehlt in Google (gelöscht): neu anlegen lassen
+        const st = (e as { status?: number }).status;
+        if (st === 404 || st === 410) db.run("UPDATE study_blocks SET gcal_event_id = NULL WHERE id = ?", id);
+        else throw e;
+      }
+    }
+    const pending = db.all<StudyBlock>("SELECT * FROM study_blocks WHERE end_at > ? AND status = 'planned' AND gcal_event_id IS NULL ORDER BY start_at", new Date().toISOString());
+    for (const b of pending) {
+      const eventId = await google.insertOrbitEvent(db, calId, { title: b.title, description: blockDescription(b, topics), start: new Date(b.start_at), end: new Date(b.end_at), blockId: b.id });
+      db.run("UPDATE study_blocks SET gcal_event_id = ? WHERE id = ?", eventId, b.id);
+      created++;
+    }
+    // Verwaiste Einträge (von früheren parallelen Läufen): Kalendereinträge ohne passenden Block löschen
+    const known = new Set(db.all<{ gcal_event_id: string }>("SELECT gcal_event_id FROM study_blocks WHERE gcal_event_id IS NOT NULL").map((r) => r.gcal_event_id));
+    let orphans = 0;
+    for (const id of await google.listFutureOrbitEventIds(db, calId, new Date())) {
+      if (known.has(id)) continue;
+      await google.deleteOrbitEvent(db, calId, id);
+      orphans++;
+    }
+    db.setSetting("google.lastSync", { at: new Date().toISOString(), created, updated: changedBlockIds.length, orphans });
+    return { ok: true, created };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message, created };
+  } finally {
+    db.setSetting("google.pendingDeletes", pendingDeletes);
+  }
+}
+
+/**
+ * Hakt Themen ab, deren geschätzter Aufwand mit diesem Block erreicht ist (bis auf 10 Minuten,
+ * wie im Planer). Damit bekommen sie ihre Wiederholungen und zählen im Fortschritt mit.
+ * Gibt die Titel der abgehakten Themen zurück.
+ */
+export function finishCoveredTopics(db: Db, block: StudyBlock, now = new Date()): string[] {
+  if (block.kind !== "learn" || (block.status !== "done" && block.status !== "partial")) return [];
+  const ids = new Set<number>();
+  for (const p of parseParts(block.parts)) if (p.topicId) ids.add(p.topicId);
+  if (block.topic_id) ids.add(block.topic_id);
+  if (ids.size === 0) return [];
+  const done = doneMinutesByTopic(db);
+  const out: string[] = [];
+  for (const tid of ids) {
+    const t = db.get<{ id: number; subject_id: number; title: string; est_minutes: number; done_at: string | null }>("SELECT id, subject_id, title, est_minutes, done_at FROM topics WHERE id = ?", tid);
+    if (!t || t.done_at) continue;
+    const already = done.get(`${t.subject_id}:${t.id}`) ?? 0;
+    if (t.est_minutes * effortFactor(db) - already <= 10) {
+      db.run("UPDATE topics SET done_at = ? WHERE id = ?", now.toISOString(), t.id);
+      out.push(t.title);
+    }
+  }
+  return out;
+}
+
+/**
+ * Abgehakte Blöcke zählen auch ohne Timer in der Zeitstatistik: Sonst zeigt „Zeit“ 0 min, obwohl er
+ * drei Blöcke gelernt hat, und die Prognose sagt „reicht nicht“. Lief schon ein Timer für den Block
+ * (oder fürs Fach in der Blockzeit), kommt nichts dazu. „Teilweise“ zählt die halbe Blocklänge.
+ * Wird der Haken zurückgenommen, verschwindet der Eintrag wieder.
+ */
+export function syncBlockTime(db: Db, b: StudyBlock, status: StudyBlock["status"], now = new Date()) {
+  db.run("DELETE FROM time_entries WHERE block_id = ? AND source = 'plan'", b.id);
+  if (status !== "done" && status !== "partial") return;
+  const start = new Date(b.start_at);
+  const end = new Date(b.end_at);
+  const minutes = Math.round(((end.getTime() - start.getTime()) / MINUTE) * (status === "partial" ? 0.5 : 1));
+  if (minutes <= 0) return;
+  const tracked = db.get<{ c: number }>(
+    "SELECT COUNT(*) AS c FROM time_entries WHERE block_id = ? OR (subject_id = ? AND start_at < ? AND COALESCE(end_at, ?) > ?)",
+    b.id,
+    b.subject_id,
+    end.toISOString(),
+    now.toISOString(),
+    start.toISOString(),
+  )!.c;
+  if (tracked > 0) return;
+  // Vorab abgehakt (früher gelernt als geplant): die Zeit endet jetzt statt in der Zukunft
+  const from = start > now ? new Date(now.getTime() - minutes * MINUTE) : start;
+  const activity = b.kind === "review" ? "Wiederholung" : b.kind === "exam_prep" ? (/ rechnen$/.test(b.title) ? "Altklausur" : "Wiederholung") : "Lernen";
+  db.run(
+    "INSERT INTO time_entries(subject_id, activity, topic_id, block_id, start_at, end_at, note, source) VALUES(?, ?, ?, ?, ?, ?, ?, 'plan')",
+    b.subject_id,
+    activity,
+    b.topic_id,
+    b.id,
+    from.toISOString(),
+    new Date(from.getTime() + minutes * MINUTE).toISOString(),
+    status === "partial" ? "Lernblock teilweise abgehakt" : "Lernblock abgehakt",
+  );
+}
+
+export async function setBlockStatus(db: Db, id: number, status: StudyBlock["status"], now = new Date()): Promise<(StudyBlock & { finishedTopics: string[] }) | undefined> {
+  const b = getBlock(db, id);
+  if (!b) return undefined;
+  db.run("UPDATE study_blocks SET status = ? WHERE id = ?", status, id);
+  if (status !== b.status) syncBlockTime(db, b, status, now);
+  const finishedTopics = status !== b.status ? finishCoveredTopics(db, { ...b, status }) : [];
+  if (b.gcal_event_id && google.googleStatus(db).connected) {
+    try {
+      const calId = await google.ensureOrbitCalendar(db);
+      if (status === "skipped" || status === "cancelled") {
+        await google.deleteOrbitEvent(db, calId, b.gcal_event_id);
+        db.run("UPDATE study_blocks SET gcal_event_id = NULL WHERE id = ?", id);
+      } else {
+        const prefix = status === "done" ? "✓ " : status === "partial" ? "◐ " : status === "missed" ? "✗ " : "";
+        await google.patchOrbitEvent(db, calId, b.gcal_event_id, { title: prefix + b.title.replace(/^[✓◐✗] /, "") });
+      }
+    } catch (e) {
+      console.warn("[study] Kalender-Update fehlgeschlagen:", (e as Error).message);
+    }
+  }
+  const after = getBlock(db, id);
+  return after ? { ...after, finishedTopics } : undefined;
+}
+
+/** Markiert vergangene, nicht abgehakte Blöcke als verpasst. */
+/**
+ * Status aus der App setzen. War der Block schon als verpasst gewertet und ist doch erledigt,
+ * wird gleich neu geplant, damit das Thema nicht ein zweites Mal im Plan auftaucht.
+ */
+export async function updateBlockStatus(db: Db, id: number, status: StudyBlock["status"], now = new Date()) {
+  const prev = getBlock(db, id);
+  const b = await setBlockStatus(db, id, status, now);
+  if (!prev || !b) return undefined;
+  let replanned = false;
+  const recovered = prev.status === "missed" && (status === "done" || status === "partial");
+  if (recovered && db.getSetting<boolean>("planner.autoReplan", true) && db.getSetting("planner.lastApplied", null) && upcomingExams(db, now).length > 0) {
+    await applyPlan(db, now);
+    replanned = true;
+  }
+  return { ...b, replanned };
+}
+
+/** Freie Tage ab heute (vergangene fallen weg). */
+export function getDaysOff(db: Db, now = new Date()): string[] {
+  const today = ymd(now);
+  return db.getSetting<string[]>("planner.daysOff", []).filter((d) => d >= today).sort();
+}
+
+/** Zusätzliche Lerntage ab heute (sonst freie Wochentage, die er für eine Klausur dazugenommen hat). */
+export function getExtraDays(db: Db, now = new Date()): string[] {
+  const today = ymd(now);
+  return db.getSetting<string[]>("planner.extraDays", []).filter((d) => d >= today).sort();
+}
+
+export function setExtraDays(db: Db, dates: string[], on: boolean, now = new Date()) {
+  const days = new Set(getExtraDays(db, now));
+  for (const d of dates) on ? days.add(d) : days.delete(d);
+  db.setSetting("planner.extraDays", [...days].sort());
+  return getExtraDays(db, now);
+}
+
+/** Gründe zu freien Tagen (z. B. „PSE: Zwischenpräsentation“), nur für noch kommende freie Tage. */
+export function getDaysOffReasons(db: Db, now = new Date()): Record<string, string> {
+  const days = new Set(getDaysOff(db, now));
+  const all = db.getSetting<Record<string, string>>("planner.daysOffReasons", {});
+  return Object.fromEntries(Object.entries(all).filter(([d]) => days.has(d)));
+}
+
+/**
+ * Einen Tag freinehmen oder zurückgeben. Beim Freinehmen werden die schon begonnenen oder
+ * vergangenen offenen Blöcke des Tages als verschoben markiert (statt nachts als verpasst),
+ * die späteren fallen beim Neuplanen weg und landen auf anderen Tagen.
+ */
+export async function setDayOff(db: Db, date: string, off: boolean, now = new Date()) {
+  return setDaysOff(db, [date], off, undefined, now);
+}
+
+/**
+ * Mehrere Tage auf einmal freinehmen oder zurückgeben, optional mit Grund (etwa vor einer
+ * PSE-Frist). Geplant wird danach nur einmal neu.
+ */
+export async function setDaysOff(db: Db, dates: string[], off: boolean, reason: string | undefined, now = new Date()) {
+  const days = new Set(getDaysOff(db, now));
+  const reasons = getDaysOffReasons(db, now);
+  for (const date of dates) {
+    if (off) {
+      days.add(date);
+      if (reason) reasons[date] = reason;
+    } else {
+      days.delete(date);
+      delete reasons[date];
+    }
+  }
+  db.setSetting("planner.daysOff", [...days].sort());
+  db.setSetting("planner.daysOffReasons", reasons);
+  let skipped = 0;
+  if (off) {
+    for (const date of dates) {
+      const from = parseYmd(date);
+      const started = db.all<StudyBlock>(
+        "SELECT * FROM study_blocks WHERE status = 'planned' AND start_at >= ? AND start_at < ? AND start_at <= ?",
+        from.toISOString(),
+        addDays(from, 1).toISOString(),
+        now.toISOString(),
+      );
+      for (const b of started) {
+        await setBlockStatus(db, b.id, "skipped");
+        skipped++;
+      }
+    }
+  }
+  let replanned = false;
+  let unplacedMinutes = 0;
+  if (db.getSetting("planner.lastApplied", null) && upcomingExams(db, now).length > 0) {
+    const r = await applyPlan(db, now);
+    replanned = true;
+    unplacedMinutes = r.plan.unplaced.reduce((sum, u) => sum + u.minutes, 0);
+  }
+  return { daysOff: getDaysOff(db, now), reasons: getDaysOffReasons(db, now), skipped, replanned, unplacedMinutes };
+}
+
+/** Uhrzeit des Nachtlaufs: offene Blöcke gelten dann als verpasst und werden neu eingeplant. */
+export const NIGHTLY_AT = "22:30";
+
+export function markMissed(db: Db, now = new Date()): number {
+  return db.run("UPDATE study_blocks SET status = 'missed' WHERE status = 'planned' AND end_at < ?", new Date(now.getTime() - 30 * MINUTE).toISOString()).changes;
+}
+
+/** Bewertet einen gestoppten Timer gegen den zugehörigen Block. */
+export async function settleBlockFromTimer(db: Db, blockId: number, trackedMinutes: number): Promise<string[]> {
+  const b = getBlock(db, blockId);
+  if (!b || b.status !== "planned") return [];
+  const planned = (new Date(b.end_at).getTime() - new Date(b.start_at).getTime()) / MINUTE;
+  if (trackedMinutes >= planned * 0.75) return (await setBlockStatus(db, blockId, "done"))?.finishedTopics ?? [];
+  if (trackedMinutes >= planned * 0.25) return (await setBlockStatus(db, blockId, "partial"))?.finishedTopics ?? [];
+  return [];
+}
+
+/** Ampel pro Klausur aus dem letzten Plan und dem aktuellen Stand. */
+export function examStatus(db: Db) {
+  const last = db.getSetting<{ exams: PlanResult["exams"]; unplaced: PlanResult["unplaced"]; at: string; calendarError?: string } | null>("planner.lastReport", null);
+  return last;
+}
+
+export interface ExamForecast {
+  examId: number;
+  code: string;
+  color: string;
+  daysLeft: number;
+  /** Ø pro Tag in den letzten 14 Tagen, ohne Vorlesungen */
+  avgDailyMinutes: number;
+  /** so viel kommt im jetzigen Tempo bis zur Klausur zusammen */
+  projectedMinutes: number;
+  /** offener Stoff laut Themenliste, erledigte Blöcke anteilig abgezogen (ohne Wiederholung und Altklausuren) */
+  remainingMinutes: number;
+  /** nötiger Schnitt pro Tag, damit der offene Stoff reicht */
+  neededDailyMinutes: number;
+  status: "ok" | "knapp" | "zu_wenig" | "fertig";
+}
+
+/** Prognose pro Klausur: reicht das Tempo der letzten zwei Wochen für den offenen Stoff? */
+export function examForecast(db: Db, now = new Date()): ExamForecast[] {
+  const input = buildPlannerInput(db, now, []);
+  return upcomingExams(db, now).map((e) => {
+    const avg = time.recentDailyAverage(db, e.subject_id, now, 14, ["Vorlesung"]);
+    const days = Math.max(0, Math.floor((new Date(e.starts_at).getTime() - now.getTime()) / 86_400_000));
+    const remaining = Math.round(input.topics.filter((t) => t.subjectId === e.subject_id && t.remainingMinutes > 10).reduce((a, t) => a + t.remainingMinutes, 0));
+    const projected = Math.round(avg * days);
+    const status: ExamForecast["status"] = remaining === 0 ? "fertig" : projected >= remaining * 1.25 ? "ok" : projected >= remaining ? "knapp" : "zu_wenig";
+    return {
+      examId: e.id,
+      code: e.code,
+      color: e.color,
+      daysLeft: days,
+      avgDailyMinutes: Math.round(avg),
+      projectedMinutes: projected,
+      remainingMinutes: remaining,
+      neededDailyMinutes: days > 0 ? Math.ceil(remaining / days) : remaining,
+      status,
+    };
+  });
+}

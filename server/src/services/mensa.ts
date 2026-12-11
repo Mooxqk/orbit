@@ -1,0 +1,238 @@
+import { netErrorText, orStale } from "../lib/http.js";
+import * as cheerio from "cheerio";
+import type { Db } from "../db.js";
+import { isoWeek, ymd, addDays, startOfDay } from "../lib/time.js";
+
+export interface MensaMeal {
+  title: string;
+  extra?: string;
+  additives: string[];
+  /** Preise in Euro: Studierende, Gäste, Bedienstete, Schüler. */
+  prices: { student: number | null; guest: number | null; staff: number | null; pupil: number | null };
+  tags: MealTag[];
+}
+
+export type MealTag = "vegan" | "vegetarisch" | "schwein" | "rind" | "gefluegel" | "fisch" | "regional";
+
+export interface MensaLine {
+  name: string;
+  info?: string;
+  meals: MensaMeal[];
+  closed?: boolean;
+}
+
+export interface MensaDay {
+  date: string; // YYYY-MM-DD
+  lines: MensaLine[];
+}
+
+export interface MensaPrefs {
+  favorites: string[];
+  hiddenLines: string[];
+  avoidTags: MealTag[];
+}
+
+export const DEFAULT_MENSA_PREFS: MensaPrefs = {
+  favorites: ["curry", "schnitzel", "pizza", "gnocchi"],
+  hiddenLines: ["Linie 1", "Linie 2"],
+  avoidTags: [],
+};
+
+/** Synonyme, damit z. B. das [kœri]werk als Curry zählt. */
+const SYNONYMS: Record<string, string[]> = {
+  curry: ["curry", "kœri", "koeri", "köri"],
+  schnitzel: ["schnitzel"],
+  pizza: ["pizza"],
+  gnocchi: ["gnocchi", "gnocci"],
+};
+
+const ICON_TAGS: [RegExp, MealTag][] = [
+  [/vegan/i, "vegan"],
+  [/vegetar/i, "vegetarisch"],
+  [/schwein/i, "schwein"],
+  [/regional/i, "regional"],
+  [/rind/i, "rind"],
+  [/gefl/i, "gefluegel"],
+  [/msc|fisch/i, "fisch"],
+];
+
+function parsePrice(text: string): number | null {
+  const m = text.replace(/\s/g, "").match(/(\d+),(\d{2})/);
+  return m ? Number(`${m[1]}.${m[2]}`) : null;
+}
+
+/** Zerlegt die HTML-Seite des Studierendenwerks Karlsruhe in Tage, Linien und Gerichte. */
+export function parseMensaHtml(html: string): MensaDay[] {
+  const $ = cheerio.load(html);
+  const dates = new Map<string, string>();
+  $("a[id^=canteen_day_nav_]").each((_, el) => {
+    const id = $(el).attr("id")!.replace("canteen_day_nav_", "");
+    const rel = $(el).attr("rel");
+    if (rel && /^\d{4}-\d{2}-\d{2}$/.test(rel)) dates.set(id, rel);
+  });
+
+  const days: MensaDay[] = [];
+  $("div[id^=canteen_day_]").each((_, dayEl) => {
+    const idx = $(dayEl).attr("id")!.replace("canteen_day_", "");
+    const date = dates.get(idx);
+    if (!date) return;
+    const lines: MensaLine[] = [];
+    $(dayEl)
+      .find("tr.mensatype_rows")
+      .each((_, row) => {
+        const labelEl = $(row).find("td.mensatype div").first();
+        const labelHtml = labelEl.html() ?? "";
+        const parts = labelHtml
+          .split(/<br\s*\/?>/i)
+          .map((p) => cheerio.load(`<x>${p}</x>`)("x").text().trim())
+          .filter(Boolean);
+        const name = parts[0] ?? "Unbekannt";
+        const info = parts.slice(1).join(" · ") || undefined;
+        const meals: MensaMeal[] = [];
+        $(row)
+          .find("table.meal-detail-table > tbody > tr")
+          .each((_, mealRow) => {
+            const titleCell = $(mealRow).find("td.menu-title");
+            if (titleCell.length === 0) return;
+            const title = titleCell.find("b").first().text().trim();
+            if (!title) return;
+            const extra = titleCell.find("span.bg > span").first().text().trim() || undefined;
+            const sup = titleCell.find("sup").first().text().trim();
+            const additives = sup
+              .replace(/[[\]]/g, "")
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean);
+            const price = (n: number) => parsePrice($(mealRow).find(`span.price_${n}`).first().text());
+            const tags = new Set<MealTag>();
+            $(mealRow)
+              .find("img.mealicon_2, td.mtd-icon img")
+              .each((_, img) => {
+                const t = `${$(img).attr("title") ?? ""} ${$(img).attr("src") ?? ""}`;
+                for (const [re, tag] of ICON_TAGS) if (re.test(t)) tags.add(tag);
+              });
+            if (tags.has("vegan")) tags.delete("vegetarisch");
+            meals.push({
+              title,
+              extra,
+              additives,
+              prices: { student: price(1), guest: price(2), staff: price(3), pupil: price(4) },
+              tags: [...tags],
+            });
+          });
+        const closedText = $(row).find("td.mensadata").text();
+        const closed = meals.length === 0 && /geschlossen|kein angebot/i.test(closedText);
+        lines.push({ name, info, meals, closed: closed || meals.length === 0 });
+      });
+    days.push({ date, lines });
+  });
+  return days.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function matchesFavorite(text: string, fav: string): boolean {
+  const t = text.toLowerCase();
+  const words = SYNONYMS[fav.toLowerCase()] ?? [fav.toLowerCase()];
+  return words.some((w) => t.includes(w));
+}
+
+export interface ScoredMeal extends MensaMeal {
+  line: string;
+  score: number;
+  favorite: boolean;
+  isMain: boolean;
+}
+
+/** Bewertet Gerichte eines Tages nach Vorlieben. Beilagen und Desserts zählen nicht als Hauptgericht. */
+export function scoreDay(day: MensaDay, prefs: MensaPrefs): ScoredMeal[] {
+  const out: ScoredMeal[] = [];
+  for (const line of day.lines) {
+    if (prefs.hiddenLines.some((h) => h.toLowerCase() === line.name.toLowerCase())) continue;
+    if (/spätausgabe|abendessen/i.test(line.name)) continue;
+    for (const meal of line.meals) {
+      const price = meal.prices.student;
+      if (price === null) continue;
+      const text = `${line.name} ${line.info ?? ""} ${meal.title} ${meal.extra ?? ""}`;
+      const favorite = prefs.favorites.some((f) => matchesFavorite(text, f));
+      const isMain = price >= 2.2 || favorite;
+      if (!isMain) continue;
+      let score = 0;
+      if (favorite) score += 10;
+      if (meal.tags.some((t) => prefs.avoidTags.includes(t))) score -= 20;
+      if (/buffet|je 100/i.test(text)) score -= 1;
+      // Leicht bevorzugen: echte Hauptgerichte im mittleren Preisbereich
+      if (price >= 3 && price <= 6) score += 1;
+      out.push({ ...meal, line: line.info ? `${line.name} (${line.info})` : line.name, score, favorite, isMain });
+    }
+  }
+  return out.sort((a, b) => b.score - a.score || (a.prices.student ?? 99) - (b.prices.student ?? 99));
+}
+
+export function filterDay(day: MensaDay, prefs: MensaPrefs): MensaDay {
+  return {
+    date: day.date,
+    lines: day.lines.filter((l) => !prefs.hiddenLines.some((h) => h.toLowerCase() === l.name.toLowerCase())),
+  };
+}
+
+const CANTEEN_PATHS: Record<string, { name: string; path: string }> = {
+  adenauerring: { name: "Mensa am Adenauerring", path: "/de/hochschulgastronomie/speiseplan/mensa_adenauerring/" },
+  moltke: { name: "Mensa Moltkestraße", path: "/de/hochschulgastronomie/speiseplan/mensa_moltke/" },
+  erzberger: { name: "Mensa Erzbergerstraße", path: "/de/hochschulgastronomie/speiseplan/mensa_erzberger/" },
+  gottesaue: { name: "Mensa Schloss Gottesaue", path: "/de/hochschulgastronomie/speiseplan/mensa_gottesaue/" },
+  holzgarten: { name: "Mensa Holzgartenstraße", path: "/de/hochschulgastronomie/speiseplan/mensa_holzgarten/" },
+};
+
+export function canteenInfo(id: string) {
+  return CANTEEN_PATHS[id] ?? CANTEEN_PATHS.adenauerring;
+}
+
+export const MENSA_BASE = "https://www.sw-ka.de";
+
+async function fetchWeek(path: string, kw?: number): Promise<MensaDay[]> {
+  const url = `${MENSA_BASE}${path}${kw ? `?kw=${kw}` : ""}`;
+  const res = await fetch(url, { headers: { "user-agent": "Orbit/0.1 (persoenlicher Speiseplan-Abruf)" }, signal: AbortSignal.timeout(12_000) });
+  if (!res.ok) throw new Error(`Mensa: HTTP ${res.status}`);
+  return parseMensaHtml(await res.text());
+}
+
+/** Holt aktuelle und nächste Woche und speichert sie im Cache. */
+export async function refreshMensa(db: Db, now = new Date()): Promise<MensaDay[]> {
+  const canteen = db.getSetting<string>("mensa.canteen", "adenauerring");
+  const { path } = canteenInfo(canteen);
+  const next = isoWeek(addDays(now, 7)).week;
+  const [a, b] = await Promise.allSettled([fetchWeek(path), fetchWeek(path, next)]);
+  const days = new Map<string, MensaDay>();
+  for (const r of [a, b]) if (r.status === "fulfilled") for (const d of r.value) days.set(d.date, d);
+  if (days.size === 0) {
+    const err = a.status === "rejected" ? a.reason : b.status === "rejected" ? b.reason : new Error("Kein Speiseplan gefunden");
+    throw err;
+  }
+  // Ältere, schon gecachte Tage der laufenden Woche behalten
+  const old = db.getCache<MensaDay[]>(`mensa:${canteen}`)?.value ?? [];
+  const today = ymd(startOfDay(now));
+  for (const d of old) if (!days.has(d.date) && d.date >= today) days.set(d.date, d);
+  const list = [...days.values()].sort((x, y) => x.date.localeCompare(y.date));
+  db.setCache(`mensa:${canteen}`, list, now);
+  return list;
+}
+
+export function getMensaPrefs(db: Db): MensaPrefs {
+  return { ...DEFAULT_MENSA_PREFS, ...db.getSetting<Partial<MensaPrefs>>("mensa.prefs", {}) };
+}
+
+export async function getMensaDays(db: Db, opts: { maxAgeMin?: number; now?: Date } = {}): Promise<{ days: MensaDay[]; fetchedAt: string | null; error?: string }> {
+  const canteen = db.getSetting<string>("mensa.canteen", "adenauerring");
+  const cached = db.getCache<MensaDay[]>(`mensa:${canteen}`);
+  const maxAge = (opts.maxAgeMin ?? 180) * 60_000;
+  if (cached && Date.now() - cached.fetchedAt.getTime() < maxAge) {
+    return { days: cached.value, fetchedAt: cached.fetchedAt.toISOString() };
+  }
+  try {
+    const refresh = refreshMensa(db, opts.now);
+    // Mit altem Stand im Cache nicht lange warten: der Abruf läuft im Hintergrund weiter
+    const days = cached ? await orStale(refresh, cached.value, 2500) : await refresh;
+    return days === cached?.value ? { days, fetchedAt: cached!.fetchedAt.toISOString() } : { days, fetchedAt: new Date().toISOString() };
+  } catch (e) {
+    return { days: cached?.value ?? [], fetchedAt: cached?.fetchedAt.toISOString() ?? null, error: netErrorText(e) };
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "_hinweis": "Wird nur beim allerersten Start eingelesen. Danach alles in der App ändern.",
+  "subjects": [
+    { "code": "WT", "name": "Wahrscheinlichkeitstheorie", "color": "#338ced", "ects": 4.5, "ilias_match": "Wahrscheinlichkeit|WT" },
+    { "code": "TGI", "name": "Theoretische Grundlagen der Informatik", "color": "#e76624", "ects": 6, "ilias_match": "Theoretische Grundlagen|TGI" },
+    { "code": "OS", "name": "Betriebssysteme", "color": "#00a888", "ects": 6, "ilias_match": "Betriebssysteme|OS" },
+    { "code": "RO", "name": "Rechnerorganisation + Digitaltechnik (TI)", "color": "#d28e05", "ects": 12, "ilias_match": "Rechnerorganisation|Digitaltechnik|RO" },
+    { "code": "PSE", "name": "Praxis der Softwareentwicklung", "color": "#e24d8b", "ects": 7, "ilias_match": "Softwareentwicklung|PSE", "kind": "project" }
+  ],
+  "exams": [
+    { "subject": "WT", "title": "Klausur WT (Wahrscheinlichkeitstheorie)", "starts_at": "2027-02-17T17:30:00+01:00", "duration_min": 120 },
+    { "subject": "TGI", "title": "Klausur TGI", "starts_at": "2027-03-05T08:00:00+01:00", "duration_min": 120 },
+    { "subject": "OS", "title": "Klausur OS (Betriebssysteme)", "starts_at": "2027-03-17T15:00:00+01:00", "duration_min": 120 },
+    { "subject": "RO", "title": "Klausur TI – RO + Digitaltechnik", "starts_at": "2027-03-25T08:00:00+01:00", "duration_min": 180, "review_days": 3 }
+  ],
+  "milestones": [
+    { "subject": "PSE", "title": "Product-Vision-Entwurf", "due_date": "2026-11-23", "done": true },
+    { "subject": "PSE", "title": "Product-Vision-Kolloquium", "due_date": "2026-11-30", "done": true },
+    { "subject": "PSE", "title": "Zwischenpräsentation", "note": "laut Notion im Januar 2027" },
+    { "subject": "PSE", "title": "Projektabschluss", "due_date": "2027-03-31", "note": "laut Notion Ende März, genaues Datum offen" }
+  ],
+  "settings": {
+    "semester.start": "2026-10-19",
+    "mensa.canteen": "adenauerring",
+    "mensa.prefs": { "favorites": ["curry", "schnitzel", "pizza", "gnocchi"], "hiddenLines": ["Linie 1", "Linie 2"], "avoidTags": [] },
+    "calendar.hideTitles": ["Schlaf"]
+  }
+}

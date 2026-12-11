@@ -1,0 +1,539 @@
+// Lernplan-Generator: verteilt Themen auf freie Zeitfenster bis zu den Klausuren.
+// Reine Funktion ohne Datenbank, damit sie gut testbar ist.
+
+import { addDays, addMinutes, atMinutes, Interval, mergeIntervals, MINUTE, parseHm, startOfDay, subtractIntervals, ymd } from "../lib/time.js";
+
+export interface PlannerRules {
+  dayStart: string; // "08:00"
+  dayEnd: string; // "21:00"
+  /** Samstags und sonntags frühestens ab (später als dayStart, sonst gilt dayStart) */
+  weekendStart: string;
+  blockMinutes: number;
+  minBlockMinutes: number;
+  breakMinutes: number;
+  maxBlocksPerDay: number;
+  maxSameSubjectPerDay: number;
+  freeWeekdays: number[]; // 0 = Sonntag
+  bufferMinutes: number; // Abstand zu Terminen
+  reviewBlocksPerDay: number; // Blöcke pro Tag in der Wiederholungsphase
+  spacedReview: boolean;
+  /** Klausurphase: so viele Tage vor der ersten Klausur beginnt sie (0 = aus) */
+  examPhaseDays: number;
+  /** Blöcke pro Tag in der Klausurphase (gilt, wenn größer als maxBlocksPerDay) */
+  examPhaseMaxBlocksPerDay: number;
+  /** Am Klausurtag nichts anderes einplanen */
+  restOnExamDay: boolean;
+  /** Ist der Stoff eines Fachs durch, freie Zeit vor dessen Klausur mit Altklausuren füllen (Tage vorher, 0 = aus) */
+  practiceDays: number;
+  /**
+   * Stoff gleichmäßig bis eine Woche vor der Wiederholungsphase strecken (true) oder so früh wie möglich
+   * lernen (false). Gleichmäßig passt besser zum laufenden Semester und lässt Luft für Verpasstes.
+   */
+  spread: boolean;
+  /** Mittags 45 Minuten zwischen 11:30 und 14 Uhr freihalten (Mensa), wenn der Tag es hergibt */
+  lunchBreak: boolean;
+  /** Neuer Stoff ist so viele Tage vor der Klausur durch; danach nur noch Wiederholung und Altklausuren */
+  learnDoneDays: number;
+  /** In den letzten so vielen Tagen vor einer Klausur nur dieses Fach, sofern kein anderes im Rückstand ist (0 = aus) */
+  focusDays: number;
+  /** Faktor auf alle Zeitschätzungen der Themen (1,5 = 50 % mehr Zeit) */
+  effortFactor: number;
+}
+
+/** Fenster und Länge der Mittagspause (Minuten seit Mitternacht) */
+export const LUNCH = { from: 11 * 60 + 30, to: 14 * 60, minutes: 45, preferred: 12 * 60 };
+
+/** Bei gleichmäßiger Verteilung soll der Stoff so viele Tage vor der Wiederholungsphase durch sein. */
+export const SPREAD_BUFFER_DAYS = 3;
+/** Ab dieser Auslastung (Rest / freie Kapazität) wird nicht mehr gestreckt, sondern jede Lücke genutzt. */
+const SPREAD_MAX_LOAD = 0.6;
+
+export const DEFAULT_RULES: PlannerRules = {
+  dayStart: "08:00",
+  dayEnd: "21:00",
+  weekendStart: "10:00",
+  blockMinutes: 90,
+  minBlockMinutes: 45,
+  breakMinutes: 15,
+  maxBlocksPerDay: 3,
+  maxSameSubjectPerDay: 2,
+  freeWeekdays: [0],
+  bufferMinutes: 15,
+  reviewBlocksPerDay: 2,
+  spacedReview: true,
+  examPhaseDays: 21,
+  examPhaseMaxBlocksPerDay: 4,
+  restOnExamDay: true,
+  practiceDays: 14,
+  spread: true,
+  lunchBreak: true,
+  learnDoneDays: 14,
+  focusDays: 7,
+  effortFactor: 1.5,
+};
+
+export interface PlannerExam {
+  id: number;
+  subjectId: number;
+  label: string; // z. B. "WT"
+  startsAt: Date;
+  durationMin: number;
+  reviewDays: number;
+}
+
+export interface PlannerTopic {
+  id: number | null; // null = Pauschal-Aufwand ohne Themenliste
+  subjectId: number;
+  title: string;
+  remainingMinutes: number;
+  position: number;
+}
+
+export interface PlannerReview {
+  topicId: number;
+  subjectId: number;
+  title: string;
+  notBefore: Date;
+  minutes: number;
+}
+
+export interface PlannerInput {
+  now: Date;
+  rules: PlannerRules;
+  exams: PlannerExam[];
+  topics: PlannerTopic[];
+  reviews?: PlannerReview[];
+  /** Belegte Zeiten: Kalendertermine, erledigte oder fixierte Lernblöcke. */
+  busy: Interval[];
+  /** Freie Tage (JJJJ-MM-TT): krank, Familie, Umzug. Dort plant Orbit nichts. */
+  daysOff?: string[];
+  /** Zusätzliche Lerntage (JJJJ-MM-TT), an denen trotz freiem Wochentag geplant wird, etwa ein Sonntag vor der Klausur */
+  extraDays?: string[];
+  /** Lernblöcke, die schon feststehen (heute erledigt, laufend), zählen bei den Tagesgrenzen mit */
+  taken?: { subjectId: number; start: Date }[];
+}
+
+export type BlockKind = "learn" | "review" | "exam_prep";
+
+export interface BlockPart {
+  topicId: number | null;
+  minutes: number;
+}
+
+export interface PlannedBlock {
+  subjectId: number;
+  topicId: number | null;
+  kind: BlockKind;
+  title: string;
+  start: Date;
+  end: Date;
+  /** Bei Blöcken über mehrere Themen: wie viele Minuten auf welches Thema entfallen */
+  parts?: BlockPart[];
+}
+
+export interface ExamReport {
+  examId: number;
+  subjectId: number;
+  label: string;
+  neededMinutes: number;
+  plannedMinutes: number;
+  prepMinutes: number;
+  status: "ok" | "knapp" | "rueckstand";
+  learnDeadline: string; // YYYY-MM-DD, bis dahin soll der Stoff durch sein
+}
+
+export interface PlanResult {
+  blocks: PlannedBlock[];
+  exams: ExamReport[];
+  unplaced: { topicId: number | null; subjectId: number; title: string; minutes: number }[];
+  capacityMinutes: number;
+}
+
+interface Slot {
+  start: Date;
+  end: Date;
+  day: string;
+}
+
+function roundUpTo(d: Date, minutes: number): Date {
+  const ms = minutes * MINUTE;
+  return new Date(Math.ceil(d.getTime() / ms) * ms);
+}
+
+function minutesOf(i: Interval): number {
+  return Math.round((i.end.getTime() - i.start.getTime()) / MINUTE);
+}
+
+/** Zerlegt freie Zeit in Lernfenster. */
+/**
+ * Mittagspause in den freien Zeiten eines Tages: möglichst ab 12 Uhr, sonst etwas später bis 14 Uhr,
+ * sonst früher ab 11:30. Liegt der ganze Mittag in Vorlesungen, gibt es keine (dann ist ohnehin kein Block da).
+ */
+function findLunch(day: Date, free: Interval[]): Interval | null {
+  const fits = (startMin: number) => {
+    const iv = { start: atMinutes(day, startMin), end: atMinutes(day, startMin + LUNCH.minutes) };
+    return free.some((f) => f.start <= iv.start && f.end >= iv.end) ? iv : null;
+  };
+  for (let m = LUNCH.preferred; m + LUNCH.minutes <= LUNCH.to; m += 15) {
+    const iv = fits(m);
+    if (iv) return iv;
+  }
+  for (let m = LUNCH.preferred - 15; m >= LUNCH.from; m -= 15) {
+    const iv = fits(m);
+    if (iv) return iv;
+  }
+  return null;
+}
+
+export function buildSlots(input: PlannerInput, until: Date): Slot[] {
+  const { rules, now } = input;
+  const startMin = parseHm(rules.dayStart);
+  const endMin = parseHm(rules.dayEnd);
+  const weekendMin = parseHm(rules.weekendStart ?? rules.dayStart);
+  const busy: Interval[] = input.busy.map((b) => ({
+    start: addMinutes(b.start, -rules.bufferMinutes),
+    end: addMinutes(b.end, rules.bufferMinutes),
+  }));
+  for (const e of input.exams) {
+    // Klausurtag frei (Standard) oder zumindest rund um die Klausur nichts
+    if (rules.restOnExamDay) busy.push({ start: startOfDay(e.startsAt), end: addDays(startOfDay(e.startsAt), 1) });
+    else busy.push({ start: addMinutes(e.startsAt, -90), end: addMinutes(e.startsAt, e.durationMin + 60) });
+  }
+  const merged = mergeIntervals(busy);
+  const slots: Slot[] = [];
+  const earliest = roundUpTo(now, 15);
+  for (let day = startOfDay(now); day < until; day = addDays(day, 1)) {
+    if (rules.freeWeekdays.includes(day.getDay()) && !input.extraDays?.includes(ymd(day))) continue;
+    if (input.daysOff?.includes(ymd(day))) continue;
+    const weekend = day.getDay() === 0 || day.getDay() === 6;
+    let winStart = atMinutes(day, weekend ? Math.max(startMin, weekendMin) : startMin);
+    const winEnd = atMinutes(day, endMin);
+    if (winEnd <= earliest) continue;
+    if (winStart < earliest) winStart = earliest;
+    let free = subtractIntervals({ start: winStart, end: winEnd > until ? until : winEnd }, merged);
+    if (rules.lunchBreak) {
+      const lunch = findLunch(day, free);
+      if (lunch) free = free.flatMap((f) => subtractIntervals(f, [lunch]));
+    }
+    const daySlots: Slot[] = [];
+    for (const f of free) {
+      let cursor = f.start;
+      while (minutesOf({ start: cursor, end: f.end }) >= rules.minBlockMinutes) {
+        const end = new Date(Math.min(addMinutes(cursor, rules.blockMinutes).getTime(), f.end.getTime()));
+        daySlots.push({ start: cursor, end, day: ymd(day) });
+        cursor = addMinutes(end, rules.breakMinutes);
+      }
+    }
+    slots.push(...daySlots);
+  }
+  return slots;
+}
+
+interface WorkItem {
+  topicId: number | null;
+  subjectId: number;
+  title: string;
+  minutes: number;
+}
+
+/** Erstellt den Plan. */
+export function planStudy(input: PlannerInput): PlanResult {
+  const { rules } = input;
+  const exams = [...input.exams].filter((e) => e.startsAt > input.now).sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+  if (exams.length === 0) return { blocks: [], exams: [], unplaced: [], capacityMinutes: 0 };
+
+  const lastExam = exams[exams.length - 1];
+  const slots = buildSlots(input, lastExam.startsAt);
+  const capacityMinutes = slots.reduce((s, x) => s + minutesOf(x), 0);
+
+  // Pro Fach: nächste Klausur, Lern-Deadline (Beginn der Wiederholungsphase) und Arbeitsvorrat
+  const examBySubject = new Map<number, PlannerExam>();
+  for (const e of exams) if (!examBySubject.has(e.subjectId)) examBySubject.set(e.subjectId, e);
+  const learnDeadline = new Map<number, Date>();
+  const prepDays = new Map<string, number[]>(); // Tag → Fächer in Wiederholungsphase
+  for (const [sid, e] of examBySubject) {
+    const examDay = startOfDay(e.startsAt);
+    const deadline = addDays(examDay, -Math.max(0, e.reviewDays, rules.learnDoneDays ?? 0));
+    learnDeadline.set(sid, deadline);
+    for (let d = deadline; d < examDay; d = addDays(d, 1)) {
+      const k = ymd(d);
+      prepDays.set(k, [...(prepDays.get(k) ?? []), sid]);
+    }
+    // Klausurtag selbst: vor der Klausur noch ein kurzer Wiederholungsblock möglich, nicht eingeplant
+  }
+
+  // Fokuswoche: in den letzten focusDays vor einer Klausur gehört der Tag diesem Fach.
+  // Liegen zwei Fokuswochen übereinander, gewinnt die frühere Klausur.
+  const focusOf = new Map<string, number>();
+  if ((rules.focusDays ?? 0) > 0) {
+    for (const e of [...exams].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())) {
+      const examDay = startOfDay(e.startsAt);
+      for (let d = addDays(examDay, -rules.focusDays); d < examDay; d = addDays(d, 1)) {
+        const k = ymd(d);
+        if (!focusOf.has(k)) focusOf.set(k, e.subjectId);
+      }
+    }
+  }
+  /** Tag ist Fokustag eines anderen Fachs */
+  const focusedElsewhere = (sid: number, day: string) => focusOf.has(day) && focusOf.get(day) !== sid;
+
+  const queues = new Map<number, WorkItem[]>();
+  // Reste bis 10 Minuten gelten als erledigt (Schätzungen sind nie so genau)
+  const sortedTopics = [...input.topics].filter((t) => t.remainingMinutes > 10 && examBySubject.has(t.subjectId)).sort((a, b) => a.position - b.position);
+  for (const t of sortedTopics) {
+    const q = queues.get(t.subjectId) ?? [];
+    q.push({ topicId: t.id, subjectId: t.subjectId, title: t.title, minutes: t.remainingMinutes });
+    queues.set(t.subjectId, q);
+  }
+  const needed = new Map<number, number>();
+  for (const [sid, q] of queues)
+    needed.set(
+      sid,
+      q.reduce((s, w) => s + w.minutes, 0),
+    );
+
+  // Wiederholungen nur für Fächer, deren Klausur noch kommt (nach der Klausur wäre das verschenkte Zeit)
+  const reviews = rules.spacedReview
+    ? [...(input.reviews ?? [])].filter((r) => examBySubject.has(r.subjectId)).sort((a, b) => a.notBefore.getTime() - b.notBefore.getTime())
+    : [];
+
+  // Klausurphase: ab examPhaseDays vor der ersten Klausur sind mehr Blöcke pro Tag erlaubt
+  const phaseStart = rules.examPhaseDays > 0 ? ymd(addDays(startOfDay(exams[0].startsAt), -rules.examPhaseDays)) : null;
+  const inPhase = (day: string) => phaseStart !== null && day >= phaseStart;
+  const dayCap = (day: string) => (inPhase(day) ? Math.max(rules.maxBlocksPerDay, rules.examPhaseMaxBlocksPerDay) : rules.maxBlocksPerDay);
+  const sameCap = (day: string) => (inPhase(day) ? Math.max(rules.maxSameSubjectPerDay, Math.ceil(dayCap(day) / 2)) : rules.maxSameSubjectPerDay);
+
+  // Restkapazität eines Fachs bis zu seiner Deadline. Zählt pro Tag nur, was die Tagesregeln
+  // diesem Fach noch erlauben, sonst wirkt ein Fach mit knapper Deadline zu entspannt.
+  const remainingCapacity = (sid: number, fromIdx: number): number => {
+    const dl = learnDeadline.get(sid)!;
+    const byDay = new Map<string, number>();
+    for (let i = fromIdx; i < queueSlots.length; i++) {
+      const s = queueSlots[i];
+      if (s.end > dl) break;
+      if (focusedElsewhere(sid, s.day)) continue;
+      byDay.set(s.day, (byDay.get(s.day) ?? 0) + minutesOf(s));
+    }
+    let sum = 0;
+    for (const [day, minutes] of byDay) {
+      const info = perDay.get(day);
+      // Wiederholungsblöcke anderer Fächer an diesem Tag gehen vor
+      const prepOthers = (prepDays.get(day) ?? []).filter((x) => x !== sid).length * rules.reviewBlocksPerDay;
+      const blocksLeft = Math.max(0, Math.min(dayCap(day) - (info?.total ?? 0) - prepOthers, sameCap(day) - (info?.bySubject.get(sid) ?? 0)));
+      sum += Math.min(minutes, blocksLeft * rules.blockMinutes);
+    }
+    return sum;
+  };
+
+  const blocks: PlannedBlock[] = [];
+  const planned = new Map<number, number>();
+  const prepPlanned = new Map<number, number>();
+  const perDay = new Map<string, { total: number; bySubject: Map<number, number>; prep: Map<number, number>; practice: Map<number, number>; last?: number }>();
+  const dayInfo = (day: string) => {
+    let d = perDay.get(day);
+    if (!d) {
+      d = { total: 0, bySubject: new Map(), prep: new Map(), practice: new Map() };
+      perDay.set(day, d);
+    }
+    return d;
+  };
+
+  for (const t of input.taken ?? []) {
+    const d = dayInfo(ymd(t.start));
+    d.total++;
+    d.bySubject.set(t.subjectId, (d.bySubject.get(t.subjectId) ?? 0) + 1);
+  }
+
+  const queueSlots: Slot[] = [...slots];
+
+  // Gleichmäßig verteilen: pro Fach die Lerntage bis zum Ziel (eine Woche vor der Wiederholungsphase).
+  // Ein Fach bekommt erst wieder einen Block, wenn sein Soll bis heute die Mitte des nächsten Blocks erreicht.
+  const paceIndex = new Map<number, Map<string, number>>();
+  if (rules.spread) {
+    const firstDay = slots[0]?.day;
+    for (const sid of queues.keys()) {
+      const dl = learnDeadline.get(sid)!;
+      let goal = addDays(dl, -SPREAD_BUFFER_DAYS);
+      if (!firstDay || ymd(goal) <= firstDay) goal = dl;
+      const days = [...new Set(slots.filter((x) => x.end <= goal && !focusedElsewhere(sid, x.day)).map((x) => x.day))];
+      paceIndex.set(sid, new Map(days.map((d, i) => [d, (i + 1) / days.length])));
+    }
+  }
+  const paceTarget = (sid: number, day: string) => {
+    const idx = paceIndex.get(sid);
+    if (!idx || idx.size === 0) return Infinity;
+    const share = idx.get(day) ?? (day > [...idx.keys()].pop()! ? 1 : 0);
+    return (needed.get(sid) ?? 0) * share;
+  };
+  // Kapazität vor dem Verteilen, für die Ampel in den Berichten
+  const initialCapacity = new Map<number, number>();
+  for (const sid of examBySubject.keys()) initialCapacity.set(sid, remainingCapacity(sid, 0));
+
+  for (let i = 0; i < queueSlots.length; i++) {
+    const slot = queueSlots[i];
+    const info = dayInfo(slot.day);
+    if (info.total >= dayCap(slot.day)) continue;
+    const slotMin = minutesOf(slot);
+
+    const place = (b: Omit<PlannedBlock, "start" | "end">, minutes: number) => {
+      const minLen = b.kind === "review" ? 30 : rules.minBlockMinutes;
+      const length = Math.min(slotMin, Math.max(minLen, Math.ceil(minutes / 15) * 15));
+      const end = addMinutes(slot.start, length);
+      blocks.push({ ...b, start: slot.start, end });
+      info.total++;
+      info.bySubject.set(b.subjectId, (info.bySubject.get(b.subjectId) ?? 0) + 1);
+      info.last = b.subjectId;
+      // Rest des Fensters wieder verfügbar machen
+      const restStart = addMinutes(end, rules.breakMinutes);
+      if (minutesOf({ start: restStart, end: slot.end }) >= rules.minBlockMinutes) {
+        queueSlots.splice(i + 1, 0, { start: restStart, end: slot.end, day: slot.day });
+      }
+      return length;
+    };
+
+    // 1) Wiederholungsphase vor einer Klausur hat Vorrang
+    // In der Fokuswoche nur das Fokusfach, dafür so viele Blöcke, wie der Tag hergibt
+    const focus = focusOf.get(slot.day);
+    // Wird ein anderes Fach sonst nicht mehr fertig, bekommt das Fokusfach nur die üblichen Wiederholungsblöcke
+    const othersBehind = () =>
+      [...queues.entries()].some(([sid, q]) => sid !== focus && q.length > 0 && slot.end <= learnDeadline.get(sid)! && q.reduce((x, w) => x + w.minutes, 0) / Math.max(1, remainingCapacity(sid, i)) > 1);
+    const prepCap = (sid: number) => (focus === sid && !othersBehind() ? Math.max(rules.reviewBlocksPerDay, dayCap(slot.day)) : rules.reviewBlocksPerDay);
+    const prepSubjects = (prepDays.get(slot.day) ?? []).filter((sid) => !focusedElsewhere(sid, slot.day) && (info.prep.get(sid) ?? 0) < prepCap(sid));
+    if (prepSubjects.length > 0) {
+      prepSubjects.sort((a, b) => examBySubject.get(a)!.startsAt.getTime() - examBySubject.get(b)!.startsAt.getTime());
+      const sid = prepSubjects[0];
+      const e = examBySubject.get(sid)!;
+      const len = place({ subjectId: sid, topicId: null, kind: "exam_prep", title: `${e.label}: Wiederholung und Altklausuren` }, slotMin);
+      info.prep.set(sid, (info.prep.get(sid) ?? 0) + 1);
+      prepPlanned.set(sid, (prepPlanned.get(sid) ?? 0) + len);
+      continue;
+    }
+
+    // 2) Fällige Kurzwiederholungen (Spaced Repetition), höchstens eine pro Fenster
+    const dueReviewIdx = reviews.findIndex((r) => r.notBefore <= slot.start && learnDeadline.get(r.subjectId)! >= slot.end && !focusedElsewhere(r.subjectId, slot.day));
+    if (dueReviewIdx >= 0) {
+      const r = reviews.splice(dueReviewIdx, 1)[0];
+      const e = examBySubject.get(r.subjectId);
+      place({ subjectId: r.subjectId, topicId: r.topicId, kind: "review", title: `${e?.label ?? ""} Wiederholen: ${r.title}`.trim() }, r.minutes);
+      continue;
+    }
+
+    // 4) Stoff eines Fachs durch: freie Zeit in den letzten Wochen vor seiner Klausur mit Altklausuren füllen
+    const tryPractice = () => {
+      const practice = [...examBySubject.values()]
+        .filter((e) => {
+          const sid = e.subjectId;
+          if ((queues.get(sid)?.length ?? 0) > 0 || rules.practiceDays <= 0 || focusedElsewhere(sid, slot.day)) return false;
+          if (slot.end > learnDeadline.get(sid)! || slot.start < addDays(startOfDay(e.startsAt), -rules.practiceDays)) return false;
+          // für die nächste Klausur bis zu reviewBlocksPerDay am Tag, für spätere höchstens einer
+          const next = exams.find((x) => x.startsAt > slot.start);
+          const cap = next?.subjectId === sid ? Math.max(1, rules.reviewBlocksPerDay) : 1;
+          return (info.practice.get(sid) ?? 0) < cap;
+        })
+        .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())[0];
+      if (!practice) return;
+      const len = place({ subjectId: practice.subjectId, topicId: null, kind: "exam_prep", title: `${practice.label}: Altklausur rechnen` }, rules.blockMinutes);
+      info.practice.set(practice.subjectId, (info.practice.get(practice.subjectId) ?? 0) + 1);
+      prepPlanned.set(practice.subjectId, (prepPlanned.get(practice.subjectId) ?? 0) + len);
+    };
+
+    // 3) Lernstoff nach Dringlichkeit
+    const candidates = [...queues.entries()].filter(([sid, q]) => q.length > 0 && slot.end <= learnDeadline.get(sid)!);
+    if (candidates.length === 0) {
+      tryPractice();
+      continue;
+    }
+    const scored = candidates.flatMap(([sid, q]) => {
+      const rest = q.reduce((s, w) => s + w.minutes, 0);
+      const cap = Math.max(1, remainingCapacity(sid, i));
+      let urgency = rest / cap;
+      // Fokuswoche eines anderen Fachs: nur, wenn dieses Fach sonst nicht mehr fertig wird
+      if (focusedElsewhere(sid, slot.day) && urgency <= 1) return [];
+      // Gestreckt: vorgearbeitet genug, solange das Fach nicht knapp wird. Am ersten Plantag ist jedes Fach
+      // dran (Soll > 0), damit häufiges Neuplanen nach verpassten Blöcken nichts immer weiter nach hinten schiebt.
+      if (rules.spread && urgency <= SPREAD_MAX_LOAD && (planned.get(sid) ?? 0) >= paceTarget(sid, slot.day)) return [];
+      const today = info.bySubject.get(sid) ?? 0;
+      // Abwechslung, außer ein Fach liegt in der Klausurphase im Rückstand: dann geht es vor
+      if (today >= sameCap(slot.day) && !(inPhase(slot.day) && urgency > 1)) urgency -= 10;
+      if (info.last === sid) urgency -= 0.05;
+      return [{ sid, urgency }];
+    });
+    if (scored.length === 0) {
+      // Alle Fächer liegen im Soll: Lücke bleibt frei, außer für Altklausuren eines fertigen Fachs
+      tryPractice();
+      continue;
+    }
+    scored.sort((a, b) => b.urgency - a.urgency || examBySubject.get(a.sid)!.startsAt.getTime() - examBySubject.get(b.sid)!.startsAt.getTime());
+    const chosen = scored[0];
+    if (chosen.urgency < -5 && scored.every((s) => s.urgency < -5)) continue; // alle Fächer heute schon ausgereizt
+    const q = queues.get(chosen.sid)!;
+    const e = examBySubject.get(chosen.sid)!;
+    // Blöcke voll nutzen und angrenzende Themen zusammenfassen (90 min = 60 min Thema A + 30 min Thema B).
+    // Bleibt vom Fach nur wenig mehr als ein Block übrig, lieber zwei gleich lange Blöcke als Block plus Stummel.
+    const total = q.reduce((s, w) => s + w.minutes, 0);
+    let target = Math.ceil(total / 15) * 15;
+    if (total > slotMin && total < slotMin + rules.minBlockMinutes) target = Math.ceil(total / 2 / 15) * 15;
+    const len = Math.min(slotMin, Math.max(rules.minBlockMinutes, target));
+    const parts: (BlockPart & { title: string })[] = [];
+    let left = len;
+    while (left >= 15 && q.length > 0) {
+      const item = q[0];
+      const take = Math.min(item.minutes, left);
+      const last = parts[parts.length - 1];
+      if (last && last.topicId === item.topicId) last.minutes += take;
+      else parts.push({ topicId: item.topicId, minutes: take, title: item.title });
+      item.minutes -= take;
+      left -= take;
+      if (item.minutes <= 10) q.shift();
+    }
+    const title = parts.length === 1 ? parts[0].title : parts.length === 2 ? `${parts[0].title} + ${parts[1].title}` : `${parts[0].title} + ${parts.length - 1} weitere`;
+    place(
+      {
+        subjectId: chosen.sid,
+        topicId: parts[0]?.topicId ?? null,
+        kind: "learn",
+        title: `${e.label}: ${title}`,
+        ...(parts.length > 1 ? { parts: parts.map(({ topicId, minutes }) => ({ topicId, minutes })) } : {}),
+      },
+      len,
+    );
+    planned.set(chosen.sid, (planned.get(chosen.sid) ?? 0) + len);
+  }
+
+  const unplaced: PlanResult["unplaced"] = [];
+  for (const q of queues.values()) for (const w of q) if (w.minutes > 10) unplaced.push({ topicId: w.topicId, subjectId: w.subjectId, title: w.title, minutes: w.minutes });
+
+  const reports: ExamReport[] = [...examBySubject.values()].map((e) => {
+    const need = needed.get(e.subjectId) ?? 0;
+    const got = planned.get(e.subjectId) ?? 0;
+    const missing = unplaced.filter((u) => u.subjectId === e.subjectId).reduce((s, u) => s + u.minutes, 0);
+    let status: ExamReport["status"] = "ok";
+    if (missing > 0) status = "rueckstand";
+    else if (need > 0) {
+      const cap = initialCapacity.get(e.subjectId) ?? 0;
+      if (cap > 0 && need / cap > 0.6) status = "knapp";
+    }
+    return {
+      examId: e.id,
+      subjectId: e.subjectId,
+      label: e.label,
+      neededMinutes: need,
+      plannedMinutes: got,
+      prepMinutes: prepPlanned.get(e.subjectId) ?? 0,
+      status,
+      learnDeadline: ymd(learnDeadline.get(e.subjectId)!),
+    };
+  });
+
+  blocks.sort((a, b) => a.start.getTime() - b.start.getTime());
+  return { blocks, exams: reports, unplaced, capacityMinutes };
+}
+
+/** Termine für Kurzwiederholungen nach dem Abhaken eines Themas: +3, +7, +14 Tage. */
+export function spacedReviewDates(doneAt: Date): Date[] {
+  return [3, 7, 14].map((d) => {
+    const r = addDays(startOfDay(doneAt), d);
+    r.setHours(8, 0, 0, 0);
+    return r;
+  });
+}

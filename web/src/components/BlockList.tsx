@@ -1,0 +1,87 @@
+import type { StudyBlock } from "../lib/types";
+import { act, post } from "../lib/api";
+import { markBlockDone } from "../lib/blocks";
+import { useStore } from "../lib/store";
+import { hm, longDate, ymd } from "../lib/format";
+import { activityForBlock, blockKind } from "./BriefingView";
+import { Empty } from "./ui";
+import { isPracticeBlock, openPracticeSheet } from "./PracticeSheet";
+import { IconCheck, IconPlay, IconSkip } from "./Icons";
+
+const STATUS_TEXT: Record<string, string> = { done: "erledigt", partial: "teilweise", missed: "verpasst", skipped: "verschoben", cancelled: "abgesagt" };
+
+/** Lernblöcke nach Tagen gruppiert, mit Aktionen. */
+export function BlockList({ blocks, actions = true, onDayOff }: { blocks: StudyBlock[]; actions?: boolean; onDayOff?: (day: string, openBlocks: number) => void }) {
+  const { subject, colorOf, startTimer } = useStore();
+  const visible = blocks.filter((b) => b.status !== "cancelled");
+  if (visible.length === 0) return <Empty>Keine Lernblöcke in diesem Zeitraum.</Empty>;
+  const days = new Map<string, StudyBlock[]>();
+  for (const b of visible) {
+    const k = ymd(new Date(b.start_at));
+    days.set(k, [...(days.get(k) ?? []), b]);
+  }
+  const now = new Date();
+  return (
+    <div className="stack" style={{ gap: 14 }}>
+      {[...days.entries()].map(([day, list]) => {
+        const openLater = list.filter((b) => b.status === "planned" && new Date(b.end_at) > now).length;
+        return (
+        <div key={day}>
+          <div className="hstack between" style={{ margin: "0 0 6px 4px", flexWrap: "nowrap" }}>
+            <span className="small muted" style={{ fontWeight: 600 }}>
+              {longDate(day)}
+            </span>
+            {actions && onDayOff && openLater > 0 && (
+              <button className="btn ghost small" style={{ padding: "2px 6px", minHeight: 0 }} onClick={() => onDayOff(day, list.filter((b) => b.status === "planned").length)}>
+                Frei nehmen
+              </button>
+            )}
+          </div>
+          <div className="card flat list">
+            {list.map((b) => {
+              const s = subject(b.subject_id);
+              const future = new Date(b.end_at) > now;
+              return (
+                <div key={b.id} className="row" style={{ opacity: b.status === "planned" ? 1 : 0.6 }}>
+                  <span className="dot" style={{ background: colorOf(b.subject_id) }} />
+                  <div className="grow">
+                    <div className="title clamp-2">{b.title}</div>
+                    <div className="meta">
+                      {hm(b.start_at)}–{hm(b.end_at)}
+                      {/* Kürzel nur, wenn es nicht schon im Titel steht; „Lernblock“ ist der Normalfall */}
+                      {s && !b.title.startsWith(s.code) ? ` · ${s.code}` : ""}
+                      {b.kind !== "learn" ? ` · ${blockKind(b.kind)}` : ""}
+                      {b.status !== "planned" ? ` · ${STATUS_TEXT[b.status] ?? b.status}` : ""}
+                    </div>
+                  </div>
+                  {actions && b.status === "planned" && (
+                    <div className="hstack" style={{ flexWrap: "nowrap", gap: 4 }}>
+                      <button className="icon-btn" aria-label="Timer starten" onClick={() => void startTimer({ subject_id: b.subject_id, block_id: b.id, activity: activityForBlock(b.kind) })}>
+                        <IconPlay />
+                      </button>
+                      <button
+                        className="icon-btn"
+                        aria-label={isPracticeBlock(b) ? "Altklausur eintragen" : "Erledigt"}
+                        onClick={() =>
+                          isPracticeBlock(b) ? openPracticeSheet({ subjectId: b.subject_id, blockId: b.id }) : void markBlockDone(b.id)
+                        }
+                      >
+                        <IconCheck />
+                      </button>
+                      {future && (
+                        <button className="icon-btn" aria-label="Verschieben" onClick={() => void act(() => post(`/plan/blocks/${b.id}/skip`), "Verschoben, Plan neu verteilt")}>
+                          <IconSkip />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        );
+      })}
+    </div>
+  );
+}

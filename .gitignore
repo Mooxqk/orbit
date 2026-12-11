@@ -1,0 +1,13 @@
+node_modules/
+dist/
+data/
+ilias/
+/demo/
+.env
+pferd/login.txt
+pferd/pferd.cfg
+*.db
+*.db-shm
+*.db-wal
+dist-demo/
+caddy/daten/
