@@ -208,6 +208,22 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX milestones_subject ON milestones(subject_id, due_date);
   `,
+  // 7: Studium: Module mit ECTS und Note, auch aus früheren Semestern
+  `
+  CREATE TABLE modules (
+    id INTEGER PRIMARY KEY,
+    semester TEXT NOT NULL,
+    title TEXT NOT NULL,
+    ects REAL NOT NULL,
+    grade REAL,
+    status TEXT NOT NULL DEFAULT 'passed',
+    counts INTEGER NOT NULL DEFAULT 1,
+    subject_id INTEGER REFERENCES subjects(id) ON DELETE SET NULL,
+    note TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX modules_semester ON modules(semester);
+  `,
 ];
 
 export class Db {

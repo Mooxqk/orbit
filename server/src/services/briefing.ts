@@ -57,7 +57,7 @@ export interface Briefing {
   time: { todayMinutes: number; yesterdayMinutes: number; streak: number; bySubjectToday: { code: string; minutes: number }[] };
   tomorrow?: { events: BriefingEvent[]; blocks: Briefing["blocks"]; mensa: Briefing["mensa"]; weather?: WeatherSummary | null };
   /** Klausuren der letzten 3 Tage, nach denen das Fach fertig ist, mit dessen noch offenen Aufgaben */
-  examsDone?: { id: number; code: string; title: string; color: string; startsAt: string; openTasks: { id: number; title: string }[] }[];
+  examsDone?: { id: number; subjectId: number; code: string; title: string; color: string; startsAt: string; openTasks: { id: number; title: string }[] }[];
   /** Heute freigenommen (krank, Familie …): keine Lernblöcke */
   dayOff?: boolean;
   /** Grund des freien Tages, wenn einer eingetragen ist (z. B. „PSE: Zwischenpräsentation“) */
@@ -362,6 +362,7 @@ export function examsDoneRecently(db: Db, now = new Date()): NonNullable<Briefin
     })
     .map((e) => ({
       id: e.id,
+      subjectId: e.subject_id,
       code: e.code,
       title: e.title,
       color: e.color,

@@ -65,6 +65,13 @@ export function ExamDoneCard({ b }: { b: Briefing }) {
               </div>
             </>
           )}
+          {e.subjectId != null && (
+            <div style={{ padding: "8px 16px 0" }}>
+              <Link to={`/mehr/studium?fach=${e.subjectId}`} className="btn small">
+                Note eintragen, wenn sie da ist
+              </Link>
+            </div>
+          )}
           <div className="tiny muted" style={{ padding: "8px 16px 14px" }}>
             Nachklausur? Unter <Link to="/mehr/faecher" style={{ textDecoration: "underline" }}>Fächer und Klausuren</Link> den neuen Termin eintragen, dann ist {e.code} wieder
             im Plan.

@@ -31,6 +31,7 @@ const Briefings = lazy(() => import("./pages/settings/Briefings").then((m) => ({
 const BriefingDetail = lazy(() => import("./pages/settings/Briefings").then((m) => ({ default: m.BriefingDetail })));
 const WeatherPage = lazy(() => import("./pages/settings/WeatherPage").then((m) => ({ default: m.WeatherPage })));
 const NotionSettings = lazy(() => import("./pages/settings/NotionSettings").then((m) => ({ default: m.NotionSettings })));
+const Studies = lazy(() => import("./pages/Studies").then((m) => ({ default: m.Studies })));
 const Review = lazy(() => import("./pages/Review").then((m) => ({ default: m.Review })));
 const BackupPage = lazy(() => import("./pages/settings/Backup").then((m) => ({ default: m.BackupPage })));
 const SetupPage = lazy(() => import("./pages/settings/Setup").then((m) => ({ default: m.SetupPage })));
@@ -66,6 +67,7 @@ const routes: [RegExp, (m: RegExpMatchArray) => ReactNode][] = [
   [/^\/mehr\/notion$/, () => <NotionSettings />],
   [/^\/mehr\/einrichtung$/, () => <SetupPage />],
   [/^\/mehr\/sicherung$/, () => <BackupPage />],
+  [/^\/mehr\/studium$/, () => <Studies />],
   [/^\/rueckblick$/, () => <Review />],
   [/^\/karten$/, () => <CardsHome />],
   [/^\/karten\/lernen$/, () => <StudyRoute />],

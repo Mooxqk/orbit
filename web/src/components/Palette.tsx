@@ -42,6 +42,7 @@ const PAGES: [string, string, string][] = [
   ["Mitteilungen", "/mehr/benachrichtigungen", ""],
   ["Fächer und Klausuren", "/mehr/faecher", ""],
   ["Lernregeln", "/mehr/lernregeln", ""],
+  ["Studium und Noten", "/mehr/studium", "ects schnitt note semester"],
   ["Verbindungen", "/mehr/verbindungen", ""],
   ["Siri und Kurzbefehle", "/mehr/kurzbefehle", ""],
 ];

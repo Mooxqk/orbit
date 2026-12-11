@@ -12,6 +12,7 @@ import {
   IconCloud,
   IconDownload,
   IconFile,
+  IconGrad,
   IconLearn,
   IconLink,
   IconLogout,
@@ -27,6 +28,7 @@ const ITEMS = [
   { to: "/mehr/verbindungen", label: "Verbindungen", sub: "Google Calendar, ILIAS, Notion", icon: IconLink },
   { to: "/mehr/benachrichtigungen", label: "Mitteilungen", sub: "Briefing-Zeiten, Erinnerungen, Ruhezeit", icon: IconBell },
   { to: "/mehr/faecher", label: "Fächer und Klausuren", sub: "Farben, ECTS, Termine, Semesterstart", icon: IconLearn },
+  { to: "/mehr/studium", label: "Studium und Noten", sub: "ECTS, Notenschnitt, frühere Semester", icon: IconGrad },
   { to: "/mehr/lernregeln", label: "Lernregeln", sub: "Lernzeiten, Blocklänge, freie Tage", icon: IconSliders },
   { to: "/mehr/mensa", label: "Mensa-Vorlieben", sub: "Mensa, Lieblingsessen, ausgeblendete Linien", icon: IconMensa },
   { to: "/mehr/kurzbefehle", label: "Siri und Kurzbefehle", sub: "Timer, Aufgaben und Briefing per Sprache", icon: IconSiri },
@@ -68,7 +70,7 @@ export function More() {
         </button>
       </div>
       <div className="tiny muted center mt2">
-        <IconCalendar style={{ width: 12, height: 12, verticalAlign: -1 }} /> Orbit 0.1 · läuft auf deinem Raspberry Pi
+        <IconCalendar style={{ width: 12, height: 12, verticalAlign: -1 }} /> Orbit 0.1 · läuft auf deinem Server
       </div>
     </>
   );

@@ -306,7 +306,7 @@ export interface Briefing {
   time: { todayMinutes: number; yesterdayMinutes: number; streak: number; bySubjectToday: { code: string; minutes: number }[] };
   tomorrow?: { events: BriefingEvent[]; blocks: BriefingBlock[]; mensa: Briefing["mensa"]; weather?: WeatherSummary | null };
   /** Letzte Klausur eines Fachs in den letzten 3 Tagen geschrieben */
-  examsDone?: { id: number; code: string; title: string; color: string; startsAt: string; openTasks: { id: number; title: string }[] }[];
+  examsDone?: { id: number; subjectId?: number; code: string; title: string; color: string; startsAt: string; openTasks: { id: number; title: string }[] }[];
   /** Heute freigenommen: keine Lernblöcke */
   dayOff?: boolean;
   dayOffReason?: string;
@@ -532,4 +532,34 @@ export interface SubjectTemplate {
   cards: { front: string; back: string; exists: boolean }[];
   topicsText: string;
   cardsText: string;
+}
+
+export type ModuleStatus = "passed" | "planned" | "failed";
+
+export interface StudyModule {
+  id: number;
+  semester: string;
+  title: string;
+  ects: number;
+  grade: number | null;
+  status: ModuleStatus;
+  counts: boolean;
+  subject_id: number | null;
+  note: string | null;
+  created_at: string;
+}
+
+export interface StudiesSummary {
+  current: string;
+  targetEcts: number;
+  passedEcts: number;
+  plannedEcts: number;
+  average: number | null;
+  averageTruncated: number | null;
+  gradedEcts: number;
+  failed: number;
+  semesters: { semester: string; passedEcts: number; plannedEcts: number; average: number | null; modules: number }[];
+  pace: { semesters: number; ectsPerSemester: number; semestersLeft: number | null } | null;
+  missing: { id: number; code: string; name: string; ects: number }[];
+  semesterOptions: string[];
 }

@@ -246,3 +246,9 @@ export const IconCheckCircle = (p: P) => (
     <path d="M8 12.5l2.7 2.7L16 9.8" />
   </svg>
 );
+export const IconGrad = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M2.5 9 12 4.5 21.5 9 12 13.5z" />
+    <path d="M6.5 11v4.6c0 1.4 2.5 2.9 5.5 2.9s5.5-1.5 5.5-2.9V11M21.5 9v5.5" />
+  </svg>
+);
