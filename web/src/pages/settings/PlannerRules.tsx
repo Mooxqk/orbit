@@ -223,12 +223,12 @@ function SubjectRulesCard({ rules, onChange }: { rules: PlannerRules; onChange: 
           const rule = all[String(s.id)];
           return (
             <div key={s.id} className="stack" style={{ gap: 8, borderTop: "1px solid var(--line, #2a2a2a)", paddingTop: 10 }}>
-              <div className="hstack between">
+              <div className="hstack between" style={{ flexWrap: "nowrap" }}>
                 <strong>{s.code}</strong>
-                <span>
-                  Nur wiederholen
+                <div className="hstack" style={{ flexWrap: "nowrap", gap: 8 }}>
+                  <span>Nur wiederholen</span>
                   <Toggle checked={Boolean(rule?.reviewOnly)} onChange={(v) => update(s.id, { reviewOnly: v })} label={`${s.code} nur wiederholen`} />
-                </span>
+                </div>
               </div>
               {(["only", "skip"] as const).map((key) => (
                 <div key={key} className="stack" style={{ gap: 6 }}>
