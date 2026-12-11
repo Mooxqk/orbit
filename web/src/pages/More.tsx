@@ -20,6 +20,7 @@ import {
   IconNote,
   IconSiri,
   IconSliders,
+  IconUsers,
 } from "../components/Icons";
 
 const ITEMS = [
@@ -40,11 +41,16 @@ const ITEMS = [
 ];
 
 export function More() {
+  const owner = localStorage.getItem("orbit.owner") !== "0";
+  // Freundeskonten: ILIAS und Notion laufen nur im Hauptkonto
+  const items = owner
+    ? [...ITEMS, { to: "/mehr/konten", label: "Konten für Freunde", sub: "Eigenes Orbit für Freunde auf deinem Server", icon: IconUsers }]
+    : ITEMS.filter((i) => i.to !== "/mehr/notion" && i.to !== "/mehr/ilias");
   return (
     <>
       <PageHead title="Mehr" gear={false} />
       <div className="card flat list">
-        {ITEMS.map((i) => (
+        {items.map((i) => (
           <Link key={i.to} to={i.to} className="row tap">
             <i.icon style={{ width: 22, height: 22, flex: "none" }} />
             <div className="grow">
@@ -61,7 +67,12 @@ export function More() {
           style={{ background: "none", border: "none", width: "100%", textAlign: "left", color: "var(--bad)" }}
           onClick={async () => {
             await post("/auth/logout").catch(() => undefined);
+            // Nichts vom Konto auf dem Gerät lassen (falls sich danach jemand anderes anmeldet)
+            const keep = localStorage.getItem("orbit.loginName");
+            for (const k of Object.keys(localStorage)) if (k.startsWith("orbit.")) localStorage.removeItem(k);
+            if (keep) localStorage.setItem("orbit.loginName", keep);
             localStorage.setItem("orbit.authed", "0");
+            if (typeof caches !== "undefined") await caches.delete("orbit-api").catch(() => false);
             hardHome();
           }}
         >

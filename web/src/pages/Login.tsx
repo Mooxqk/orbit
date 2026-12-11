@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { post, errorText } from "../lib/api";
 
-export function Login({ passwordConfigured, onDone }: { passwordConfigured: boolean; onDone: () => void }) {
+export function Login({ passwordConfigured, askName, onDone }: { passwordConfigured: boolean; askName?: boolean; onDone: () => void }) {
   const [pw, setPw] = useState("");
+  const [name, setName] = useState(() => localStorage.getItem("orbit.loginName") ?? "");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   return (
@@ -20,7 +21,8 @@ export function Login({ passwordConfigured, onDone }: { passwordConfigured: bool
           setBusy(true);
           setErr(null);
           try {
-            await post("/auth/login", { password: pw });
+            await post("/auth/login", askName && name.trim() ? { name: name.trim(), password: pw } : { password: pw });
+            if (askName) localStorage.setItem("orbit.loginName", name.trim());
             onDone();
           } catch (x) {
             setErr(errorText(x));
@@ -29,7 +31,8 @@ export function Login({ passwordConfigured, onDone }: { passwordConfigured: bool
           }
         }}
       >
-        <input className="input" type="password" autoComplete="current-password" placeholder="Passwort" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus />
+        {askName && <input className="input" autoComplete="username" placeholder="Dein Name" value={name} onChange={(e) => setName(e.target.value)} autoFocus={!name} />}
+        <input className="input" type="password" autoComplete="current-password" placeholder="Passwort" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus={!askName || Boolean(name)} />
         <button className="btn primary block" disabled={busy || !pw}>
           {busy ? "…" : "Anmelden"}
         </button>

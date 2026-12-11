@@ -1,7 +1,8 @@
 import { serve } from "@hono/node-server";
 import { config } from "./config.js";
 import { Db } from "./db.js";
-import { createApp } from "./app.js";
+import { MultiOrbit } from "./multi.js";
+import { installAccountConfig } from "./accounts.js";
 import { syncPasswordFromEnv, passwordConfigured } from "./auth.js";
 import { seedIfEmpty } from "./services/subjects.js";
 import { startJobs } from "./services/jobs.js";
@@ -27,18 +28,20 @@ if (!passwordConfigured(db)) {
   console.warn("[orbit] Kein Passwort gesetzt! ORBIT_PASSWORD in der .env eintragen, sonst ist kein Login möglich.");
 }
 
-const app = createApp(db);
-const jobs = startJobs(db);
+// Mehrere Konten: jedes Konto eigene Datenbank, eine Anfrage geht an das passende Konto
+installAccountConfig();
+const orbit = new MultiOrbit(db, config.dbPath, { webDist: config.webDist, startJobs });
+if (orbit.tenants.size > 1) console.log(`[orbit] ${orbit.tenants.size - 1} weitere Konten geladen`);
 
-const server = serve({ fetch: app.fetch, port: config.port, hostname: "0.0.0.0" }, (info) => {
+const server = serve({ fetch: orbit.fetch, port: config.port, hostname: "0.0.0.0" }, (info) => {
   console.log(`[orbit] läuft auf http://localhost:${info.port} (öffentlich: ${config.publicUrl})`);
 });
 
 function shutdown() {
   console.log("[orbit] fahre herunter …");
-  for (const j of jobs) j.stop();
+  orbit.stop();
   server.close();
-  db.close();
+  orbit.close();
   process.exit(0);
 }
 process.on("SIGINT", shutdown);

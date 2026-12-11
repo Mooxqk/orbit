@@ -29,6 +29,8 @@ import { cardRoutes } from "./cards.js";
 import { practiceRoutes } from "./practice.js";
 import * as projects from "../services/projects.js";
 import * as grades from "../services/grades.js";
+import { currentAccount, listAccounts } from "../accounts.js";
+import type { AccountsApi } from "../multi.js";
 import { addPartSubject } from "../services/parts.js";
 import { practiceSummary } from "../services/practice.js";
 import { templateView } from "../services/templates.js";
@@ -59,7 +61,7 @@ function range(c: { req: { query: (k: string) => string | undefined } }, defFrom
 
 const isoDate = z.string().refine((s) => !isNaN(new Date(s).getTime()), "kein gültiges Datum");
 
-export function apiRoutes(db: Db) {
+export function apiRoutes(db: Db, opts: { accounts?: AccountsApi } = {}) {
   const api = new Hono();
 
   api.onError((err, c) => {
@@ -80,7 +82,16 @@ export function apiRoutes(db: Db) {
     let ok = false;
     return probe(c, async () => {
       ok = true;
-    }).then(() => c.json({ authenticated: ok, passwordConfigured: auth.passwordConfigured(db), name: config.userName }));
+    }).then(() =>
+      c.json({
+        authenticated: ok,
+        passwordConfigured: auth.passwordConfigured(db),
+        name: config.userName,
+        // Login-Seite: gibt es Freundeskonten, fragt sie nach dem Namen
+        accounts: listAccounts(db).length,
+        owner: currentAccount()?.owner !== false,
+      }),
+    );
   });
 
   api.post("/auth/login", async (c) => {
@@ -148,6 +159,26 @@ export function apiRoutes(db: Db) {
   api.route("/practice", practiceRoutes(db));
   // Kompakte Daten für das Homescreen-Widget (Scriptable) und andere Kurzansichten
   api.get("/widget", async (c) => c.json(await widgetData(db)));
+
+  // Konten für Freunde (nur im Hauptkonto)
+  if (opts.accounts) {
+    const accounts = opts.accounts;
+    const pw = z.string().min(8, "Das Passwort braucht mindestens 8 Zeichen").max(200);
+    api.get("/accounts", (c) => c.json({ accounts: accounts.list(), url: config.publicUrl, googleTestUsers: Boolean(config.google.clientId) }));
+    api.post("/accounts", async (c) => {
+      const b = await body(c, z.object({ name: z.string().trim().min(1).max(40), password: pw }));
+      try {
+        return c.json(accounts.create(b.name, b.password), 201);
+      } catch (e) {
+        throw new HttpError(409, (e as Error).message);
+      }
+    });
+    api.put("/accounts/:id/password", async (c) => {
+      const b = await body(c, z.object({ password: pw }));
+      return accounts.setPassword(c.req.param("id"), b.password) ? c.json({ ok: true }) : c.json({ error: "Nicht gefunden" }, 404);
+    });
+    api.delete("/accounts/:id", (c) => (accounts.remove(c.req.param("id")) ? c.json({ ok: true }) : c.json({ error: "Nicht gefunden" }, 404)));
+  }
   api.get("/setup", async (c) => c.json(await setupStatus(db, { probe: c.req.query("probe") === "1" })));
 
   // Sicherungen

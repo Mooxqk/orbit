@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import type { Db } from "../db.js";
 import { config } from "../config.js";
+import { currentAccount } from "../accounts.js";
 import { passwordConfigured } from "../auth.js";
 import { googleStatus } from "./google.js";
 import { listExams, listSubjects, upcomingExams } from "./subjects.js";
@@ -58,7 +59,13 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
 export async function setupStatus(db: Db, opts: { probe?: boolean; now?: Date } = {}): Promise<SetupStatus> {
   const now = opts.now ?? new Date();
   const checks: SetupCheck[] = [];
-  const add = (c: SetupCheck) => checks.push(c);
+  // Freundeskonto: Server, Passwort aus der .env, ILIAS und Notion gehören zum Hauptkonto
+  const friend = currentAccount()?.owner === false;
+  const ownerOnly = new Set(["password", "https", "notion", "ilias", "timezone", "jobs", "backup"]);
+  const add = (c: SetupCheck) => {
+    if (friend && ownerOnly.has(c.id)) return;
+    checks.push(c);
+  };
 
   // ---------- Grundlagen ----------
   const weak = config.password && (DEFAULT_PASSWORDS.has(config.password.toLowerCase()) || config.password.length < 8);

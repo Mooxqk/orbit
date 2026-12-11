@@ -31,6 +31,7 @@ const Briefings = lazy(() => import("./pages/settings/Briefings").then((m) => ({
 const BriefingDetail = lazy(() => import("./pages/settings/Briefings").then((m) => ({ default: m.BriefingDetail })));
 const WeatherPage = lazy(() => import("./pages/settings/WeatherPage").then((m) => ({ default: m.WeatherPage })));
 const NotionSettings = lazy(() => import("./pages/settings/NotionSettings").then((m) => ({ default: m.NotionSettings })));
+const AccountsPage = lazy(() => import("./pages/settings/Accounts").then((m) => ({ default: m.AccountsPage })));
 const Studies = lazy(() => import("./pages/Studies").then((m) => ({ default: m.Studies })));
 const Review = lazy(() => import("./pages/Review").then((m) => ({ default: m.Review })));
 const BackupPage = lazy(() => import("./pages/settings/Backup").then((m) => ({ default: m.BackupPage })));
@@ -43,6 +44,9 @@ interface AuthState {
   authenticated: boolean;
   passwordConfigured: boolean;
   name: string;
+  /** Zahl der Freundeskonten (Login fragt dann nach dem Namen) */
+  accounts?: number;
+  owner?: boolean;
 }
 
 const routes: [RegExp, (m: RegExpMatchArray) => ReactNode][] = [
@@ -68,6 +72,7 @@ const routes: [RegExp, (m: RegExpMatchArray) => ReactNode][] = [
   [/^\/mehr\/einrichtung$/, () => <SetupPage />],
   [/^\/mehr\/sicherung$/, () => <BackupPage />],
   [/^\/mehr\/studium$/, () => <Studies />],
+  [/^\/mehr\/konten$/, () => <AccountsPage />],
   [/^\/rueckblick$/, () => <Review />],
   [/^\/karten$/, () => <CardsHome />],
   [/^\/karten\/lernen$/, () => <StudyRoute />],
@@ -111,6 +116,7 @@ export function App() {
         setAuth(a);
         setOffline(false);
         localStorage.setItem("orbit.authed", a.authenticated ? "1" : "0");
+        if (a.authenticated) localStorage.setItem("orbit.owner", a.owner === false ? "0" : "1");
         return true;
       },
       () => {
@@ -186,7 +192,7 @@ export function App() {
   }, [auth?.name]);
 
   if (!auth) return <Spinner />;
-  if (!auth.authenticated) return <Login passwordConfigured={auth.passwordConfigured} onDone={() => void check()} />;
+  if (!auth.authenticated) return <Login passwordConfigured={auth.passwordConfigured} askName={(auth.accounts ?? 0) > 0} onDone={() => void check()} />;
   return (
     <StoreProvider name={auth.name}>
       <Shell>
