@@ -121,6 +121,16 @@ function NotifyForm({ initial, quiet }: { initial: NotifySettings; quiet: Settin
         <TimeOpt label="Abendbriefing" def="21:00" value={n.eveningTime} onChange={(v) => set("eveningTime", v)} />
         <TimeOpt label="Mensa-Erinnerung" def="11:15" value={n.mensaReminderTime} onChange={(v) => set("mensaReminderTime", v)} />
         <TimeOpt label="Wochenrückblick (sonntags)" def="19:00" value={n.weeklyReviewTime} onChange={(v) => set("weeklyReviewTime", v)} />
+        <TimeOpt label="Lieblingsgericht in der Mensa" def="10:45" value={n.mensaFavoriteTime ?? "10:45"} onChange={(v) => set("mensaFavoriteTime", v)} />
+        <div className="hstack between" style={{ flexWrap: "nowrap" }}>
+          <span>
+            Persönliche Hinweise
+            <span className="tiny muted" style={{ display: "block" }}>
+              Etwa eine Stunde vor einem Termin, wenn es auf dem Weg oder danach regnet
+            </span>
+          </span>
+          <Toggle checked={n.smartHints !== false} onChange={(v) => set("smartHints", v)} label="Persönliche Hinweise" />
+        </div>
         <div className="hstack between">
           <span>Lernblock-Erinnerung</span>
           <span className="hstack" style={{ flexWrap: "nowrap" }}>

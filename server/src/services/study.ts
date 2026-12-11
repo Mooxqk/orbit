@@ -1,6 +1,7 @@
 import { netErrorText } from "../lib/http.js";
 import type { Db } from "../db.js";
 import { addDays, Interval, MINUTE, parseYmd, startOfDay, ymd } from "../lib/time.js";
+import { dropFreeLectures } from "./lectures.js";
 import { BlockPart, DEFAULT_RULES, planStudy, PlannedBlock, PlannerExam, PlannerInput, PlannerReview, PlannerRules, PlannerTopic, PlanResult, spacedReviewDates } from "./planner.js";
 import { listSubjects, listTopics, upcomingExams } from "./subjects.js";
 import * as google from "./google.js";
@@ -74,7 +75,7 @@ export function parseParts(raw: string | null | undefined): BlockPart[] {
 export async function calendarBusy(db: Db, from: Date, to: Date): Promise<{ busy: Interval[]; calendarError?: string }> {
   if (!google.googleStatus(db).connected) return { busy: [], calendarError: "Google Calendar ist nicht verbunden – der Plan berücksichtigt keine Termine." };
   try {
-    const events = await google.listEvents(db, from, to, { maxAgeMin: 5 });
+    const events = dropFreeLectures(db, await google.listEvents(db, from, to, { maxAgeMin: 5 }));
     return { busy: events.filter((e) => !e.allDay).map((e) => ({ start: new Date(e.start), end: new Date(e.end) })) };
   } catch (e) {
     return { busy: [], calendarError: `Google Calendar nicht erreichbar (${netErrorText(e)}) – der Plan berücksichtigt gerade keine Termine.` };

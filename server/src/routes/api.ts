@@ -1,3 +1,4 @@
+import { getLectureSettings, isLectureCalendar, setLectureSettings } from "../services/lectures.js";
 import fs from "node:fs";
 import { applyRescue, rescueOptions } from "../services/rescue.js";
 import path from "node:path";
@@ -505,6 +506,31 @@ export function apiRoutes(db: Db) {
     }
     return c.json({ rules: study.getRules(db), autoReplan: db.getSetting<boolean>("planner.autoReplan", true), replanned, changes });
   });
+  // Vorlesungsfreie Zeit: Uni-Termine zählen dort nicht
+  api.get("/lectures", async (c) => {
+    const s = getLectureSettings(db);
+    let calendars: { id: string; name: string; lecture: boolean }[] = [];
+    try {
+      if (google.googleStatus(db).connected) calendars = (await google.listCalendars(db)).map((x) => ({ id: x.id, name: x.name, lecture: isLectureCalendar(s, { calendarId: x.id, calendarName: x.name }) }));
+    } catch {
+      // ohne Google: nur die Zeiträume
+    }
+    return c.json({ ...s, calendarList: calendars });
+  });
+  api.put("/lectures", async (c) => {
+    const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Datum im Format JJJJ-MM-TT");
+    const b = await body(
+      c,
+      z.object({
+        calendars: z.array(z.string()).nullable().optional(),
+        free: z.array(z.object({ from: day, to: day, label: z.string().trim().max(40).optional() })).max(20).optional(),
+      }),
+    );
+    if (b.free?.some((r) => r.from > r.to)) throw new HttpError(400, "Ein Zeitraum endet vor seinem Beginn.");
+    const next = setLectureSettings(db, b);
+    google.invalidateEventCache(db);
+    return c.json(next);
+  });
   api.get("/plan/preview", async (c) => c.json(await study.previewPlan(db)));
   api.post("/plan/apply", async (c) => c.json(await study.applyPlan(db)));
   api.get("/plan/status", (c) => c.json({ report: study.examStatus(db), lastApplied: db.getSetting("planner.lastApplied", null), lastSync: db.getSetting("google.lastSync", null) }));
@@ -782,6 +808,8 @@ export function apiRoutes(db: Db) {
             timerNagHours: z.number().min(0).max(24).nullable().optional(),
             mensaReminderTime: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
             weeklyReviewTime: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
+            smartHints: z.boolean().optional(),
+            mensaFavoriteTime: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
           })
           .optional(),
         quiet: z.object({ start: z.string(), end: z.string() }).nullable().optional(),

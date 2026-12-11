@@ -4,6 +4,7 @@ import { act, put, QUEUED, toast } from "../../lib/api";
 import { useApi } from "../../lib/useApi";
 import { Field, PageHead, Seg, Spinner, Toggle } from "../../components/ui";
 import { useStore } from "../../lib/store";
+import { LectureFreeCard } from "../../components/LectureFree";
 
 const DAYS = [1, 2, 3, 4, 5, 6, 0];
 const DAY_LABEL = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
@@ -147,6 +148,7 @@ function RulesForm({ initial, defaults, auto }: { initial: PlannerRules; default
         </div>
       </div>
       <SubjectRulesCard rules={r} onChange={(subjectRules) => setR({ ...r, subjectRules })} />
+      <LectureFreeCard />
       <div className="card">
         <div className="card-title">Blöcke</div>
         <div className="stack" style={{ gap: 12 }}>

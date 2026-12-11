@@ -3,7 +3,8 @@ import { Cron } from "croner";
 import type { Db } from "../db.js";
 import { config } from "../config.js";
 import { addDays, hm, startOfDay, ymd } from "../lib/time.js";
-import { buildBriefing, pushText, saveBriefing } from "./briefing.js";
+import { buildBriefing, eventsFor, pushText, saveBriefing } from "./briefing.js";
+import { lunchWindow, rainHints } from "./hints.js";
 import { inQuietHours, sendPush } from "./push.js";
 import { refreshMensa } from "./mensa.js";
 import { getWeather } from "./weather.js";
@@ -26,6 +27,10 @@ export interface NotifySettings {
   mensaReminderTime: string | null;
   /** Sonntags: Wochenrückblick als Mitteilung. */
   weeklyReviewTime: string | null;
+  /** Persönliche Hinweise vor Terminen, z. B. Schirm, wenn es auf dem Weg oder danach regnet */
+  smartHints: boolean;
+  /** Mitteilung, wenn es ein Lieblingsgericht gibt (Uhrzeit, null = aus) */
+  mensaFavoriteTime: string | null;
 }
 
 export const DEFAULT_NOTIFY: NotifySettings = {
@@ -37,6 +42,8 @@ export const DEFAULT_NOTIFY: NotifySettings = {
   timerNagHours: 3,
   mensaReminderTime: null,
   weeklyReviewTime: "19:00",
+  smartHints: true,
+  mensaFavoriteTime: "10:45",
 };
 
 export function notifySettings(db: Db): NotifySettings {
@@ -146,6 +153,39 @@ export async function tick(db: Db, now = new Date()) {
     await safe("Mensa-Erinnerung", async () => {
       const b = await buildBriefing(db, "morning", now);
       if (b.mensa?.recommendation) await sendPush(db, { title: "Mensa", body: `${b.mensa.recommendation.title} (${b.mensa.recommendation.line})`, url: "/mensa", tag: "mensa" });
+    });
+  }
+
+  // Schirm-Hinweis etwa eine Stunde vor einem Termin, wenn es auf dem Weg oder danach regnet
+  if (s.smartHints && time >= "06:00" && time <= "22:00" && now.getMinutes() % 5 === 0) {
+    await safe("Hinweise", async () => {
+      const { weather } = await getWeather(db);
+      if (!weather) return;
+      const events = await eventsFor(db, now, []);
+      const soon = events.filter((e) => {
+        const min = (new Date(e.start).getTime() - now.getTime()) / 60_000;
+        return min >= 40 && min <= 75;
+      });
+      const sent = db.getSetting<{ date: string; ids: string[] }>("jobs.hintsSent", { date: today, ids: [] });
+      const ids = sent.date === today ? sent.ids : [];
+      for (const h of rainHints(weather, soon, now)) {
+        if (ids.includes(h.id)) continue;
+        ids.push(h.id);
+        db.setSetting("jobs.hintsSent", { date: today, ids });
+        await sendPush(db, { title: "Schirm nicht vergessen", body: h.text, url: "/", tag: h.id });
+      }
+    });
+  }
+
+  // Lieblingsgericht in der Mensa: kurz vor Mittag Bescheid geben, mit freier Zeit
+  if (s.mensaFavoriteTime && !weekend && time >= s.mensaFavoriteTime && time < "13:30" && once(db, "mensaFavorite", today)) {
+    await safe("Mensa-Lieblingsgericht", async () => {
+      const b = await buildBriefing(db, "morning", now);
+      const rec = b.mensa?.recommendation;
+      if (!rec?.favorite) return;
+      const w = lunchWindow(b.events, b.blocks, now);
+      const free = w ? ` Du hast von ${hm(w.from)} bis ${hm(w.to)} Zeit.` : "";
+      await sendPush(db, { title: "Heute in der Mensa", body: `${rec.title} (${rec.line}).${free}`, url: "/mensa", tag: "mensa-fav" });
     });
   }
 

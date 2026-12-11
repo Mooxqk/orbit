@@ -1,3 +1,4 @@
+import { dropFreeLectures, getLectureSettings, lectureFreeRange } from "./lectures.js";
 import { netErrorText } from "../lib/http.js";
 import type { Db } from "../db.js";
 import { config } from "../config.js";
@@ -9,7 +10,8 @@ import { bucketOf, dueSoon, listTasks } from "./tasks.js";
 import { cardSummary } from "./cards.js";
 import { lastExamBySubject, listExams, listSubjects, upcomingExams } from "./subjects.js";
 import { milestonePhrase, upcomingMilestones } from "./projects.js";
-import { examStatus, getDaysOff, getDaysOffReasons, listBlocks, NIGHTLY_AT, StudyBlock } from "./study.js";
+import { examStatus, getDaysOff, getDaysOffReasons, getRules, listBlocks, NIGHTLY_AT, StudyBlock } from "./study.js";
+import { personalHints, type Hint } from "./hints.js";
 import { behindFromReport } from "./rescue.js";
 import { computeStreak, countedEnd, listEntries } from "./timetracking.js";
 import { awayInfo, type AwayInfo } from "./presence.js";
@@ -68,6 +70,10 @@ export interface Briefing {
   away?: AwayInfo;
   /** Nur abends: wann der Nachtlauf Offenes als verpasst wertet und neu einplant (null = Neuplanen aus) */
   replanAt?: string | null;
+  /** Heute vorlesungsfrei: bis wann (JJJJ-MM-TT) und wofür */
+  lectureFree?: { until: string; label?: string };
+  /** Persönliche Hinweise (Schirm nach dem Training, Fokuswoche, Lieblingsgericht …), wichtigste zuerst */
+  hints?: Hint[];
   warnings: string[];
 }
 
@@ -99,7 +105,7 @@ async function calendarEventsFor(db: Db, day: Date, warnings: string[]): Promise
   }
   try {
     const hide = db.getSetting<string[]>("calendar.hideTitles", ["Schlaf"]).map((s) => s.toLowerCase());
-    const events = await google.listEvents(db, startOfDay(day), endOfDay(day));
+    const events = dropFreeLectures(db, await google.listEvents(db, startOfDay(day), endOfDay(day)));
     return events
       .filter((e) => !hide.includes(e.title.toLowerCase()))
       .filter((e) => new Date(e.start) < endOfDay(day) && new Date(e.end) > startOfDay(day))
@@ -298,6 +304,8 @@ export async function buildBriefing(db: Db, kind: "morning" | "evening", now = n
     const reason = getDaysOffReasons(db, now)[ymd(today)];
     if (reason) b.dayOffReason = reason;
   }
+  const free = lectureFreeRange(getLectureSettings(db), ymd(today));
+  if (free) b.lectureFree = { until: free.to, ...(free.label ? { label: free.label } : {}) };
   if (exams.length && !db.getSetting("planner.lastApplied", null)) b.noPlan = true;
   else if (exams.length) {
     const upcoming = new Set(exams.map((e) => e.code));
@@ -320,6 +328,21 @@ export async function buildBriefing(db: Db, kind: "morning" | "evening", now = n
     b.tomorrow = { events: tEvents, blocks: blocksFor(db, tomorrow), mensa: tMensa, weather: weatherRes.weather ? summarizeWeather(weatherRes.weather, ymd(tomorrow)) : null };
     b.replanAt = db.getSetting<boolean>("planner.autoReplan", true) ? NIGHTLY_AT : null;
   }
+  const rules = getRules(db);
+  const rec = b.mensa?.recommendation;
+  b.hints = personalHints({
+    now,
+    kind,
+    weather: weatherRes.weather,
+    events,
+    blocks,
+    tomorrowEvents: b.tomorrow?.events,
+    exams,
+    rules: { learnDoneDays: rules.learnDoneDays, focusDays: rules.focusDays },
+    tasks,
+    mensaFavorite: rec?.favorite ? { title: rec.title, line: rec.line } : null,
+    lectureFreeUntil: b.lectureFree?.until,
+  });
   b.summary = buildSummary(b);
   return b;
 }
@@ -376,12 +399,16 @@ export function pushText(b: Briefing): { title: string; body: string } {
       parts.push(
         `Morgen: ${plural(t.events.filter((e) => !e.allDay).length, "Termin", "Termine")}, ${plural(learn.length, "Lernblock", "Lernblöcke")}${first ? `, los geht's um ${hm(new Date(first))}` : ""}.`,
       );
-      if (t.weather?.rain.length) parts.push(`Regen ab ${t.weather.rain[0].from} Uhr.`);
+      const top = b.hints?.find((h) => h.prio >= 70);
+      if (top) parts.push(top.text);
+      else if (t.weather?.rain.length) parts.push(`Regen ab ${t.weather.rain[0].from} Uhr.`);
     }
     return { title: `${b.greeting}`, body: parts.join(" ") };
   }
   const parts = [b.summary];
-  if (b.mensa?.recommendation) parts.push(`Mensa: ${b.mensa.recommendation.title} (${b.mensa.recommendation.line}).`);
+  const top = b.hints?.find((h) => h.prio >= 70);
+  if (top) parts.push(top.text);
+  if (b.mensa?.recommendation && top?.id !== "mensa-fav") parts.push(`Mensa: ${b.mensa.recommendation.title} (${b.mensa.recommendation.line}).`);
   return { title: `${b.greeting} · ${b.dateLabel}`, body: parts.join(" ") };
 }
 

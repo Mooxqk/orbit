@@ -11,7 +11,7 @@ import { Empty, SubjectChip } from "./ui";
 import { SetupHints } from "./SetupHints";
 import { CardsDueCard } from "../components/CardsDueCard";
 import { SetupBanner } from "../pages/settings/Setup";
-import { IconCheck, IconChevron, IconPlay, IconSkip, IconStar, WeatherIcon } from "./Icons";
+import { IconBell, IconCalendar, IconCheck, IconChevron, IconLearn, IconMensa, IconPlay, IconRain, IconSkip, IconSnow, IconStar, IconSun, IconTasks, WeatherIcon } from "./Icons";
 import { isPracticeBlock, openPracticeSheet } from "./PracticeSheet";
 import { EveningCheck } from "./EveningCheck";
 import { TodayDayOff } from "./DayOff";
@@ -384,6 +384,7 @@ export function BriefingBody({ b, live }: { b: Briefing; live: boolean }) {
               {b.weather.advice.length > 0 ? ` · ${b.weather.advice.join(" · ")}` : ""}
             </div>
           )}
+          {b.hints && b.hints.length > 0 && <Hints hints={b.hints} />}
         </div>
         {live && b.kind === "evening" && <EveningCheck b={b} />}
         <div className="card">
@@ -417,5 +418,36 @@ export function BriefingBody({ b, live }: { b: Briefing; live: boolean }) {
         <IliasCard ilias={b.ilias} />
       </div>
     </div>
+  );
+}
+
+const HINT_ICON = {
+  umbrella: IconRain,
+  frost: IconSnow,
+  cold: IconSnow,
+  heat: IconSun,
+  alarm: IconBell,
+  mensa: IconMensa,
+  exam: IconLearn,
+  task: IconTasks,
+  free: IconCalendar,
+} as const;
+
+/** Persönliche Hinweise: Schirm, Frost, Fokuswoche, Lieblingsgericht … */
+function Hints({ hints }: { hints: NonNullable<Briefing["hints"]> }) {
+  return (
+    <ul className="stack" style={{ gap: 8, listStyle: "none", padding: 0, margin: "12px 0 0" }}>
+      {hints.map((h) => {
+        const Icon = HINT_ICON[h.icon] ?? IconBell;
+        return (
+          <li key={h.id} className="hstack" style={{ flexWrap: "nowrap", alignItems: "flex-start", gap: 10 }}>
+            <span aria-hidden style={{ flex: "none", marginTop: 1, opacity: 0.85 }}>
+              <Icon width={18} height={18} />
+            </span>
+            <span className="small">{h.text}</span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

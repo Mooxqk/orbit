@@ -314,6 +314,8 @@ export interface Briefing {
   away?: { since: string; days: number; missed: number; tight: { code: string; status: "knapp" | "rueckstand" }[] };
   /** Nur abends: Uhrzeit des Nachtlaufs, null wenn automatisches Neuplanen aus ist */
   replanAt?: string | null;
+  lectureFree?: { until: string; label?: string };
+  hints?: { id: string; icon: "umbrella" | "frost" | "cold" | "heat" | "alarm" | "mensa" | "exam" | "task" | "free"; text: string; prio: number }[];
   warnings: string[];
 }
 
@@ -377,6 +379,8 @@ export interface NotifySettings {
   timerNagHours: number | null;
   mensaReminderTime: string | null;
   weeklyReviewTime: string | null;
+  smartHints?: boolean;
+  mensaFavoriteTime?: string | null;
 }
 
 export interface Settings {
