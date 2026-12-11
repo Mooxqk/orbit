@@ -289,6 +289,14 @@ describe("Zeitschätzung mit Faktor", () => {
     const after = buildPlannerInput(db, now, []).topics.find((t) => t.id === a.id)!;
     expect(after.remainingMinutes).toBe(180);
   });
+
+  it("braucht bei „Nur wiederholen“ nur die halbe Zeit", () => {
+    const { db, a } = setup();
+    const now = new Date(2026, 11, 14, 8);
+    db.setSetting("planner.rules", { effortFactor: 1.5, subjectRules: { [String(a.subject_id)]: { only: [], skip: [], reviewOnly: true } } });
+    const t = buildPlannerInput(db, now, []).topics.find((x) => x.id === a.id)!;
+    expect(t.remainingMinutes).toBe(90);
+  });
 });
 
 describe("Vorschau mit Änderungen", () => {

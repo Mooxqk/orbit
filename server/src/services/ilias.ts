@@ -135,3 +135,12 @@ export function prettyTitle(file: string): string {
     .replace(/\s+/g, " ")
     .trim();
 }
+
+/** Nach geänderten ILIAS-Mustern (z. B. neues Fach DT) die Dateien wieder dem passenden Fach zuordnen. */
+export function reassignIliasFiles(db: Db): number {
+  let changed = 0;
+  for (const { course } of db.all<{ course: string }>("SELECT DISTINCT course FROM ilias_files")) {
+    changed += db.run("UPDATE ilias_files SET subject_id = ? WHERE course = ? AND subject_id IS NOT ?", matchSubject(db, course), course, matchSubject(db, course)).changes;
+  }
+  return changed;
+}

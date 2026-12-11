@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Exam, Settings, Subject } from "../../lib/types";
-import { act, post, put } from "../../lib/api";
+import { act, post, put, toast } from "../../lib/api";
 import { useApi } from "../../lib/useApi";
 import { useStore } from "../../lib/store";
 import { hm, longDate } from "../../lib/format";
@@ -42,7 +42,7 @@ export function SubjectsSettings() {
                         <b>{s.code}</b> {s.name}
                       </div>
                       <div className="meta">
-                        {s.ects !== null ? `${String(s.ects).replace(".", ",")} ECTS` : "ECTS offen"}
+                        {s.ects !== null ? `${String(s.ects).replace(".", ",")} ECTS` : ectsElsewhere(s, subjects, exams) ?? "ECTS offen"}
                         {s.kind === "project" ? " · Projektfach" : ""}
                         {s.archived ? " · archiviert" : ""}
                       </div>
@@ -107,6 +107,14 @@ export function SubjectsSettings() {
       {exam && <ExamSheet open onClose={() => setExam(null)} exam={exam.e} />}
     </>
   );
+}
+
+/** Teilfach (z. B. DT): ECTS stehen beim Fach mit derselben Klausur */
+function ectsElsewhere(s: Subject, subjects: Subject[], exams: Exam[] | undefined): string | null {
+  const own = exams?.filter((e) => e.subject_id === s.id) ?? [];
+  const other = exams?.find((x) => x.subject_id !== s.id && own.some((e) => e.starts_at === x.starts_at));
+  const main = other && subjects.find((x) => x.id === other.subject_id);
+  return main && main.ects != null ? `ECTS bei ${main.code} (gleiche Klausur)` : null;
 }
 
 function SubjectSheet({ subject, onClose }: { subject: Subject | null; onClose: () => void }) {
@@ -182,7 +190,69 @@ function SubjectSheet({ subject, onClose }: { subject: Subject | null; onClose: 
         <button className="btn primary block" disabled={!f.code.trim()} onClick={() => void save()}>
           Speichern
         </button>
+        {subject && subject.kind !== "project" && <PartForm parent={subject} onDone={onClose} />}
       </div>
     </Sheet>
+  );
+}
+
+/** Zweites Fach für dieselbe Klausur anlegen, z. B. Digitaltechnik neben Rechnerorganisation in der TI-Klausur. */
+function PartForm({ parent, onDone }: { parent: Subject; onDone: () => void }) {
+  const { data: exams } = useApi<Exam[]>("/exams");
+  const [open, setOpen] = useState(false);
+  const [p, setP] = useState({ code: "", name: "", reviewOnly: false, onlyFreeAndExam: false });
+  const exam = exams?.filter((e) => e.subject_id === parent.id && new Date(e.starts_at) > new Date()).sort((a, b) => a.starts_at.localeCompare(b.starts_at))[0];
+  if (!exam) return null;
+  if (!open)
+    return (
+      <button className="btn ghost block" onClick={() => setOpen(true)}>
+        <IconPlus /> Zweites Fach für dieselbe Klausur
+      </button>
+    );
+  const create = async () => {
+    const r = await act(() => post<{ subject: Subject; movedTopics: number }>(`/subjects/${parent.id}/part`, p));
+    if (!r || !("subject" in r)) return;
+    toast(
+      `${r.subject.code} angelegt${r.movedTopics ? `, ${r.movedTopics} ${r.movedTopics === 1 ? "Thema" : "Themen"} von ${parent.code} übernommen` : ""}. Unter Lernen › Plan neu planen.`,
+    );
+    onDone();
+  };
+  return (
+    <div className="stack" style={{ gap: 10, borderTop: "1px solid var(--line)", paddingTop: 12 }}>
+      <div style={{ fontWeight: 600 }}>Zweites Fach für {exam.title}</div>
+      <div className="small muted">
+        Eigene Themen, Karten und Zeiten, aber dieselbe Klausur am {longDate(exam.starts_at)}. Beide Fächer teilen sich die Fokuswoche. Themen wie „{p.code.trim() || "DT"}: …“ aus{" "}
+        {parent.code} ziehen mit um.
+      </div>
+      <div className="field-row">
+        <Field label="Kürzel">
+          <input className="input" value={p.code} maxLength={12} placeholder="z. B. DT" onChange={(e) => setP({ ...p, code: e.target.value })} />
+        </Field>
+        <Field label="Name">
+          <input className="input" value={p.name} placeholder="z. B. Digitaltechnik" onChange={(e) => setP({ ...p, name: e.target.value })} />
+        </Field>
+      </div>
+      <div className="hstack between" style={{ flexWrap: "nowrap" }}>
+        <span>
+          Nur wiederholen
+          <span className="tiny muted" style={{ display: "block" }}>
+            Stoff kennst du schon, jedes Thema bekommt die halbe Zeit
+          </span>
+        </span>
+        <Toggle label="Nur wiederholen" checked={p.reviewOnly} onChange={(v) => setP({ ...p, reviewOnly: v })} />
+      </div>
+      <div className="hstack between" style={{ flexWrap: "nowrap" }}>
+        <span>
+          Nur in den Ferien und 2 Wochen vor der Klausur
+          <span className="tiny muted" style={{ display: "block" }}>
+            Nimmt die vorlesungsfreien Zeiträume aus den Lernregeln
+          </span>
+        </span>
+        <Toggle label="Nur in den Ferien und 2 Wochen vor der Klausur" checked={p.onlyFreeAndExam} onChange={(v) => setP({ ...p, onlyFreeAndExam: v })} />
+      </div>
+      <button className="btn block" disabled={!p.code.trim()} onClick={() => void create()}>
+        {p.code.trim() || "Fach"} anlegen
+      </button>
+    </div>
   );
 }

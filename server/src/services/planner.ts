@@ -40,7 +40,7 @@ export interface PlannerRules {
   effortFactor: number;
   /**
    * Zeitregeln pro Fach (Schlüssel = Fach-ID): nur an bestimmten Tagen planen (only), bestimmte Tage
-   * sperren (skip), oder nur Wiederholungen statt neuem Stoff (reviewOnly).
+   * sperren (skip), oder Stoff nur wiederholen (reviewOnly: kennt man schon, braucht nur einen Teil der Zeit).
    */
   subjectRules: Record<string, SubjectRule>;
 }
@@ -49,6 +49,9 @@ export interface DayRange {
   from: string; // JJJJ-MM-TT
   to: string;
 }
+
+/** Anteil der Zeitschätzung, wenn ein Fach nur wiederholt wird (Stoff schon einmal gelernt) */
+export const REVIEW_ONLY_SHARE = 0.5;
 
 export interface SubjectRule {
   only: DayRange[];
@@ -280,19 +283,24 @@ export function planStudy(input: PlannerInput): PlanResult {
   }
 
   // Fokuswoche: in den letzten focusDays vor einer Klausur gehört der Tag diesem Fach.
-  // Liegen zwei Fokuswochen übereinander, gewinnt die frühere Klausur.
-  const focusOf = new Map<string, number>();
+  // Liegen zwei Fokuswochen übereinander, gewinnt die frühere Klausur. Klausuren am selben Tag
+  // (z. B. TI = Rechnerorganisation + Digitaltechnik) teilen sich die Fokuswoche.
+  const focusOf = new Map<string, Set<number>>();
+  const focusExamDay = new Map<string, string>();
   if ((rules.focusDays ?? 0) > 0) {
     for (const e of [...exams].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())) {
       const examDay = startOfDay(e.startsAt);
       for (let d = addDays(examDay, -rules.focusDays); d < examDay; d = addDays(d, 1)) {
         const k = ymd(d);
-        if (!focusOf.has(k)) focusOf.set(k, e.subjectId);
+        if (!focusOf.has(k)) {
+          focusOf.set(k, new Set([e.subjectId]));
+          focusExamDay.set(k, ymd(examDay));
+        } else if (focusExamDay.get(k) === ymd(examDay)) focusOf.get(k)!.add(e.subjectId);
       }
     }
   }
   /** Tag ist Fokustag eines anderen Fachs */
-  const focusedElsewhere = (sid: number, day: string) => focusOf.has(day) && focusOf.get(day) !== sid;
+  const focusedElsewhere = (sid: number, day: string) => focusOf.has(day) && !focusOf.get(day)!.has(sid);
   /** Darf das Fach an diesem Tag geplant werden (Zeitregeln pro Fach) */
   const allowed = (sid: number, day: string) => {
     const r = rules.subjectRules?.[String(sid)];
@@ -306,7 +314,8 @@ export function planStudy(input: PlannerInput): PlanResult {
 
   const queues = new Map<number, WorkItem[]>();
   // Reste bis 10 Minuten gelten als erledigt (Schätzungen sind nie so genau)
-  const sortedTopics = [...input.topics].filter((t) => t.remainingMinutes > 10 && examBySubject.has(t.subjectId) && !reviewOnly(t.subjectId)).sort((a, b) => a.position - b.position);
+  // „Nur wiederholen“: die Themen bleiben im Plan, die kürzere Zeit rechnet buildPlannerInput schon ein
+  const sortedTopics = [...input.topics].filter((t) => t.remainingMinutes > 10 && examBySubject.has(t.subjectId)).sort((a, b) => a.position - b.position);
   for (const t of sortedTopics) {
     const q = queues.get(t.subjectId) ?? [];
     q.push({ topicId: t.id, subjectId: t.subjectId, title: t.title, minutes: t.remainingMinutes });
@@ -423,11 +432,15 @@ export function planStudy(input: PlannerInput): PlanResult {
     const focus = focusOf.get(slot.day);
     // Wird ein anderes Fach sonst nicht mehr fertig, bekommt das Fokusfach nur die üblichen Wiederholungsblöcke
     const othersBehind = () =>
-      [...queues.entries()].some(([sid, q]) => sid !== focus && q.length > 0 && slot.end <= learnDeadline.get(sid)! && q.reduce((x, w) => x + w.minutes, 0) / Math.max(1, remainingCapacity(sid, i)) > 1);
-    const prepCap = (sid: number) => (focus === sid && !othersBehind() ? Math.max(rules.reviewBlocksPerDay, dayCap(slot.day)) : rules.reviewBlocksPerDay);
+      [...queues.entries()].some(([sid, q]) => !focus?.has(sid) && q.length > 0 && slot.end <= learnDeadline.get(sid)! && q.reduce((x, w) => x + w.minutes, 0) / Math.max(1, remainingCapacity(sid, i)) > 1);
+    const prepCap = (sid: number) => (focus?.has(sid) && !othersBehind() ? Math.max(rules.reviewBlocksPerDay, dayCap(slot.day)) : rules.reviewBlocksPerDay);
     const prepSubjects = (prepDays.get(slot.day) ?? []).filter((sid) => !focusedElsewhere(sid, slot.day) && allowed(sid, slot.day) && (info.prep.get(sid) ?? 0) < prepCap(sid));
     if (prepSubjects.length > 0) {
-      prepSubjects.sort((a, b) => examBySubject.get(a)!.startsAt.getTime() - examBySubject.get(b)!.startsAt.getTime());
+      // Frühere Klausur zuerst; bei gleicher Zeit abwechselnd (wer weniger Wiederholung hat, ist dran)
+      prepSubjects.sort(
+        (a, b) =>
+          examBySubject.get(a)!.startsAt.getTime() - examBySubject.get(b)!.startsAt.getTime() || (prepPlanned.get(a) ?? 0) - (prepPlanned.get(b) ?? 0),
+      );
       const sid = prepSubjects[0];
       const e = examBySubject.get(sid)!;
       const len = place({ subjectId: sid, topicId: null, kind: "exam_prep", title: `${e.label}: Wiederholung und Altklausuren` }, slotMin);
@@ -519,7 +532,7 @@ export function planStudy(input: PlannerInput): PlanResult {
         subjectId: chosen.sid,
         topicId: parts[0]?.topicId ?? null,
         kind: "learn",
-        title: `${e.label}: ${title}`,
+        title: reviewOnly(chosen.sid) ? `${e.label} wiederholen: ${title}` : `${e.label}: ${title}`,
         ...(parts.length > 1 ? { parts: parts.map(({ topicId, minutes }) => ({ topicId, minutes })) } : {}),
       },
       len,

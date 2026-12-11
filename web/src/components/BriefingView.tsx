@@ -254,6 +254,17 @@ export function TasksCard({ tasks, live = true }: { tasks: Briefing["tasks"]; li
   );
 }
 
+/** Gemeinsame Klausur zweier Fächer (z. B. RO und DT in TI): eine Zeile mit beiden Farben */
+function joinSameTime(exams: Briefing["exams"]) {
+  const out: { e: Briefing["exams"][number]; colors: string[] }[] = [];
+  for (const e of exams) {
+    const same = out.find((x) => x.e.startsAt === e.startsAt);
+    if (same) same.colors.push(e.color);
+    else out.push({ e, colors: [e.color] });
+  }
+  return out;
+}
+
 export function ExamsCard({ exams, milestones = [] }: { exams: Briefing["exams"]; milestones?: NonNullable<Briefing["milestones"]> }) {
   if (exams.length === 0 && milestones.length === 0) return null;
   return (
@@ -277,9 +288,13 @@ export function ExamsCard({ exams, milestones = [] }: { exams: Briefing["exams"]
             </div>
           </div>
         ))}
-        {exams.map((e) => (
+        {joinSameTime(exams).map(({ e, colors }) => (
           <div key={e.id} className="row">
-            <span className="dot" style={{ background: themed(e.color) }} />
+            <span className="hstack" style={{ gap: 3, flexWrap: "nowrap", flex: "none" }}>
+              {colors.map((c, i) => (
+                <span key={i} className="dot" style={{ background: themed(c) }} />
+              ))}
+            </span>
             <div className="grow">
               <div className="title">{e.title}</div>
               <div className="meta">

@@ -3,7 +3,7 @@
 // der jeweiligen KIT-Vorlesung. Alles ist nur ein Vorschlag, den man vor dem Übernehmen bearbeiten kann.
 
 import type { Db } from "../db.js";
-import { getSubject, listTopics } from "./subjects.js";
+import { getSubject, listSubjects, listTopics } from "./subjects.js";
 
 export interface SubjectTemplate {
   /** Fachkürzel, auf die die Vorlage passt */
@@ -187,6 +187,18 @@ export const TEMPLATES: SubjectTemplate[] = [
   },
 ];
 
+// Digitaltechnik als eigenes Fach (Teil der TI-Klausur): die DT-Themen und -Karten aus der RO/TI-Vorlage
+{
+  const roTi = TEMPLATES.find((t) => t.codes.includes("RO"))!;
+  const firstDtCard = roTi.cards.findIndex(([q]) => q.startsWith("De Morgan"));
+  TEMPLATES.push({
+    codes: ["DT"],
+    note: "Digitaltechnik (TI-1) aus dem Sommersemester, Teil der TI-Klausur. Reihenfolge und Umfang mit deinen Folien aus ILIAS abgleichen.",
+    topics: roTi.topics.filter(([t]) => t.startsWith("DT: ")).map(([t, m]) => [t.slice(4), m] as [string, number]),
+    cards: firstDtCard >= 0 ? roTi.cards.slice(firstDtCard) : [],
+  });
+}
+
 export function templateFor(code: string): SubjectTemplate | undefined {
   const c = code.trim().toUpperCase();
   return TEMPLATES.find((t) => t.codes.includes(c));
@@ -251,9 +263,29 @@ export interface TemplateView {
   cardsText: string;
 }
 
-export function templateView(db: Db, subjectId: number): TemplateView | null {
+/**
+ * Vorlage für ein Fach in Orbit. Gibt es einen Teil schon als eigenes Fach (z. B. DT neben RO),
+ * fallen dessen Themen („DT: …“) und Karten aus der Vorlage des Hauptfachs heraus.
+ */
+export function templateForSubject(db: Db, subjectId: number): SubjectTemplate | undefined {
   const s = getSubject(db, subjectId);
   const t = s ? templateFor(s.code) : undefined;
+  if (!s || !t) return t;
+  const others = listSubjects(db).filter((x) => x.id !== s.id && !t.codes.includes(x.code.toUpperCase()));
+  let topics = t.topics;
+  let cards = t.cards;
+  for (const o of others) {
+    const prefix = `${o.code.toUpperCase()}: `;
+    if (!topics.some(([title]) => title.toUpperCase().startsWith(prefix))) continue;
+    topics = topics.filter(([title]) => !title.toUpperCase().startsWith(prefix));
+    const theirs = new Set((templateFor(o.code)?.cards ?? []).map(([f]) => f));
+    cards = cards.filter(([f]) => !theirs.has(f));
+  }
+  return topics === t.topics ? t : { ...t, topics, cards };
+}
+
+export function templateView(db: Db, subjectId: number): TemplateView | null {
+  const t = templateForSubject(db, subjectId);
   if (!t) return null;
   const existingTopics = listTopics(db, subjectId).map((x) => x.title);
   const existingCards = new Set(db.all<{ front: string }>("SELECT front FROM cards WHERE subject_id = ?", subjectId).map((c) => c.front.trim().toLowerCase()));

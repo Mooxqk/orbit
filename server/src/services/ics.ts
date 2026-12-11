@@ -70,8 +70,12 @@ export function buildIcs(db: Db, now = new Date(), opts: { blocks?: boolean; exa
   }
 
   if (want.exams) {
-    const exams = db.all<{ id: number; title: string; starts_at: string; duration_min: number; location: string | null }>("SELECT id, title, starts_at, duration_min, location FROM exams");
+    const exams = db.all<{ id: number; title: string; starts_at: string; duration_min: number; location: string | null }>("SELECT id, title, starts_at, duration_min, location FROM exams ORDER BY id");
+    const seen = new Set<string>();
     for (const e of exams) {
+      // gemeinsame Klausur zweier Fächer nur einmal
+      if (seen.has(e.starts_at)) continue;
+      seen.add(e.starts_at);
       const end = new Date(new Date(e.starts_at).getTime() + e.duration_min * 60_000);
       event(`exam-${e.id}`, [`DTSTART:${utc(e.starts_at)}`, `DTEND:${utc(end)}`, `SUMMARY:${esc(e.title)}`, ...(e.location ? [`LOCATION:${esc(e.location)}`] : []), "BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${esc(e.title)}`, "TRIGGER:-P1D", "END:VALARM"]);
     }

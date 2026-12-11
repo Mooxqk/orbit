@@ -20,7 +20,7 @@ import * as study from "../services/study.js";
 import { buildBriefing, getBriefingById, listBriefings, speakText } from "../services/briefing.js";
 import { removeSubscription, saveSubscription, sendPush, vapidKeys } from "../services/push.js";
 import { notifySettings, runBriefing } from "../services/jobs.js";
-import { iliasFilePath, listIliasFiles, markIliasRead, scanIlias, topicSuggestions } from "../services/ilias.js";
+import { iliasFilePath, listIliasFiles, markIliasRead, reassignIliasFiles, scanIlias, topicSuggestions } from "../services/ilias.js";
 import { contentType } from "../static.js";
 import { DEFAULT_RULES } from "../services/planner.js";
 import { actionTime, body, HttpError, netErrorText, once, unexpectedErrorText } from "../lib/http.js";
@@ -29,6 +29,7 @@ import { cardRoutes } from "./cards.js";
 import { practiceRoutes } from "./practice.js";
 import * as projects from "../services/projects.js";
 import * as grades from "../services/grades.js";
+import { addPartSubject } from "../services/parts.js";
 import { practiceSummary } from "../services/practice.js";
 import { templateView } from "../services/templates.js";
 import { cardSummary } from "../services/cards.js";
@@ -319,7 +320,21 @@ export function apiRoutes(db: Db) {
       s.kind ?? cur.kind,
       sid,
     );
+    if (s.ilias_match !== undefined && s.ilias_match !== cur.ilias_match) reassignIliasFiles(db);
     return c.json(getSubject(db, sid));
+  });
+  // Zweites Fach für dieselbe Klausur (z. B. DT neben RO in der TI-Klausur)
+  api.post("/subjects/:id/part", async (c) => {
+    const b = await body(
+      c,
+      z.object({
+        code: z.string().trim().min(1).max(12),
+        name: z.string().trim().max(80).optional(),
+        reviewOnly: z.boolean().optional(),
+        onlyFreeAndExam: z.boolean().optional(),
+      }),
+    );
+    return c.json(addPartSubject(db, id(c.req.param("id")), { ...b, name: b.name ?? b.code }), 201);
   });
 
   // Klausuren

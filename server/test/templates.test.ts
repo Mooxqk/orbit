@@ -6,7 +6,7 @@ import { sameTopic, templateFor, templateView, TEMPLATES } from "../src/services
 
 describe("Vorlagen pro Fach", () => {
   it("gibt es für alle Klausurfächer, PSE hat keine", () => {
-    for (const code of ["TGI", "WT", "OS", "RO", "TI"]) expect(templateFor(code)).toBeDefined();
+    for (const code of ["TGI", "WT", "OS", "RO", "TI", "DT"]) expect(templateFor(code)).toBeDefined();
     expect(templateFor("PSE")).toBeUndefined();
   });
 
@@ -39,7 +39,8 @@ describe("Vorlagen pro Fach", () => {
         expect(b.length).toBeGreaterThan(10);
       }
       const hours = t.topics.reduce((a, [, m]) => a + m, 0) / 60;
-      expect(hours).toBeGreaterThan(15);
+      // DT ist nur die eine Hälfte der TI-Klausur
+      expect(hours).toBeGreaterThan(t.codes.includes("DT") ? 10 : 15);
       expect(hours).toBeLessThan(40);
     }
   });

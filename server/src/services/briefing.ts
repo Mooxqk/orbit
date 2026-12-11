@@ -88,6 +88,8 @@ export async function eventsFor(db: Db, day: Date, warnings: string[]): Promise<
     .filter((e) => new Date(e.starts_at).getTime() >= from && new Date(e.starts_at).getTime() < to)
     // steht schon im Kalender (gleiche Zeit, gut eine Stunde Toleranz): nicht doppelt zeigen
     .filter((e) => !events.some((ev) => !ev.allDay && Math.abs(new Date(ev.start).getTime() - new Date(e.starts_at).getTime()) <= 60 * 60_000))
+    // gemeinsame Klausur zweier Fächer (z. B. RO und DT): nur einmal im Tagesablauf
+    .filter((e, i, all) => all.findIndex((x) => x.starts_at === e.starts_at) === i)
     .map((e) => ({
       title: e.title,
       start: e.starts_at,
@@ -268,7 +270,7 @@ export async function buildBriefing(db: Db, kind: "morning" | "evening", now = n
     code: t.subject_id ? subjects.get(t.subject_id)?.code : undefined,
   }));
   const exams = upcomingExams(db, now)
-    .slice(0, 4)
+    .slice(0, 6)
     .map((e) => ({ id: e.id, title: e.title, code: e.code, color: e.color, startsAt: e.starts_at, daysLeft: daysBetween(now, new Date(e.starts_at)), location: e.location ?? null, notes: e.notes ?? null }));
   const milestones = upcomingMilestones(db, now, 14).map((m) => ({ id: m.id, title: m.title, code: m.code, color: m.color, date: m.due_date!, daysLeft: m.daysLeft }));
   const lastMorning = db.get<{ created_at: string }>("SELECT created_at FROM briefings WHERE kind = 'morning' ORDER BY date DESC LIMIT 1");

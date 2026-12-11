@@ -24,7 +24,7 @@ describe("Zeitregeln pro Fach", () => {
     expect(wt.every((b) => ok(`${b.start.getFullYear()}-${String(b.start.getMonth() + 1).padStart(2, "0")}-${String(b.start.getDate()).padStart(2, "0")}`))).toBe(true);
   });
 
-  it("plant ein Fach nur zur Wiederholung ohne neuen Stoff", () => {
+  it("plant bei „Nur wiederholen“ die Themen als Wiederholung ein", () => {
     const p = planStudy({
       now,
       rules: { ...DEFAULT_RULES, subjectRules: { "2": { only: [], skip: [], reviewOnly: true } } },
@@ -32,7 +32,10 @@ describe("Zeitregeln pro Fach", () => {
       topics,
       busy: [],
     });
-    expect(p.blocks.filter((b) => b.subjectId === 2 && b.kind === "learn")).toHaveLength(0);
+    const learn = p.blocks.filter((b) => b.subjectId === 2 && b.kind === "learn");
+    expect(learn.length).toBeGreaterThan(0);
+    expect(learn.every((b) => b.title.startsWith("TI wiederholen: "))).toBe(true);
+    expect(p.blocks.filter((b) => b.subjectId === 1 && b.kind === "learn").every((b) => b.title.startsWith("WT: "))).toBe(true);
   });
 
   it("sperrt Tage, an denen das Fach nicht geplant werden darf", () => {

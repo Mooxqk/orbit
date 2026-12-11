@@ -3,7 +3,7 @@ import type { Db } from "../db.js";
 import { config } from "../config.js";
 import { passwordConfigured } from "../auth.js";
 import { googleStatus } from "./google.js";
-import { listSubjects, upcomingExams } from "./subjects.js";
+import { listExams, listSubjects, upcomingExams } from "./subjects.js";
 import { refreshMensa } from "./mensa.js";
 import { refreshWeather } from "./weather.js";
 import { botInfo } from "./notion.js";
@@ -173,7 +173,11 @@ export async function setupStatus(db: Db, opts: { probe?: boolean; now?: Date } 
     to: "/lernen/plan",
   });
 
-  const noEcts = subjects.filter((s) => s.ects == null);
+  // Teilfach (z. B. DT in der TI-Klausur): die ECTS stehen beim Hauptfach mit derselben Klausur
+  const allExams = listExams(db);
+  const sharesExamWithEcts = (sid: number) =>
+    allExams.some((e) => e.subject_id === sid && allExams.some((x) => x.subject_id !== sid && x.starts_at === e.starts_at && subjects.find((s) => s.id === x.subject_id)?.ects != null));
+  const noEcts = subjects.filter((s) => s.ects == null && !sharesExamWithEcts(s.id));
   add({
     id: "ects",
     group: "daten",
@@ -181,7 +185,10 @@ export async function setupStatus(db: Db, opts: { probe?: boolean; now?: Date } 
     status: noEcts.length ? "todo" : "ok",
     detail: noEcts.length
       ? `Für ${noEcts.map((s) => s.code).join(", ")} fehlen die ECTS. Sie zählen für die Statistik „Zeit pro ECTS“.`
-      : subjects.map((s) => `${s.code} ${String(s.ects).replace(".", ",")}`).join(" · "),
+      : subjects
+          .filter((s) => s.ects != null)
+          .map((s) => `${s.code} ${String(s.ects).replace(".", ",")}`)
+          .join(" · "),
     to: "/mehr/faecher",
   });
 

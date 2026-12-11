@@ -61,6 +61,25 @@ describe("Persönliche Hinweise", () => {
     expect(hints.find((h) => h.icon === "mensa")?.text).toBe("Heute gibt's Salami-Pizza (Linie 6). Zwischen 12:00 und 14:00 hast du Zeit.");
   });
 
+  it("fasst die Fokuswoche für zwei Klausuren am selben Tag zusammen", () => {
+    const hints = personalHints({
+      now: at(7),
+      kind: "morning",
+      weather: weather([]),
+      events: [],
+      blocks: [],
+      exams: [
+        { code: "RO", startsAt: new Date(2027, 0, 20, 8).toISOString(), daysLeft: 7 },
+        { code: "DT", startsAt: new Date(2027, 0, 20, 8).toISOString(), daysLeft: 7 },
+      ],
+      rules: { learnDoneDays: 14, focusDays: 7 },
+      tasks: [],
+    });
+    const focus = hints.filter((h) => h.text.includes("Fokuswoche"));
+    expect(focus).toHaveLength(1);
+    expect(focus[0].text).toBe("Ab heute Fokuswoche für RO und DT: Bis zur Klausur plant Orbit nur noch diese Fächer.");
+  });
+
   it("erinnert abends an einen frühen Start und Regen morgen", () => {
     const tomorrow = { title: "TGI Übung", start: new Date(2027, 0, 14, 8, 0).toISOString(), end: new Date(2027, 0, 14, 9, 30).toISOString(), allDay: false };
     const w = weather([7], "2027-01-14");

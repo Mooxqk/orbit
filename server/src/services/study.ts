@@ -2,7 +2,7 @@ import { netErrorText } from "../lib/http.js";
 import type { Db } from "../db.js";
 import { addDays, Interval, MINUTE, parseYmd, startOfDay, ymd } from "../lib/time.js";
 import { dropFreeLectures } from "./lectures.js";
-import { BlockPart, DEFAULT_RULES, planStudy, PlannedBlock, PlannerExam, PlannerInput, PlannerReview, PlannerRules, PlannerTopic, PlanResult, spacedReviewDates } from "./planner.js";
+import { BlockPart, DEFAULT_RULES, planStudy, PlannedBlock, PlannerExam, PlannerInput, PlannerReview, PlannerRules, PlannerTopic, PlanResult, REVIEW_ONLY_SHARE, spacedReviewDates } from "./planner.js";
 import { listSubjects, listTopics, upcomingExams } from "./subjects.js";
 import * as google from "./google.js";
 import * as time from "./timetracking.js";
@@ -27,6 +27,12 @@ export interface StudyBlock {
 export function effortFactor(db: Db): number {
   const f = getRules(db).effortFactor;
   return Number.isFinite(f) && f > 0 ? f : 1;
+}
+
+/** Faktor für ein Fach: bei „Nur wiederholen“ nur ein Teil der Zeit, die man zum ersten Lernen braucht */
+export function effortFactorFor(db: Db, subjectId: number): number {
+  const rule = getRules(db).subjectRules?.[String(subjectId)];
+  return effortFactor(db) * (rule?.reviewOnly ? REVIEW_ONLY_SHARE : 1);
 }
 
 export function getRules(db: Db): PlannerRules {
@@ -94,20 +100,21 @@ export function buildPlannerInput(db: Db, now: Date, busy: Interval[]): PlannerI
     reviewDays: e.review_days,
   }));
   const done = doneMinutesByTopic(db);
-  const factor = effortFactor(db);
+  const factorOf = new Map<number, number>();
+  const factor = (sid: number) => factorOf.get(sid) ?? factorOf.set(sid, effortFactorFor(db, sid)).get(sid)!;
   const topics: PlannerTopic[] = [];
   const allTopics = listTopics(db);
   for (const e of exams) {
     const own = allTopics.filter((t) => t.subject_id === e.subject_id);
     if (own.length === 0 && e.effort_hours) {
       const already = done.get(`${e.subject_id}:x`) ?? 0;
-      topics.push({ id: null, subjectId: e.subject_id, title: "Stoff durcharbeiten", remainingMinutes: Math.max(0, Math.round(e.effort_hours * 60 * factor - already)), position: 0 });
+      topics.push({ id: null, subjectId: e.subject_id, title: "Stoff durcharbeiten", remainingMinutes: Math.max(0, Math.round(e.effort_hours * 60 * factor(e.subject_id) - already)), position: 0 });
     }
   }
   for (const t of allTopics) {
     if (t.done_at) continue;
     const already = done.get(`${t.subject_id}:${t.id}`) ?? 0;
-    topics.push({ id: t.id, subjectId: t.subject_id, title: t.title, remainingMinutes: Math.max(0, Math.round(t.est_minutes * factor - already)), position: t.position });
+    topics.push({ id: t.id, subjectId: t.subject_id, title: t.title, remainingMinutes: Math.max(0, Math.round(t.est_minutes * factor(t.subject_id) - already)), position: t.position });
   }
   const reviews: PlannerReview[] = [];
   const cutoff = addDays(startOfDay(now), -2);
@@ -400,7 +407,7 @@ export function finishCoveredTopics(db: Db, block: StudyBlock, now = new Date())
     const t = db.get<{ id: number; subject_id: number; title: string; est_minutes: number; done_at: string | null }>("SELECT id, subject_id, title, est_minutes, done_at FROM topics WHERE id = ?", tid);
     if (!t || t.done_at) continue;
     const already = done.get(`${t.subject_id}:${t.id}`) ?? 0;
-    if (t.est_minutes * effortFactor(db) - already <= 10) {
+    if (t.est_minutes * effortFactorFor(db, t.subject_id) - already <= 10) {
       db.run("UPDATE topics SET done_at = ? WHERE id = ?", now.toISOString(), t.id);
       out.push(t.title);
     }

@@ -304,6 +304,21 @@ describe("Stoff zwei Wochen vorher durch, letzte Woche Fokus auf eine Klausur", 
     expect(Math.max(...perDay.values())).toBeGreaterThan(2);
   });
 
+  it("teilt die Fokuswoche zwischen RO und DT, wenn beide am selben Tag geschrieben werden", () => {
+    const withDt = [...four, { id: 5, subjectId: 5, label: "DT", startsAt: new Date(2027, 2, 25, 8, 0), durationMin: 120, reviewDays: 2 }];
+    const topics = [...stoff, ...Array.from({ length: 8 }, (_, i) => ({ id: 500 + i, subjectId: 5, title: `DT${i + 1}`, remainingMinutes: 120, position: i }))];
+    const q = planStudy({ now: dec, rules: NEW_RULES, exams: withDt, topics, busy: [] });
+    expect(q.unplaced).toEqual([]);
+    const week = q.blocks.filter((b) => dayOf(b.start) >= "2027-03-18" && dayOf(b.start) < "2027-03-25");
+    const ro = week.filter((b) => b.subjectId === 4).length;
+    const dt = week.filter((b) => b.subjectId === 5).length;
+    expect(week.every((b) => b.subjectId === 4 || b.subjectId === 5)).toBe(true);
+    expect(ro).toBeGreaterThan(2);
+    expect(dt).toBeGreaterThan(2);
+    // ungefähr hälftig
+    expect(Math.abs(ro - dt)).toBeLessThanOrEqual(Math.max(2, Math.round((ro + dt) / 4)));
+  });
+
   it("lässt ein Fach im Rückstand trotzdem in die Fokuswoche", () => {
     const viel = stoff.map((t) => (t.subjectId === 2 ? { ...t, remainingMinutes: 900 } : t));
     const q = planStudy({ now: dec, rules: NEW_RULES, exams: four, topics: viel, busy: [] });

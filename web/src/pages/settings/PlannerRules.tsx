@@ -225,7 +225,7 @@ function SubjectRulesCard({ rules, onChange }: { rules: PlannerRules; onChange: 
     <div className="card">
       <div className="card-title">Zeitregeln pro Fach</div>
       <p className="small muted" style={{ margin: "0 0 12px" }}>
-        „Nur in“: Das Fach wird nur an diesen Tagen geplant. Mehrere Zeiträume sind möglich, z. B. Ferien und die letzten zwei Wochen vor der Klausur. „Sperren“: An diesen Tagen wird das Fach nicht geplant.
+        „Nur in“: Das Fach wird nur an diesen Tagen geplant. Mehrere Zeiträume sind möglich, z. B. Ferien und die letzten zwei Wochen vor der Klausur. „Sperren“: An diesen Tagen wird das Fach nicht geplant. „Nur wiederholen“: Den Stoff kennst du schon, jedes Thema bekommt die halbe Zeit.
       </p>
       <div className="stack" style={{ gap: 16 }}>
         {subjects.map((s) => {

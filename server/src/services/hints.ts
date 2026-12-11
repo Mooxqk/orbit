@@ -132,6 +132,11 @@ export function lunchWindow(events: HintEvent[], blocks: HintInput["blocks"], da
   return best;
 }
 
+function joinCodes(codes: string[]): string {
+  const u = [...new Set(codes)];
+  return u.length > 1 ? `${u.slice(0, -1).join(", ")} und ${u[u.length - 1]}` : u[0];
+}
+
 export function personalHints(input: HintInput): Hint[] {
   const { now, kind } = input;
   const out: Hint[] = [];
@@ -144,12 +149,25 @@ export function personalHints(input: HintInput): Hint[] {
       out.push({ id: "mensa-fav", icon: "mensa", text: `Heute gibt's ${input.mensaFavorite.title} (${input.mensaFavorite.line}).${lunch}`, prio: 72 });
     }
     if (!input.mensaFavorite && input.mensaNote) out.push({ id: "mensa-note", icon: "mensa", text: input.mensaNote, prio: 35 });
-    for (const e of input.exams) {
-      if (e.daysLeft === input.rules.focusDays && input.rules.focusDays > 0) {
-        out.push({ id: `focus-${e.code}`, icon: "exam", text: `Ab heute Fokuswoche: Bis zur ${e.code}-Klausur plant Orbit nur noch ${e.code}.`, prio: 80 });
-      } else if (e.daysLeft === input.rules.learnDoneDays && input.rules.learnDoneDays > 0) {
-        out.push({ id: `learndone-${e.code}`, icon: "exam", text: `Noch ${e.daysLeft} Tage bis ${e.code}: Ab heute kein neuer Stoff mehr, nur Wiederholung und Altklausuren.`, prio: 75 });
-      }
+    // Klausuren am selben Tag (z. B. RO und DT als TI) bekommen einen gemeinsamen Hinweis
+    const focus = input.rules.focusDays > 0 ? input.exams.filter((e) => e.daysLeft === input.rules.focusDays) : [];
+    const learnDone = input.rules.learnDoneDays > 0 ? input.exams.filter((e) => e.daysLeft === input.rules.learnDoneDays && !focus.includes(e)) : [];
+    if (focus.length) {
+      const codes = joinCodes(focus.map((e) => e.code));
+      const text =
+        focus.length === 1
+          ? `Ab heute Fokuswoche: Bis zur ${codes}-Klausur plant Orbit nur noch ${codes}.`
+          : `Ab heute Fokuswoche für ${codes}: Bis zur Klausur plant Orbit nur noch diese Fächer.`;
+      out.push({ id: `focus-${focus.map((e) => e.code).join("-")}`, icon: "exam", text, prio: 80 });
+    }
+    if (learnDone.length) {
+      const codes = joinCodes(learnDone.map((e) => e.code));
+      out.push({
+        id: `learndone-${learnDone.map((e) => e.code).join("-")}`,
+        icon: "exam",
+        text: `Noch ${learnDone[0].daysLeft} Tage bis ${codes}: Ab heute kein neuer Stoff mehr, nur Wiederholung und Altklausuren.`,
+        prio: 75,
+      });
     }
     const overdue = input.tasks.filter((t) => t.bucket === "ueberfaellig");
     if (overdue.length) {
