@@ -290,3 +290,24 @@ describe("Zeitschätzung mit Faktor", () => {
     expect(after.remainingMinutes).toBe(180);
   });
 });
+
+describe("Vorschau mit Änderungen", () => {
+  it("zeigt neue, entfallende und verschobene Blöcke", async () => {
+    const { diffPlan } = await import("../src/services/study.js");
+    const old = [
+      { id: 1, subject_id: 1, topic_id: null, kind: "learn", title: "A", start_at: "2027-01-04T09:00:00.000Z", end_at: "2027-01-04T10:30:00.000Z", status: "planned" as const, gcal_event_id: null, reminded: 0, parts: null, created_at: "" },
+      { id: 2, subject_id: 1, topic_id: null, kind: "learn", title: "B", start_at: "2027-01-05T09:00:00.000Z", end_at: "2027-01-05T10:30:00.000Z", status: "planned" as const, gcal_event_id: null, reminded: 0, parts: null, created_at: "" },
+      { id: 3, subject_id: 2, topic_id: null, kind: "learn", title: "C", start_at: "2027-01-06T09:00:00.000Z", end_at: "2027-01-06T10:30:00.000Z", status: "planned" as const, gcal_event_id: null, reminded: 0, parts: null, created_at: "" },
+    ];
+    const next = [
+      { subjectId: 1, topicId: null, kind: "learn" as const, title: "A", start: new Date("2027-01-04T09:00:00.000Z"), end: new Date("2027-01-04T10:30:00.000Z") },
+      { subjectId: 1, topicId: null, kind: "learn" as const, title: "B", start: new Date("2027-01-07T09:00:00.000Z"), end: new Date("2027-01-07T10:30:00.000Z") },
+      { subjectId: 2, topicId: null, kind: "learn" as const, title: "D", start: new Date("2027-01-08T09:00:00.000Z"), end: new Date("2027-01-08T10:30:00.000Z") },
+    ];
+    const d = diffPlan(old, next);
+    expect(d.kept).toBe(1);
+    expect(d.moved.map((m) => m.title)).toEqual(["B"]);
+    expect(d.added.map((a) => a.title)).toEqual(["D"]);
+    expect(d.removed.map((r) => r.title)).toEqual(["C"]);
+  });
+});

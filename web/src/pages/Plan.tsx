@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ExamReport, PlanResult, StudyBlock } from "../lib/types";
+import type { ExamReport, PlanDiff, PlanResult, StudyBlock } from "../lib/types";
 import { act, api, errorText, post, toast } from "../lib/api";
 import { useApi } from "../lib/useApi";
 import { useStore } from "../lib/store";
@@ -84,15 +84,24 @@ export function Plan() {
               <ReportView exams={report.exams} unplaced={report.unplaced} calendarError={report.calendarError} rescueBelow={showRescue} />
             )}
             <div className="hstack mt">
-              <button className="btn" disabled={busy !== null} onClick={() => void runPreview()}>
-                {busy === "preview" ? "Rechne…" : "Vorschau berechnen"}
-              </button>
-              <button className="btn primary" disabled={busy !== null} onClick={() => void apply()}>
-                {busy === "apply" ? "Plane…" : preview ? "Übernehmen" : "Neu planen"}
-              </button>
+              {preview ? (
+                <>
+                  <button className="btn primary" disabled={busy !== null} onClick={() => void apply()}>
+                    {busy === "apply" ? "Plane…" : "Übernehmen"}
+                  </button>
+                  <button className="btn ghost" disabled={busy !== null} onClick={() => setPreview(null)}>
+                    Verwerfen
+                  </button>
+                </>
+              ) : (
+                <button className="btn primary" disabled={busy !== null} onClick={() => void runPreview()}>
+                  {busy === "preview" ? "Rechne…" : status?.lastApplied ? "Neu planen" : "Plan berechnen"}
+                </button>
+              )}
             </div>
             <div className="tiny muted mt">Erledigte und laufende Blöcke bleiben. Nur zukünftige, noch offene Blöcke werden neu verteilt und im Kalender „Orbit Lernen“ aktualisiert.</div>
           </div>
+          {preview?.diff && preview.hasPlan && <DiffCard diff={preview.diff} />}
           {showRescue && <RescueCard />}
           {preview && preview.blocks.length > 0 && <PreviewChart preview={preview} />}
           <DaysOffCard onAsk={(day) => setDayOffAsk({ day, blocks: (blocks ?? []).filter((b) => b.status === "planned" && ymd(new Date(b.start_at)) === day).length })} />
@@ -310,6 +319,52 @@ function PreviewChart({ preview }: { preview: PlanResult }) {
       <div className="tiny muted mt">
         {preview.blocks.length} Blöcke: {preview.blocks.filter((b) => b.kind === "learn").length} für neuen Stoff, der Rest Wiederholungen und Altklausuren. In deinen Lernzeiten wären bis zur letzten Klausur {hours(preview.capacityMinutes, 0)} frei.
       </div>
+    </div>
+  );
+}
+
+const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+const whenOf = (start: string, end: string) => `${shortDate(start)} ${timeOf(start)}–${timeOf(end)}`;
+
+/** Was „Übernehmen“ am bestehenden Plan ändert, bevor man es tut. */
+function DiffCard({ diff }: { diff: PlanDiff }) {
+  const { colorOf } = useStore();
+  const [all, setAll] = useState(false);
+  const total = diff.added.length + diff.removed.length + diff.moved.length;
+  type Row = { key: string; at: string; subjectId: number; text: string; what: "neu" | "weg" | "verschoben" };
+  const rows: Row[] = [
+    ...diff.added.map((b, i) => ({ key: `a${i}`, at: b.start, subjectId: b.subjectId, text: `${b.title} · ${whenOf(b.start, b.end)}`, what: "neu" as const })),
+    ...diff.removed.map((b, i) => ({ key: `r${i}`, at: b.start, subjectId: b.subjectId, text: `${b.title} · ${whenOf(b.start, b.end)}`, what: "weg" as const })),
+    ...diff.moved.map((m, i) => ({ key: `m${i}`, at: m.to.start, subjectId: m.subjectId, text: `${m.title} · ${whenOf(m.from.start, m.from.end)} → ${whenOf(m.to.start, m.to.end)}`, what: "verschoben" as const })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+  const shown = all ? rows : rows.slice(0, 12);
+  const label = { neu: "Neu", weg: "Entfällt", verschoben: "Verschoben" } as const;
+  return (
+    <div className="card">
+      <div className="card-title">Was sich ändert</div>
+      {total === 0 ? (
+        <div className="small muted">Keine Änderungen. Der neue Plan ist derselbe wie der alte.</div>
+      ) : (
+        <>
+          <div className="small">
+            {diff.added.length} neu · {diff.removed.length} entfallen · {diff.moved.length} verschoben · {diff.kept} bleiben, wie sie sind
+          </div>
+          <ul className="stack" style={{ gap: 6, listStyle: "none", padding: 0, margin: "10px 0 0" }}>
+            {shown.map((r) => (
+              <li key={r.key} className="hstack" style={{ flexWrap: "nowrap", alignItems: "baseline", gap: 8 }}>
+                <span aria-hidden style={{ width: 8, height: 8, borderRadius: 4, background: colorOf(r.subjectId), flex: "none" }} />
+                <span className="tiny muted" style={{ width: 74, flex: "none" }}>{label[r.what]}</span>
+                <span className="small" style={{ minWidth: 0 }}>{r.text}</span>
+              </li>
+            ))}
+          </ul>
+          {rows.length > shown.length && (
+            <button className="btn ghost small mt" onClick={() => setAll(true)}>
+              Alle {rows.length} Änderungen zeigen
+            </button>
+          )}
+        </>
+      )}
     </div>
   );
 }

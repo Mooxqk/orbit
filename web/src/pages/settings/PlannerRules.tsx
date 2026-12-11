@@ -175,8 +175,15 @@ function RulesForm({ initial, defaults, auto }: { initial: PlannerRules; default
             <Toggle checked={autoReplan} onChange={setAuto} />
           </div>
           <button className="btn primary block" onClick={async () => {
-              const res = await act(() => put<{ replanned?: boolean }>("/plan/rules", { ...r, subjectRules: cleanSubjectRules(r.subjectRules), autoReplan }));
-              if (res && (res as unknown) !== QUEUED) toast(res.replanned ? "Gespeichert, der Lernplan ist angepasst." : "Gespeichert. Der nächste Lernplan richtet sich danach.");
+              const res = await act(() => put<{ replanned?: boolean; changes?: { added: number; removed: number; moved: number } }>("/plan/rules", { ...r, subjectRules: cleanSubjectRules(r.subjectRules), autoReplan }));
+              if (res && (res as unknown) !== QUEUED)
+                toast(
+                  res.replanned && res.changes
+                    ? `Gespeichert. Lernplan angepasst: ${res.changes.added} neu, ${res.changes.removed} entfallen, ${res.changes.moved} verschoben.`
+                    : res.replanned
+                      ? "Gespeichert, der Lernplan ist angepasst."
+                      : "Gespeichert. Der nächste Lernplan richtet sich danach.",
+                );
             }}>
             Speichern
           </button>

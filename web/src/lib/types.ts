@@ -323,6 +323,22 @@ export interface PlanResult {
   unplaced: { topicId: number | null; subjectId: number; title: string; minutes: number }[];
   capacityMinutes: number;
   calendarError?: string;
+  diff?: PlanDiff;
+  hasPlan?: boolean;
+}
+
+export interface PlanDiffBlock {
+  subjectId: number;
+  title: string;
+  start: string;
+  end: string;
+}
+
+export interface PlanDiff {
+  added: PlanDiffBlock[];
+  removed: PlanDiffBlock[];
+  moved: { subjectId: number; title: string; from: { start: string; end: string }; to: { start: string; end: string } }[];
+  kept: number;
 }
 
 export interface PlannerRules {

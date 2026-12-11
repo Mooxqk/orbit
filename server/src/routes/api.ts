@@ -497,11 +497,13 @@ export function apiRoutes(db: Db) {
     db.setSetting("planner.rules", { ...db.getSetting("planner.rules", {}), ...rules });
     // Geänderte Regeln gleich anwenden, wenn es schon einen Plan gibt (sonst merkt man nichts davon)
     let replanned = false;
+    let changes: { added: number; removed: number; moved: number } | undefined;
     if (JSON.stringify(study.getRules(db)) !== before && db.getSetting("planner.lastApplied", null) && upcomingExams(db).length > 0) {
-      await study.applyPlan(db);
+      const r = await study.applyPlan(db);
       replanned = true;
+      changes = { added: r.plan.diff.added.length, removed: r.plan.diff.removed.length, moved: r.plan.diff.moved.length };
     }
-    return c.json({ rules: study.getRules(db), autoReplan: db.getSetting<boolean>("planner.autoReplan", true), replanned });
+    return c.json({ rules: study.getRules(db), autoReplan: db.getSetting<boolean>("planner.autoReplan", true), replanned, changes });
   });
   api.get("/plan/preview", async (c) => c.json(await study.previewPlan(db)));
   api.post("/plan/apply", async (c) => c.json(await study.applyPlan(db)));

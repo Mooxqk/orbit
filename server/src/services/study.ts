@@ -140,13 +140,66 @@ export function buildPlannerInput(db: Db, now: Date, busy: Interval[]): PlannerI
   return { now, rules: getRules(db), exams: plannerExams, topics, reviews, busy: [...busy, ...fixed], taken, daysOff: getDaysOff(db, now), extraDays: getExtraDays(db, now) };
 }
 
-export async function previewPlan(db: Db, now = new Date()): Promise<PlanResult & { calendarError?: string }> {
+export interface DiffBlock {
+  subjectId: number;
+  title: string;
+  start: string;
+  end: string;
+}
+
+/** Was sich gegenüber dem aktuellen Plan ändert: neue, entfallende und verschobene Blöcke. */
+export interface PlanDiff {
+  added: DiffBlock[];
+  removed: DiffBlock[];
+  moved: { subjectId: number; title: string; from: { start: string; end: string }; to: { start: string; end: string } }[];
+  kept: number;
+}
+
+export function diffPlan(old: StudyBlock[], next: PlannedBlock[]): PlanDiff {
+  const slot = (start: string, end: string) => `${start}|${end}`;
+  const oldBySlot = new Map<string, StudyBlock>();
+  for (const o of old) if (!oldBySlot.has(slot(o.start_at, o.end_at))) oldBySlot.set(slot(o.start_at, o.end_at), o);
+  const used = new Set<number>();
+  let kept = 0;
+  const added: DiffBlock[] = [];
+  for (const b of next) {
+    const o = oldBySlot.get(slot(b.start.toISOString(), b.end.toISOString()));
+    if (o && !used.has(o.id)) {
+      used.add(o.id);
+      kept++;
+      continue;
+    }
+    added.push({ subjectId: b.subjectId, title: b.title, start: b.start.toISOString(), end: b.end.toISOString() });
+  }
+  const removedRaw = old.filter((o) => !used.has(o.id));
+  // Gleicher Titel im selben Fach: als verschoben zeigen statt einmal weg und einmal neu
+  const moved: PlanDiff["moved"] = [];
+  const removed: DiffBlock[] = [];
+  for (const o of removedRaw) {
+    const i = added.findIndex((a) => a.subjectId === o.subject_id && a.title === o.title);
+    if (i >= 0) {
+      const a = added.splice(i, 1)[0];
+      moved.push({ subjectId: o.subject_id, title: o.title, from: { start: o.start_at, end: o.end_at }, to: { start: a.start, end: a.end } });
+    } else removed.push({ subjectId: o.subject_id, title: o.title, start: o.start_at, end: o.end_at });
+  }
+  const byStart = (x: { start: string }, y: { start: string }) => x.start.localeCompare(y.start);
+  added.sort(byStart);
+  removed.sort(byStart);
+  moved.sort((x, y) => x.to.start.localeCompare(y.to.start));
+  return { added, removed, moved, kept };
+}
+
+function futurePlanned(db: Db, now: Date): StudyBlock[] {
+  return db.all<StudyBlock>("SELECT * FROM study_blocks WHERE start_at > ? AND status = 'planned' ORDER BY start_at", now.toISOString());
+}
+
+export async function previewPlan(db: Db, now = new Date()): Promise<PlanResult & { calendarError?: string; diff: PlanDiff; hasPlan: boolean }> {
   const exams = upcomingExams(db, now);
   const until = exams.length ? new Date(exams[exams.length - 1].starts_at) : addDays(now, 1);
   const { busy, calendarError } = await calendarBusy(db, now, until);
   const result = planStudy(buildPlannerInput(db, now, busy));
   namePracticeBlocks(db, result.blocks);
-  return { ...result, calendarError };
+  return { ...result, calendarError, diff: diffPlan(futurePlanned(db, now), result.blocks), hasPlan: Boolean(db.getSetting("planner.lastApplied", null)) };
 }
 
 /**
@@ -198,7 +251,7 @@ export interface ApplyResult {
   kept: number;
   synced: boolean;
   syncError?: string;
-  plan: PlanResult & { calendarError?: string };
+  plan: PlanResult & { calendarError?: string; diff: PlanDiff; hasPlan: boolean };
 }
 
 /**
@@ -212,7 +265,7 @@ export function applyPlan(db: Db, now = new Date()): Promise<ApplyResult> {
 
 async function applyPlanNow(db: Db, now: Date): Promise<ApplyResult> {
   const plan = await previewPlan(db, now);
-  const old = db.all<StudyBlock>("SELECT * FROM study_blocks WHERE start_at > ? AND status = 'planned'", now.toISOString());
+  const old = futurePlanned(db, now);
   const bySlot = new Map<string, StudyBlock>();
   for (const o of old) if (!bySlot.has(`${o.start_at}|${o.end_at}`)) bySlot.set(`${o.start_at}|${o.end_at}`, o);
   const keep = new Set<number>();
