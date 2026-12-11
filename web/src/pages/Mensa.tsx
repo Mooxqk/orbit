@@ -58,6 +58,7 @@ export function Mensa() {
                 {day.recommendation.line} · {euro(day.recommendation.prices.student)}
                 {day.recommendation.favorite ? " · Lieblingsessen" : ""}
               </div>
+              {day.note && <div className="tiny muted" style={{ marginTop: 4 }}>{day.note}</div>}
             </div>
           )}
 

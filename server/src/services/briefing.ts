@@ -4,7 +4,7 @@ import type { Db } from "../db.js";
 import { config } from "../config.js";
 import { addDays, daysBetween, endOfDay, formatDuration, germanDate, hm, startOfDay, ymd } from "../lib/time.js";
 import * as google from "./google.js";
-import { getMensaDays, getMensaPrefs, scoreDay, ScoredMeal } from "./mensa.js";
+import { getMensaDays, getMensaPrefs, recommendDays, scoreDay, ScoredMeal } from "./mensa.js";
 import { getWeather, summarizeWeather, WeatherSummary } from "./weather.js";
 import { bucketOf, dueSoon, listTasks } from "./tasks.js";
 import { cardSummary } from "./cards.js";
@@ -45,6 +45,8 @@ export interface Briefing {
     closed?: "weekend" | "noplan";
     /** Nächster Tag mit Speiseplan und Tipp, wenn der Tag selbst zu ist */
     next?: { date: string; title: string; line: string } | null;
+    /** Hinweis, warum heute nicht das Lieblingsessen (kommt später in der Woche) */
+    note?: string;
   } | null;
   exams: { id: number; title: string; code: string; color: string; startsAt: string; daysLeft: number; location?: string | null; notes?: string | null }[];
   /** Fristen in Projektfächern (z. B. PSE) in den nächsten 14 Tagen (fehlt in älteren Briefings) */
@@ -136,9 +138,10 @@ export async function mensaFor(db: Db, day: Date, warnings: string[]): Promise<B
   if (error && days.length === 0) warnings.push(`Mensa nicht erreichbar (${error})`);
   const prefs = getMensaPrefs(db);
   const key = ymd(day);
-  const d = days.find((x) => x.date === key);
-  const scored = d ? scoreDay(d, prefs) : [];
-  if (scored.length) return { recommendation: scored[0], alternatives: scored.slice(1, 4), open: true };
+  // Ab heute gemeinsam planen: Lieblingsessen am besten Tag der Woche, Abwechslung zwischen den Tagen
+  const fromToday = [...days].filter((x) => x.date >= ymd(new Date(Math.min(day.getTime(), Date.now())))).sort((a, b) => a.date.localeCompare(b.date));
+  const rec = recommendDays(fromToday, prefs).get(key);
+  if (rec?.recommendation) return { recommendation: rec.recommendation, alternatives: rec.alternatives, open: true, ...(rec.note ? { note: rec.note } : {}) };
   const weekend = day.getDay() === 0 || day.getDay() === 6;
   if (!days.length && !weekend) return null;
   // Nächster Tag mit Essen, damit am Wochenende oder in den Ferien trotzdem etwas dasteht
@@ -341,6 +344,7 @@ export async function buildBriefing(db: Db, kind: "morning" | "evening", now = n
     rules: { learnDoneDays: rules.learnDoneDays, focusDays: rules.focusDays },
     tasks,
     mensaFavorite: rec?.favorite ? { title: rec.title, line: rec.line } : null,
+    mensaNote: b.mensa?.note,
     lectureFreeUntil: b.lectureFree?.until,
   });
   b.summary = buildSummary(b);

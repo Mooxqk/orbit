@@ -9,7 +9,7 @@ import { config } from "../config.js";
 import * as auth from "../auth.js";
 import { addDays, endOfDay, MINUTE, parseHm, parseYmd, startOfDay, startOfWeek, ymd } from "../lib/time.js";
 import { parseQuickAdd } from "../lib/quickadd.js";
-import { canteenInfo, filterDay, getMensaDays, getMensaPrefs, MensaPrefs, refreshMensa, scoreDay } from "../services/mensa.js";
+import { canteenInfo, filterDay, getMensaDays, getMensaPrefs, MensaPrefs, recommendDays, refreshMensa, scoreDay } from "../services/mensa.js";
 import { describeCode, getWeather, summarizeWeather } from "../services/weather.js";
 import * as google from "../services/google.js";
 import { addTopics, getSubject, lastExamBySubject, listExams, listSubjects, listTopics, parseTopicLines, subjectProgress, upcomingExams } from "../services/subjects.js";
@@ -196,12 +196,13 @@ export function apiRoutes(db: Db) {
     const prefs = getMensaPrefs(db);
     const canteen = db.getSetting<string>("mensa.canteen", "adenauerring");
     const today = ymd(new Date());
-    const days = res.days
-      .filter((d) => d.date >= today)
-      .map((d) => {
-        const scored = scoreDay(d, prefs);
-        return { ...d, filtered: filterDay(d, prefs), recommendation: scored[0] ?? null, favorites: scored.filter((s) => s.favorite).map((s) => s.title) };
-      });
+    const open = res.days.filter((d) => d.date >= today).sort((a, b) => a.date.localeCompare(b.date));
+    const recs = recommendDays(open, prefs);
+    const days = open.map((d) => {
+      const scored = scoreDay(d, prefs);
+      const r = recs.get(d.date);
+      return { ...d, filtered: filterDay(d, prefs), recommendation: r?.recommendation ?? null, note: r?.note ?? null, favorites: scored.filter((s) => s.favorite).map((s) => s.title) };
+    });
     return c.json({ canteen, canteenName: canteenInfo(canteen).name, prefs, days, fetchedAt: res.fetchedAt, error: res.error });
   });
   api.post("/mensa/refresh", async (c) => {

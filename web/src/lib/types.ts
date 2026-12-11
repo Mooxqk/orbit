@@ -230,6 +230,7 @@ export interface MensaDay {
   lines: MensaLine[];
   filtered: MensaDay;
   recommendation: ScoredMeal | null;
+  note?: string | null;
   favorites: string[];
 }
 export interface MensaPrefs {
@@ -295,6 +296,7 @@ export interface Briefing {
     open: boolean;
     closed?: "weekend" | "noplan";
     next?: { date: string; title: string; line: string } | null;
+    note?: string;
   } | null;
   exams: { id: number; title: string; code: string; color: string; startsAt: string; daysLeft: number; location?: string | null; notes?: string | null }[];
   /** Projekt-Fristen in den nächsten 14 Tagen (fehlt in älteren Briefings) */

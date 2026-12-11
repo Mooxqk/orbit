@@ -129,9 +129,11 @@ export function parseMensaHtml(html: string): MensaDay[] {
   return days.sort((a, b) => a.date.localeCompare(b.date));
 }
 
+const norm = (x: string) => x.toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ");
+
 function matchesFavorite(text: string, fav: string): boolean {
-  const t = text.toLowerCase();
-  const words = SYNONYMS[fav.toLowerCase()] ?? [fav.toLowerCase()];
+  const t = norm(text);
+  const words = SYNONYMS[fav.toLowerCase()] ?? [norm(fav)];
   return words.some((w) => t.includes(w));
 }
 
@@ -152,11 +154,13 @@ export function scoreDay(day: MensaDay, prefs: MensaPrefs): ScoredMeal[] {
       const price = meal.prices.student;
       if (price === null) continue;
       const text = `${line.name} ${line.info ?? ""} ${meal.title} ${meal.extra ?? ""}`;
-      const favorite = prefs.favorites.some((f) => matchesFavorite(text, f));
+      const matched = prefs.favorites.filter((f) => matchesFavorite(text, f));
+      const favorite = matched.length > 0;
       const isMain = price >= 2.2 || favorite;
       if (!isMain) continue;
       let score = 0;
-      if (favorite) score += 10;
+      // Genauere Treffer zählen mehr: „Salami-Pizza“ (zwei Lieblingsbegriffe) schlägt eine einfache Pizza
+      if (favorite) score += 10 + 2 * (matched.length - 1);
       if (meal.tags.some((t) => prefs.avoidTags.includes(t))) score -= 20;
       if (/buffet|je 100/i.test(text)) score -= 1;
       // Leicht bevorzugen: echte Hauptgerichte im mittleren Preisbereich
@@ -235,4 +239,85 @@ export async function getMensaDays(db: Db, opts: { maxAgeMin?: number; now?: Dat
   } catch (e) {
     return { days: cached?.value ?? [], fetchedAt: cached?.fetchedAt.toISOString() ?? null, error: netErrorText(e) };
   }
+}
+
+/** Grobe Art eines Gerichts, damit Tipps abwechseln (zuerst die Lieblingsessen, dann Gruppen). */
+const MEAL_GROUPS: [string, RegExp][] = [
+  ["Pizza", /pizza|flammkuchen/i],
+  ["Curry", /curry|kœri|koeri|köri/i],
+  ["Schnitzel", /schnitzel|cordon/i],
+  ["Burger", /burger/i],
+  ["Pasta", /pasta|nudel|spaghetti|penne|tortellini|ravioli|lasagne|maultasche|spätzle|tagliatelle|gnocchi|gnocci/i],
+  ["Reis", /reis|risotto|paella|bowl|bami|nasi/i],
+  ["Fisch", /fisch|lachs|seelachs|scholle|forelle|kabeljau/i],
+  ["Wurst", /wurst|bratwurst|frikadelle|fleischkäse/i],
+  ["Suppe", /suppe|eintopf|chili/i],
+  ["Auflauf", /auflauf|gratin/i],
+  ["Kartoffel", /kartoffel|pommes|rösti|wedges|püree/i],
+];
+
+export function mealGroup(meal: Pick<MensaMeal, "title" | "extra">, prefs: MensaPrefs): string | null {
+  const text = `${meal.title} ${meal.extra ?? ""}`;
+  const fav = prefs.favorites.find((f) => matchesFavorite(text, f));
+  if (fav) return fav.toLowerCase();
+  const g = MEAL_GROUPS.find(([, re]) => re.test(text));
+  return g ? g[0].toLowerCase() : null;
+}
+
+export interface DayRecommendation {
+  recommendation: ScoredMeal | null;
+  alternatives: ScoredMeal[];
+  /** Warum heute nicht das naheliegende Lieblingsessen: es kommt später in der Woche besser */
+  note?: string;
+}
+
+const WEEKDAY = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
+
+/**
+ * Tipps für mehrere Tage, die zusammenpassen:
+ * - Ein Lieblingsessen wird an dem Tag der Woche vorgeschlagen, an dem es am besten passt (die Salami-Pizza
+ *   am Mittwoch), nicht schon am Montag eine andere Pizza.
+ * - Dieselbe Art Essen nicht zwei Tage hintereinander (Abwechslung).
+ * Die Tage müssen aufsteigend sortiert sein; der erste Tag bekommt keinen Rückblick.
+ */
+export function recommendDays(days: MensaDay[], prefs: MensaPrefs): Map<string, DayRecommendation> {
+  const scored = days.map((d) => ({ date: d.date, meals: scoreDay(d, prefs) }));
+  // Bester Tag je Lieblings-Art innerhalb derselben Kalenderwoche
+  const best = new Map<string, { date: string; score: number; meal: ScoredMeal }>();
+  for (const d of scored) {
+    const wk = isoWeek(new Date(`${d.date}T12:00:00`));
+    for (const m of d.meals) {
+      if (!m.favorite) continue;
+      const g = mealGroup(m, prefs);
+      if (!g) continue;
+      const key = `${wk.year}-${wk.week}:${g}`;
+      const cur = best.get(key);
+      if (!cur || m.score > cur.score) best.set(key, { date: d.date, score: m.score, meal: m });
+    }
+  }
+  const out = new Map<string, DayRecommendation>();
+  const recent: (string | null)[] = [];
+  for (const d of scored) {
+    const wk = isoWeek(new Date(`${d.date}T12:00:00`));
+    let note: string | undefined;
+    const adjusted = d.meals.map((m) => {
+      const g = mealGroup(m, prefs);
+      let s = m.score;
+      const reserved = g ? best.get(`${wk.year}-${wk.week}:${g}`) : undefined;
+      if (reserved && reserved.date !== d.date) {
+        s -= 12;
+        if (m === d.meals[0] && reserved.date > d.date) {
+          const day = WEEKDAY[new Date(`${reserved.date}T12:00:00`).getDay()];
+          note = `${g![0].toUpperCase()}${g!.slice(1)} heb dir für ${day} auf: ${reserved.meal.title} (${reserved.meal.line}).`;
+        }
+      }
+      if (g && recent.slice(-2).includes(g)) s -= 3;
+      return { m, s };
+    });
+    adjusted.sort((a, b) => b.s - a.s || (a.m.prices.student ?? 99) - (b.m.prices.student ?? 99));
+    const top = adjusted[0]?.m ?? null;
+    out.set(d.date, { recommendation: top, alternatives: adjusted.slice(1, 4).map((x) => x.m), ...(note && top && mealGroup(top, prefs) !== mealGroup(d.meals[0], prefs) ? { note } : {}) });
+    recent.push(top ? mealGroup(top, prefs) : null);
+  }
+  return out;
 }

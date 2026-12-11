@@ -35,6 +35,8 @@ export interface HintInput {
   rules: { learnDoneDays: number; focusDays: number };
   tasks: { title: string; bucket: string }[];
   mensaFavorite?: { title: string; line: string } | null;
+  /** z. B. „Pizza heb dir für Mittwoch auf: Salami-Pizza (Linie 6).“ */
+  mensaNote?: string;
   lectureFreeUntil?: string;
 }
 
@@ -141,6 +143,7 @@ export function personalHints(input: HintInput): Hint[] {
       const lunch = w && w.to > now ? ` Zwischen ${hm(w.from)} und ${hm(w.to)} hast du Zeit.` : "";
       out.push({ id: "mensa-fav", icon: "mensa", text: `Heute gibt's ${input.mensaFavorite.title} (${input.mensaFavorite.line}).${lunch}`, prio: 72 });
     }
+    if (!input.mensaFavorite && input.mensaNote) out.push({ id: "mensa-note", icon: "mensa", text: input.mensaNote, prio: 35 });
     for (const e of input.exams) {
       if (e.daysLeft === input.rules.focusDays && input.rules.focusDays > 0) {
         out.push({ id: `focus-${e.code}`, icon: "exam", text: `Ab heute Fokuswoche: Bis zur ${e.code}-Klausur plant Orbit nur noch ${e.code}.`, prio: 80 });

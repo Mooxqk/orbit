@@ -65,3 +65,56 @@ describe("Mensa-Parser", () => {
     expect(f.lines.some((l) => l.name === "Linie 3")).toBe(true);
   });
 });
+
+describe("Mensa-Tipps über die Woche", async () => {
+  const { recommendDays, DEFAULT_MENSA_PREFS } = await import("../src/services/mensa.js");
+  const meal = (title: string, price = 3.9) => ({ title, additives: [], prices: { student: price, guest: null, staff: null, pupil: null }, tags: [] });
+  const day = (date: string, lines: [string, string[]][]) => ({ date, lines: lines.map(([name, meals]) => ({ name, meals: meals.map((t) => meal(t)) })) });
+  // Mo 11.01. bis Mi 13.01.2027
+  const week = [
+    day("2027-01-11", [["Linie 3", ["Pizza Margherita"]], ["Linie 4", ["Hähnchen mit Reis"]]]),
+    day("2027-01-12", [["Linie 3", ["Schnitzel mit Pommes"]], ["Linie 4", ["Linsen-Eintopf"]]]),
+    day("2027-01-13", [["Linie 6", ["Salami-Pizza"]], ["Linie 4", ["Spaghetti Bolognese"]]]),
+  ];
+
+  it("hebt das Lieblingsessen für den besten Tag der Woche auf", () => {
+    const prefs = { ...DEFAULT_MENSA_PREFS, hiddenLines: [] };
+    // Mittwochs-Pizza bewerten wir besser, damit sie der beste Pizzatag ist
+    const w = structuredClone(week);
+    w[2].lines[0].meals[0].prices.student = 4.5;
+    w[0].lines[0].meals[0].prices.student = 6.5; // Montag: Pizza außerhalb des Lieblings-Preisbereichs
+    const r = recommendDays(w, prefs);
+    expect(r.get("2027-01-11")?.recommendation?.title).toBe("Hähnchen mit Reis");
+    expect(r.get("2027-01-11")?.note).toBe("Pizza heb dir für Mittwoch auf: Salami-Pizza (Linie 6).");
+    expect(r.get("2027-01-13")?.recommendation?.title).toBe("Salami-Pizza");
+    expect(r.get("2027-01-12")?.recommendation?.title).toBe("Schnitzel mit Pommes");
+  });
+
+  it("schlägt nicht zwei Tage hintereinander dieselbe Art vor", () => {
+    const prefs = { ...DEFAULT_MENSA_PREFS, favorites: [], hiddenLines: [] };
+    const w = [
+      day("2027-01-11", [["Linie 3", ["Spaghetti Carbonara"]], ["Linie 4", ["Gemüsereis"]]]),
+      day("2027-01-12", [["Linie 3", ["Penne Arrabiata"]], ["Linie 4", ["Fischfilet"]]]),
+    ];
+    const r = recommendDays(w, prefs);
+    expect(r.get("2027-01-11")?.recommendation?.title).toBe("Spaghetti Carbonara");
+    expect(r.get("2027-01-12")?.recommendation?.title).toBe("Fischfilet");
+  });
+});
+
+describe("Genauere Lieblingsessen", async () => {
+  const { recommendDays, DEFAULT_MENSA_PREFS } = await import("../src/services/mensa.js");
+  const meal = (title: string) => ({ title, additives: [], prices: { student: 4.2, guest: null, staff: null, pupil: null }, tags: [] });
+  it("schlägt die Salami-Pizza am Mittwoch vor und am Montag etwas anderes", () => {
+    const prefs = { ...DEFAULT_MENSA_PREFS, favorites: [...DEFAULT_MENSA_PREFS.favorites, "Salami Pizza"], hiddenLines: [] };
+    const r = recommendDays(
+      [
+        { date: "2027-01-11", lines: [{ name: "Linie 3", meals: [meal("Pizza Margherita")] }, { name: "Linie 4", meals: [meal("Putengeschnetzeltes")] }] },
+        { date: "2027-01-13", lines: [{ name: "Linie 6", meals: [meal("Salami-Pizza")] }] },
+      ],
+      prefs,
+    );
+    expect(r.get("2027-01-11")?.recommendation?.title).toBe("Putengeschnetzeltes");
+    expect(r.get("2027-01-13")?.recommendation?.title).toBe("Salami-Pizza");
+  });
+});

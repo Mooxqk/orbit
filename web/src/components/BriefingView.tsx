@@ -203,6 +203,7 @@ export function MensaCard({ mensa, title = "Mensa", tomorrow = false }: { mensa:
               <div className="price">{euro(mensa.recommendation.prices.student)}</div>
             </div>
           )}
+          {mensa.note && <div className="tiny muted">{mensa.note}</div>}
           {mensa.alternatives.map((m, i) => (
             <div key={i} className="meal small">
               {m.favorite && <IconStar className="fav" width={14} height={14} style={{ marginTop: 2, flex: "none" }} />}
