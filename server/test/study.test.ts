@@ -319,3 +319,55 @@ describe("Vorschau mit Änderungen", () => {
     expect(d.removed.map((r) => r.title)).toEqual(["C"]);
   });
 });
+
+describe("Wochenplan: Block von Hand verschieben", () => {
+  it("verschiebt, fixiert und lässt den Block beim Neuplanen liegen", async () => {
+    const { moveBlock, setPinned, listBlocks } = await import("../src/services/study.js");
+    const { db, a } = setup();
+    // vor Beginn der Lernzeit, damit kein Block gerade läuft
+    const now = new Date(2026, 11, 14, 6);
+    await applyPlan(db, now);
+    const blocks = listBlocks(db, now, new Date(2027, 1, 20));
+    const first = blocks.find((b) => b.topic_id === a.id && b.kind === "learn" && new Date(b.start_at) > now)!;
+    expect(first).toBeDefined();
+    // auf einen Abend verschieben, an dem sonst nichts liegt
+    const target = new Date(2026, 11, 16, 21, 0);
+    const clear = db.run("DELETE FROM study_blocks WHERE id != ? AND start_at < ? AND end_at > ?", first.id, new Date(2026, 11, 16, 23).toISOString(), new Date(2026, 11, 16, 20).toISOString());
+    void clear;
+    const r = await moveBlock(db, first.id, target, now);
+    expect(new Date(r.block.start_at).getTime()).toBe(target.getTime());
+    expect(new Date(r.block.end_at).getTime() - target.getTime()).toBe(new Date(first.end_at).getTime() - new Date(first.start_at).getTime());
+    expect(r.block.pinned).toBe(1);
+
+    // Neuplanen: der Block bleibt, wo er ist, und sein Stoff wird nicht doppelt verplant
+    await applyPlan(db, now);
+    const after = listBlocks(db, now, new Date(2027, 1, 20));
+    const moved = after.find((b) => b.id === first.id)!;
+    expect(new Date(moved.start_at).getTime()).toBe(target.getTime());
+    const minutes = (b: { start_at: string; end_at: string }) => (new Date(b.end_at).getTime() - new Date(b.start_at).getTime()) / 60_000;
+    const forA = after.filter((b) => b.kind === "learn" && (b.topic_id === a.id || parseParts(b.parts).some((p) => p.topicId === a.id)));
+    const plannedA = forA.reduce((s, b) => {
+      const parts = parseParts(b.parts);
+      return s + (parts.length ? parts.filter((p) => p.topicId === a.id).reduce((x, p) => x + p.minutes, 0) : minutes(b));
+    }, 0);
+    expect(plannedA).toBeLessThanOrEqual(120 + 1);
+    // nichts überlappt mit dem fixierten Block
+    expect(after.filter((b) => b.id !== moved.id && new Date(b.start_at) < new Date(moved.end_at) && new Date(b.end_at) > new Date(moved.start_at))).toHaveLength(0);
+
+    // Freigeben: beim nächsten Neuplanen darf Orbit ihn wieder verteilen
+    expect(setPinned(db, first.id, false)!.pinned).toBe(0);
+  });
+
+  it("lehnt Überschneidungen, Vergangenes und erledigte Blöcke ab", async () => {
+    const { moveBlock } = await import("../src/services/study.js");
+    const { db, block } = setup();
+    const now = new Date(2026, 11, 14, 8);
+    block(new Date(2026, 11, 15, 9).toISOString(), new Date(2026, 11, 15, 10, 30).toISOString(), "planned", null, null);
+    block(new Date(2026, 11, 15, 14).toISOString(), new Date(2026, 11, 15, 15, 30).toISOString(), "planned", null, null);
+    block(new Date(2026, 11, 13, 9).toISOString(), new Date(2026, 11, 13, 10, 30).toISOString(), "done", null, null);
+    const ids = db.all<{ id: number }>("SELECT id FROM study_blocks ORDER BY id").map((r) => r.id);
+    await expect(moveBlock(db, ids[0], new Date(2026, 11, 15, 14, 30), now)).rejects.toThrow(/Da liegt schon/);
+    await expect(moveBlock(db, ids[0], new Date(2026, 11, 14, 7), now)).rejects.toThrow(/vorbei/);
+    await expect(moveBlock(db, ids[2], new Date(2026, 11, 16, 9), now)).rejects.toThrow(/offene/);
+  });
+});

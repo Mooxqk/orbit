@@ -7,7 +7,8 @@ import { Link, navigate, useLocation } from "../lib/router";
 import { addDays, dur, hours, longDate, parseYmd, shortDate, startOfDay, ymd } from "../lib/format";
 import { BlockList } from "../components/BlockList";
 import { BarRows, Legend, StackedColumns, TableView } from "../components/Charts";
-import { Empty, PageHead, Spinner } from "../components/ui";
+import { Empty, PageHead, Seg, Spinner } from "../components/ui";
+import { WeekGrid } from "../components/WeekGrid";
 import { IconRefresh, IconSliders, IconX } from "../components/Icons";
 import { DayOffSheet, dayName, setDayOff, setDaysOff } from "../components/DayOff";
 import { RescueCard } from "../components/Rescue";
@@ -26,6 +27,7 @@ export function Plan() {
   const [preview, setPreview] = useState<PlanResult | null>(null);
   const [busy, setBusy] = useState<"preview" | "apply" | "sync" | null>(null);
   const [dayOff, setDayOffAsk] = useState<{ day: string; blocks: number } | null>(null);
+  const [view, setView] = useState<"woche" | "liste">(() => (localStorage.getItem("orbit.planView") === "liste" ? "liste" : "woche"));
 
   const runPreview = async () => {
     setBusy("preview");
@@ -99,7 +101,7 @@ export function Plan() {
                 </button>
               )}
             </div>
-            <div className="tiny muted mt">Erledigte und laufende Blöcke bleiben. Nur zukünftige, noch offene Blöcke werden neu verteilt und im Kalender „Orbit Lernen“ aktualisiert.</div>
+            <div className="tiny muted mt">Erledigte, laufende und von dir verschobene Blöcke bleiben. Nur zukünftige, noch offene Blöcke werden neu verteilt und im Kalender „Orbit Lernen“ aktualisiert.</div>
           </div>
           {preview?.diff && preview.hasPlan && <DiffCard diff={preview.diff} />}
           {showRescue && <RescueCard />}
@@ -108,7 +110,17 @@ export function Plan() {
         </div>
         <div>
           <div className="card-title" style={{ marginTop: 4 }}>
-            Nächste 14 Tage
+            <Seg
+              value={view}
+              options={[
+                { value: "woche", label: "Woche" },
+                { value: "liste", label: "14 Tage" },
+              ]}
+              onChange={(v) => {
+                setView(v);
+                localStorage.setItem("orbit.planView", v);
+              }}
+            />
             <button
               className="btn ghost small"
               disabled={busy !== null}
@@ -122,7 +134,13 @@ export function Plan() {
               <IconRefresh /> Kalender
             </button>
           </div>
-          {blocks ? <BlockList blocks={blocks} onDayOff={(day, n) => setDayOffAsk({ day, blocks: n })} /> : <Spinner />}
+          {view === "woche" ? (
+            <WeekGrid />
+          ) : blocks ? (
+            <BlockList blocks={blocks} onDayOff={(day, n) => setDayOffAsk({ day, blocks: n })} />
+          ) : (
+            <Spinner />
+          )}
           <DayOffSheet date={dayOff?.day ?? null} blocks={dayOff?.blocks ?? 0} onClose={() => setDayOffAsk(null)} />
         </div>
       </div>

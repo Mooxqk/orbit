@@ -50,7 +50,7 @@ describe("Sicherungen", () => {
     db.close();
     // Stand vor Migration 6 nachbauen
     const raw = new DatabaseSync(file);
-    raw.exec("DROP TABLE modules; DROP TABLE milestones; ALTER TABLE subjects DROP COLUMN kind; PRAGMA user_version = 5;");
+    raw.exec("ALTER TABLE study_blocks DROP COLUMN pinned; DROP TABLE modules; DROP TABLE milestones; ALTER TABLE subjects DROP COLUMN kind; PRAGMA user_version = 5;");
     raw.close();
     const again = new Db(file);
     const saved = fs.readdirSync(backupDir(file)).filter((f) => f.startsWith("orbit-vor-update-") && f.endsWith("-v5.db"));

@@ -224,6 +224,8 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX modules_semester ON modules(semester);
   `,
+  // 8: von Hand verschobene Lernblöcke bleiben beim Neuplanen liegen
+  `ALTER TABLE study_blocks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export class Db {

@@ -1,4 +1,4 @@
-import { netErrorText } from "../lib/http.js";
+import { HttpError, netErrorText } from "../lib/http.js";
 import type { Db } from "../db.js";
 import { addDays, Interval, MINUTE, parseYmd, startOfDay, ymd } from "../lib/time.js";
 import { dropFreeLectures } from "./lectures.js";
@@ -20,6 +20,8 @@ export interface StudyBlock {
   gcal_event_id: string | null;
   reminded: number;
   parts: string | null;
+  /** 1 = von Hand verschoben, bleibt beim Neuplanen liegen */
+  pinned?: number;
   created_at: string;
 }
 
@@ -68,6 +70,25 @@ function doneMinutesByTopic(db: Db): Map<string, number> {
   return m;
 }
 
+function pinnedMinutesByTopic(db: Db, now: Date): Map<string, number> {
+  const m = new Map<string, number>();
+  const rows = db.all<{ subject_id: number; topic_id: number | null; parts: string | null; minutes: number }>(
+    `SELECT subject_id, topic_id, parts, (julianday(end_at) - julianday(start_at)) * 1440 AS minutes
+     FROM study_blocks WHERE kind = 'learn' AND status = 'planned' AND pinned = 1 AND start_at > ?`,
+    now.toISOString(),
+  );
+  for (const r of rows) {
+    let parts = parseParts(r.parts);
+    if (parts.length === 0) parts = [{ topicId: r.topic_id, minutes: r.minutes }];
+    const sum = parts.reduce((s, p) => s + p.minutes, 0) || 1;
+    for (const p of parts) {
+      const key = `${r.subject_id}:${p.topicId ?? "x"}`;
+      m.set(key, (m.get(key) ?? 0) + (p.minutes / sum) * r.minutes);
+    }
+  }
+  return m;
+}
+
 export function parseParts(raw: string | null | undefined): BlockPart[] {
   if (!raw) return [];
   try {
@@ -100,6 +121,8 @@ export function buildPlannerInput(db: Db, now: Date, busy: Interval[]): PlannerI
     reviewDays: e.review_days,
   }));
   const done = doneMinutesByTopic(db);
+  // Von Hand verschobene Lernblöcke bleiben liegen: ihr Stoff ist schon verplant
+  for (const [k, v] of pinnedMinutesByTopic(db, now)) done.set(k, (done.get(k) ?? 0) + v);
   const factorOf = new Map<number, number>();
   const factor = (sid: number) => factorOf.get(sid) ?? factorOf.set(sid, effortFactorFor(db, sid)).get(sid)!;
   const topics: PlannerTopic[] = [];
@@ -126,7 +149,10 @@ export function buildPlannerInput(db: Db, now: Date, busy: Interval[]): PlannerI
     }
   }
   // Erledigte Reviews nicht erneut einplanen
-  const doneReviews = db.all<{ topic_id: number; c: number }>("SELECT topic_id, COUNT(*) AS c FROM study_blocks WHERE kind = 'review' AND status IN ('done','partial') GROUP BY topic_id");
+  const doneReviews = db.all<{ topic_id: number; c: number }>(
+    "SELECT topic_id, COUNT(*) AS c FROM study_blocks WHERE kind = 'review' AND (status IN ('done','partial') OR (status = 'planned' AND pinned = 1 AND start_at > ?)) GROUP BY topic_id",
+    now.toISOString(),
+  );
   for (const r of doneReviews) {
     let n = r.c;
     for (let i = 0; i < reviews.length && n > 0; i++) {
@@ -137,13 +163,21 @@ export function buildPlannerInput(db: Db, now: Date, busy: Interval[]): PlannerI
       }
     }
   }
-  // Blöcke, die schon laufen oder erledigt sind, blockieren ihre Zeit
+  // Blöcke, die schon laufen, erledigt oder von Hand verschoben sind, blockieren ihre Zeit
   const fixed = db
-    .all<StudyBlock>("SELECT * FROM study_blocks WHERE end_at > ? AND (status != 'planned' OR start_at <= ?) AND status NOT IN ('cancelled','skipped','missed')", now.toISOString(), now.toISOString())
+    .all<StudyBlock>(
+      "SELECT * FROM study_blocks WHERE end_at > ? AND (status != 'planned' OR start_at <= ? OR pinned = 1) AND status NOT IN ('cancelled','skipped','missed')",
+      now.toISOString(),
+      now.toISOString(),
+    )
     .map((b) => ({ start: new Date(b.start_at), end: new Date(b.end_at) }));
-  // Was heute schon gelernt wurde (oder gerade läuft), zählt bei „Blöcke pro Tag“ mit
+  // Was heute schon gelernt wurde (oder gerade läuft) und fixierte Blöcke zählen bei „Blöcke pro Tag“ mit
   const taken = db
-    .all<StudyBlock>("SELECT * FROM study_blocks WHERE start_at >= ? AND (status IN ('done','partial') OR (status = 'planned' AND start_at <= ?))", startOfDay(now).toISOString(), now.toISOString())
+    .all<StudyBlock>(
+      "SELECT * FROM study_blocks WHERE start_at >= ? AND (status IN ('done','partial') OR (status = 'planned' AND (start_at <= ? OR pinned = 1)))",
+      startOfDay(now).toISOString(),
+      now.toISOString(),
+    )
     .map((b) => ({ subjectId: b.subject_id, start: new Date(b.start_at) }));
   return { now, rules: getRules(db), exams: plannerExams, topics, reviews, busy: [...busy, ...fixed], taken, daysOff: getDaysOff(db, now), extraDays: getExtraDays(db, now) };
 }
@@ -197,8 +231,48 @@ export function diffPlan(old: StudyBlock[], next: PlannedBlock[]): PlanDiff {
   return { added, removed, moved, kept };
 }
 
+/** Zukünftige offene Blöcke, die der Planer neu verteilen darf (von Hand verschobene bleiben liegen). */
 function futurePlanned(db: Db, now: Date): StudyBlock[] {
-  return db.all<StudyBlock>("SELECT * FROM study_blocks WHERE start_at > ? AND status = 'planned' ORDER BY start_at", now.toISOString());
+  return db.all<StudyBlock>("SELECT * FROM study_blocks WHERE start_at > ? AND status = 'planned' AND pinned = 0 ORDER BY start_at", now.toISOString());
+}
+
+/**
+ * Block von Hand verschieben (Wochenplan). Er bleibt dann beim Neuplanen liegen. Überschneidungen
+ * mit anderen Lernblöcken gehen nicht, mit Terminen schon (die werden als Hinweis zurückgegeben).
+ */
+export async function moveBlock(db: Db, id: number, start: Date, now = new Date()): Promise<{ block: StudyBlock; conflicts: string[] }> {
+  const b = getBlock(db, id);
+  if (!b) throw new HttpError(404, "Block nicht gefunden");
+  if (b.status !== "planned") throw new HttpError(400, "Nur offene Blöcke lassen sich verschieben.");
+  if (new Date(b.start_at) <= now) throw new HttpError(400, "Der Block hat schon angefangen.");
+  if (start <= now) throw new HttpError(400, "Dahin geht es nicht mehr, die Zeit ist vorbei.");
+  const end = new Date(start.getTime() + (new Date(b.end_at).getTime() - new Date(b.start_at).getTime()));
+  const clash = db.get<{ title: string }>(
+    "SELECT title FROM study_blocks WHERE id != ? AND status IN ('planned','done','partial') AND start_at < ? AND end_at > ?",
+    id,
+    end.toISOString(),
+    start.toISOString(),
+  );
+  if (clash) throw new HttpError(409, `Da liegt schon „${clash.title}“.`);
+  let conflicts: string[] = [];
+  if (google.googleStatus(db).connected) {
+    try {
+      const events = dropFreeLectures(db, await google.listEvents(db, startOfDay(start), addDays(startOfDay(start), 1), { maxAgeMin: 10 }));
+      conflicts = events.filter((e) => !e.allDay && new Date(e.start) < end && new Date(e.end) > start).map((e) => e.title);
+    } catch {
+      // Kalender gerade nicht erreichbar: verschieben geht trotzdem
+    }
+  }
+  db.run("UPDATE study_blocks SET start_at = ?, end_at = ?, pinned = 1, reminded = 0, gcal_event_id = NULL WHERE id = ?", start.toISOString(), end.toISOString(), id);
+  // alten Kalendereintrag löschen, neuen anlegen (im Hintergrund)
+  void syncBlocksToGoogle(db, b.gcal_event_id ? [b.gcal_event_id] : []);
+  return { block: getBlock(db, id)!, conflicts };
+}
+
+/** Fixierung lösen: beim nächsten Neuplanen darf Orbit den Block wieder verschieben. */
+export function setPinned(db: Db, id: number, pinned: boolean): StudyBlock | undefined {
+  db.run("UPDATE study_blocks SET pinned = ? WHERE id = ?", pinned ? 1 : 0, id);
+  return getBlock(db, id);
 }
 
 export async function previewPlan(db: Db, now = new Date()): Promise<PlanResult & { calendarError?: string; diff: PlanDiff; hasPlan: boolean }> {

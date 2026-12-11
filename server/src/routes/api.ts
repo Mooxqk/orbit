@@ -604,6 +604,16 @@ export function apiRoutes(db: Db) {
     const b = await study.updateBlockStatus(db, id(c.req.param("id")), status);
     return b ? c.json(b) : c.json({ error: "Nicht gefunden" }, 404);
   });
+  // Wochenplan: Block von Hand verschieben (bleibt dann beim Neuplanen liegen) oder wieder freigeben
+  api.put("/plan/blocks/:id/move", async (c) => {
+    const { start } = await body(c, z.object({ start: isoDate }));
+    return c.json(await study.moveBlock(db, id(c.req.param("id")), new Date(start)));
+  });
+  api.put("/plan/blocks/:id/pin", async (c) => {
+    const { pinned } = await body(c, z.object({ pinned: z.boolean() }));
+    const b = study.setPinned(db, id(c.req.param("id")), pinned);
+    return b ? c.json(b) : c.json({ error: "Nicht gefunden" }, 404);
+  });
   api.get("/plan/days-off", (c) => c.json({ daysOff: study.getDaysOff(db), reasons: study.getDaysOffReasons(db), extraDays: study.getExtraDays(db) }));
   api.post("/plan/extra-days", async (c) => {
     const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Datum im Format JJJJ-MM-TT");

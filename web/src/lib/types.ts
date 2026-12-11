@@ -141,6 +141,8 @@ export interface StudyBlock {
   end_at: string;
   status: BlockStatus;
   gcal_event_id?: string | null;
+  /** 1 = von Hand verschoben, bleibt beim Neuplanen liegen */
+  pinned?: number;
 }
 
 export interface Task {
