@@ -289,14 +289,35 @@ export function demoState(now = new Date()): MockState {
     ["RO", "Vorlesung", "Zahlendarstellung", -44],
     ["RO", "Vorlesung", "Pipelining", -15],
   ];
+  const notePages: Record<string, MockPage> = {};
   for (const [modul, typ, title, d] of notes) {
-    addPage(
+    notePages[title] = addPage(
       s,
       s.sources[0].id,
       { Titel: val("title", title), Modul: val("select", modul), Typ: val("select", typ), Bereich: val("select", "Studium"), Datum: val("date", day(d)) },
       { edited: ts(d + 1), created: ts(d) },
     );
   }
+  // Eine Zusammenfassung im üblichen Aufbau (fette Begriffe, Tabelle, Quellen) für „Karten aus Notion“
+  const bold = (b: string, rest: string) => [
+    { type: "text", text: { content: b }, plain_text: b, annotations: { bold: true } },
+    { type: "text", text: { content: rest }, plain_text: rest, annotations: { bold: false } },
+  ];
+  const para = (type: string, rich: Json[]) => ({ object: "block", id: randomUUID(), type, has_children: false, [type]: { rich_text: rich } });
+  const tbl = { object: "block", id: randomUUID(), type: "table", has_children: true, table: { table_width: 2, has_column_header: true, has_row_header: false } };
+  const tr = (a: string, b: string) => ({ object: "block", id: randomUUID(), type: "table_row", has_children: false, table_row: { cells: [text(a), text(b)] } });
+  const pip = notePages["Pipelining"];
+  s.blocks[pip.id] = [
+    block("heading_2", "1. Grundidee"),
+    para("paragraph", bold("Pipelining:", " Mehrere Befehle werden überlappend in Stufen ausgeführt. [V, S. 3]")),
+    para("bulleted_list_item", bold("Durchsatz:", " Im Idealfall ein Befehl pro Takt.")),
+    para("bulleted_list_item", bold("Latenz:", " Ein einzelner Befehl wird nicht schneller.")),
+    block("heading_2", "2. Hazards"),
+    tbl,
+    block("heading_2", "Quellen"),
+    para("bulleted_list_item", bold("[V]", " Vorlesung 9, Pipelining.pdf")),
+  ];
+  s.blocks[tbl.id] = [tr("Hazard", "Ursache"), tr("Strukturhazard", "Zwei Stufen brauchen dieselbe Ressource"), tr("Datenhazard", "Ergebnis ist noch nicht geschrieben"), tr("Kontrollhazard", "Sprungziel steht noch nicht fest")];
   // Eine Stoffliste als normale Seite
   const outline = addPage(s, null, { title: val("title", "Stoffliste RO") }, { id: "33333333-3333-4333-8333-333333333333" });
   const k1 = block("heading_2", "Zahlendarstellung und Arithmetik");

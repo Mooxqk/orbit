@@ -7,6 +7,8 @@ import { matchSubject } from "./ilias.js";
 import { createTask, getTask, updateTask, type Task } from "./tasks.js";
 
 /** Bewusst festgelegt: ab 2026-03-11 liefert die Abfrage nur noch den Titel ohne filter_properties. */
+import { cardsFromTree, loadTree } from "./notion-cards.js";
+
 export const NOTION_VERSION = "2025-09-03";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -665,44 +667,14 @@ export async function syncNotion(db: Db, now = new Date()): Promise<NotionSyncRe
 
 // ---------- Karteikarten aus einer Seite ----------
 
-async function childText(id: string, depth: number): Promise<string[]> {
-  const out: string[] = [];
-  for (const b of await blockChildren(id)) {
-    const t = plain(b[b.type]?.rich_text).trim();
-    if (t) out.push(`${depth > 0 ? "  ".repeat(depth) : ""}${["bulleted_list_item", "numbered_list_item", "to_do"].includes(b.type) ? "• " : ""}${t}`);
-    else if (b.type === "equation" && b.equation?.expression) out.push(b.equation.expression);
-    if (b.has_children && depth < 1) out.push(...(await childText(b.id, depth + 1)));
-  }
-  return out;
-}
-
 /**
- * Liest Lernkarten aus einer Notion-Seite: aufklappbare Blöcke (Toggle) sind die Frage,
- * ihr Inhalt die Antwort. Zeilen wie "Begriff :: Erklärung" zählen auch.
+ * Liest Lernkarten aus einer Notion-Seite: aufklappbare Blöcke, „Begriff :: Erklärung“, fett gesetzte
+ * Begriffe am Absatzanfang und Tabellen (Muster in notion-cards.ts).
  */
 export async function pageCards(link: string): Promise<{ title: string; cards: { front: string; back: string }[] }> {
   const id = parseNotionId(link);
   if (!id) throw new NotionError(400, "Das sieht nicht nach einem Notion-Link aus. In Notion: ••• > Link kopieren.");
   const page = await notion("GET", `/pages/${id}`);
-  const cards: { front: string; back: string }[] = [];
-  const visit = async (blockId: string, depth: number) => {
-    for (const b of await blockChildren(blockId)) {
-      if (cards.length >= 500) return;
-      const data = b[b.type] ?? {};
-      const text = plain(data.rich_text).trim();
-      const isToggle = b.type === "toggle" || (b.type.startsWith("heading_") && data.is_toggleable);
-      if (isToggle && text && b.has_children) {
-        const back = (await childText(b.id, 0)).join("\n").trim();
-        if (back) cards.push({ front: text, back });
-        continue;
-      }
-      if (text && /::|\s\|\s/.test(text)) {
-        const m = text.match(/^(.+?)\s*(?:::|\s\|\s)\s*(.+)$/);
-        if (m) cards.push({ front: m[1].trim(), back: m[2].trim() });
-      }
-      if (b.has_children && depth < 2 && ["bulleted_list_item", "numbered_list_item", "column_list", "column", "callout", "synced_block"].includes(b.type)) await visit(b.id, depth + 1);
-    }
-  };
-  await visit(id, 0);
-  return { title: readTitle(page, ""), cards };
+  const tree = await loadTree(blockChildren, id);
+  return { title: readTitle(page, ""), cards: cardsFromTree(tree) };
 }

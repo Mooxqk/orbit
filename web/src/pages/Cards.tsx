@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CardRating, CardSummary, FlashCard, NotionStatus, QueueCard, SubjectTemplate } from "../lib/types";
+import type { CardRating, CardSummary, FlashCard, NotionNote, NotionStatus, QueueCard, SubjectTemplate } from "../lib/types";
 import { act, api, del, errorText, post, put, QueuedError, refreshAll, toast } from "../lib/api";
 import { useApi } from "../lib/useApi";
 import { useStore } from "../lib/store";
 import { Link, navigate } from "../lib/router";
-import { dayDiff, plural, relDay } from "../lib/format";
+import { dayDiff, plural, relDay, shortDate } from "../lib/format";
 import { themed } from "../lib/palette";
 import { Empty, ErrorBox, Field, PageHead, Progress, Seg, Sheet, Spinner, SubjectChip, Toggle } from "../components/ui";
 import { IconCards, IconChevron, IconPlay, IconPlus } from "../components/Icons";
@@ -457,6 +457,25 @@ export function AddCardsSheet({ subjectId, subjects, onClose }: { subjectId?: nu
   const { data: template } = useApi<SubjectTemplate | null>(sid ? `/subjects/${sid}/template` : null);
   const parsed = parseCardLines(text);
   const nonEmptyLines = text.split("\n").filter((l) => l.trim()).length;
+  // Notizen des Fachs aus Notion: Zusammenfassungen zuerst, dann die neuesten
+  const { data: rawNotes } = useApi<NotionNote[]>(mode === "notion" && sid ? `/notion/notes?subject=${sid}&limit=40` : null);
+  const notes = rawNotes
+    ?.slice()
+    .sort((a, b) => Number(b.kind === "Zusammenfassung") - Number(a.kind === "Zusammenfassung") || (b.date ?? b.edited_at).localeCompare(a.date ?? a.edited_at))
+    .slice(0, 15);
+  const load = async (u: string) => {
+    setBusy(true);
+    try {
+      const r = await post<{ title: string; cards: { front: string; back: string }[] }>("/cards/notion", { url: u });
+      setFound(r);
+      setPicked(new Set(r.cards.map((_, i) => i)));
+      if (r.cards.length === 0) toast("Auf der Seite hat Orbit keine Begriffe, Tabellen oder aufklappbaren Blöcke gefunden.");
+    } catch (e) {
+      toast(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const save = async () => {
     if (!sid) return;
@@ -543,29 +562,38 @@ export function AddCardsSheet({ subjectId, subjects, onClose }: { subjectId?: nu
           </>
         ) : (
           <>
-            <div className="small muted">Aufklappbare Blöcke (Toggles und aufklappbare Überschriften) werden zur Frage, ihr Inhalt zur Antwort. Zeilen mit „Begriff :: Erklärung“ gehen auch.</div>
+            <div className="small muted">
+              Orbit erkennt fett gesetzte Begriffe am Zeilenanfang („<b>Steuerwerk:</b> Befehle holen …“), Tabellen mit Begriffen, aufklappbare Blöcke und Zeilen mit „Begriff :: Erklärung“. Du
+              wählst vor dem Anlegen aus.
+            </div>
+            {notes && notes.length > 0 && (
+              <div className="card flat list" style={{ maxHeight: 220, overflow: "auto", background: "var(--card2)" }}>
+                {notes.map((n) => (
+                  <button
+                    key={n.id}
+                    className="row tap"
+                    style={{ background: "none", border: "none", width: "100%", textAlign: "left", opacity: busy && url !== n.url ? 0.5 : 1 }}
+                    disabled={busy}
+                    onClick={() => {
+                      setUrl(n.url);
+                      void load(n.url);
+                    }}
+                  >
+                    <div className="grow">
+                      <div className="title">{n.title}</div>
+                      <div className="meta">
+                        {[n.kind, n.date ? shortDate(n.date) : null].filter(Boolean).join(" · ")}
+                        {found && url === n.url ? ` · ${plural(found.cards.length, "Karte", "Karten")} gefunden` : ""}
+                      </div>
+                    </div>
+                    <IconChevron className="chev" />
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="hstack" style={{ flexWrap: "nowrap" }}>
-              <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="Link zur Notion-Seite" inputMode="url" />
-              <button
-                className="btn"
-                disabled={!url.trim() || busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    const r = await post<{
-                      title: string;
-                      cards: { front: string; back: string }[];
-                    }>("/cards/notion", { url });
-                    setFound(r);
-                    setPicked(new Set(r.cards.map((_, i) => i)));
-                    if (r.cards.length === 0) toast("Auf der Seite stehen keine aufklappbaren Blöcke.");
-                  } catch (e) {
-                    toast(errorText(e));
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
+              <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={notes?.length ? "oder Link zu einer anderen Seite" : "Link zur Notion-Seite"} inputMode="url" />
+              <button className="btn" disabled={!url.trim() || busy} onClick={() => void load(url)}>
                 {busy ? "Lädt …" : "Laden"}
               </button>
             </div>
