@@ -18,7 +18,7 @@ import * as time from "../services/timetracking.js";
 import { widgetData } from "../services/widget.js";
 import * as study from "../services/study.js";
 import { buildBriefing, eventsFor, getBriefingById, listBriefings, speakText } from "../services/briefing.js";
-import { explainBlock } from "../services/why.js";
+import { blockReport, explainBlock } from "../services/why.js";
 import { getBriefingPrefs, setBriefingPrefs } from "../services/story.js";
 import { getLibraryPrefs, seatDays, setBooked, setLibraryPrefs } from "../services/library.js";
 import { removeSubscription, saveSubscription, sendPush, vapidKeys } from "../services/push.js";
@@ -751,6 +751,11 @@ export function apiRoutes(db: Db, opts: { accounts?: AccountsApi } = {}) {
   api.get("/plan/blocks/:id/why", (c) => {
     const why = explainBlock(db, Number(c.req.param("id")));
     return why ? c.json(why) : c.json({ error: "Block nicht gefunden" }, 404);
+  });
+
+  api.get("/plan/blocks/:id/report", async (c) => {
+    const text = await blockReport(db, Number(c.req.param("id")));
+    return text ? c.json({ text }) : c.json({ error: "Block nicht gefunden" }, 404);
   });
 
   api.post("/plan/blocks/:id/skip", async (c) => {

@@ -1,5 +1,6 @@
 // „Warum dieser Block?“: zeigt, nach welchen Regeln der Planer einen Block gelegt hat.
 import { useApi } from "../lib/useApi";
+import { toast } from "../lib/api";
 import { Sheet, Spinner } from "./ui";
 
 interface BlockWhy {
@@ -19,6 +20,8 @@ export function WhySheet({ blockId, onClose }: { blockId: number | null; onClose
 
 function WhyBody({ id }: { id: number }) {
   const { data, error } = useApi<BlockWhy>(`/plan/blocks/${id}/why`);
+  // Vorab laden: iOS erlaubt das Kopieren nur direkt im Tipp, nicht nach einer Netzwerkabfrage
+  const report = useApi<{ text: string }>(`/plan/blocks/${id}/report`);
   if (error) return <p className="muted">Konnte die Erklärung nicht laden.</p>;
   if (!data) return <Spinner />;
   return (
@@ -37,6 +40,21 @@ function WhyBody({ id }: { id: number }) {
           {s}
         </p>
       ))}
+      <div className="small muted" style={{ borderTop: "1px solid var(--line)", paddingTop: 12 }}>
+        Kommt dir der Block komisch vor? Kopier die Details und schick sie Claude im Chat. Termine stehen darin nur als Uhrzeiten.
+      </div>
+      <button className="btn block" disabled={!report.data} onClick={() => void copyReport(report.data?.text ?? "")}>
+        Details kopieren
+      </button>
     </div>
   );
+}
+
+async function copyReport(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Kopiert. Jetzt im Chat einfügen.");
+  } catch {
+    toast("Kopieren hat nicht geklappt.");
+  }
 }

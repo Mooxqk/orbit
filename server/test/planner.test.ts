@@ -253,6 +253,25 @@ describe("Lernplaner", () => {
       expect(slots.some((s) => s.start < at(14) && s.end > at(13, 15))).toBe(false);
     });
 
+    it("legt die Pause so, dass zwischen zwei Vorlesungen ein ganzer Block bleibt", () => {
+      // Vorlesungen bis 11:15 und ab 14:00: frei 11:30–13:45. Pause um 12 ließe nur 60 Minuten übrig.
+      const busy = [
+        { start: at(9, 45), end: at(11, 15) },
+        { start: at(14), end: at(15, 30) },
+      ];
+      const slots = buildSlots(input({ busy }), new Date(2027, 1, 3)).filter((s) => s.day === ymd(day) && s.start >= at(11) && s.end <= at(14));
+      expect(slots.map((s) => [s.start.getHours() * 60 + s.start.getMinutes(), s.end.getHours() * 60 + s.end.getMinutes()])).toEqual([[12 * 60 + 15, 13 * 60 + 45]]);
+      expect(gapAtLunch(busy)).toBe(true);
+    });
+
+    it("verschenkt am freien Tag keine Zeit vor der Pause", () => {
+      const slots = buildSlots(input({ busy: [] }), new Date(2027, 1, 3)).filter((s) => s.day === ymd(day));
+      // 8:00–9:30, 9:45–11:15, Pause, dann der dritte Block spätestens 12:45
+      expect(slots[2].start <= at(12, 45)).toBe(true);
+      expect(slots.slice(0, 3).every((s) => (s.end.getTime() - s.start.getTime()) / 60000 === 90)).toBe(true);
+      expect(gapAtLunch([])).toBe(true);
+    });
+
     it("lässt sich abschalten", () => {
       const slots = buildSlots(input({ rules: { ...DEFAULT_RULES, lunchBreak: false } }), new Date(2027, 1, 3)).filter((s) => s.day === ymd(day));
       expect(slots.some((s) => s.start <= at(12) && s.end >= at(12, 45))).toBe(true);

@@ -188,23 +188,37 @@ function minutesOf(i: Interval): number {
 
 /** Zerlegt freie Zeit in Lernfenster. */
 /**
- * Mittagspause in den freien Zeiten eines Tages: möglichst ab 12 Uhr, sonst etwas später bis 14 Uhr,
- * sonst früher ab 11:30. Liegt der ganze Mittag in Vorlesungen, gibt es keine (dann ist ohnehin kein Block da).
+ * Mittagspause in den freien Zeiten eines Tages, zwischen 11:30 und 14 Uhr. Gewählt wird die Lage, bei der
+ * die meisten vollen Lernblöcke übrig bleiben (eine Pause genau um 12 kann ein 90-Minuten-Fenster sonst in
+ * zwei zu kurze Stücke teilen), bei Gleichstand möglichst nah an 12 Uhr. Liegt der ganze Mittag in
+ * Vorlesungen, gibt es keine (dann ist ohnehin kein Block da).
  */
-function findLunch(day: Date, free: Interval[]): Interval | null {
-  const fits = (startMin: number) => {
-    const iv = { start: atMinutes(day, startMin), end: atMinutes(day, startMin + LUNCH.minutes) };
-    return free.some((f) => f.start <= iv.start && f.end >= iv.end) ? iv : null;
-  };
-  for (let m = LUNCH.preferred; m + LUNCH.minutes <= LUNCH.to; m += 15) {
-    const iv = fits(m);
-    if (iv) return iv;
+function findLunch(day: Date, free: Interval[], rules: Pick<PlannerRules, "blockMinutes" | "minBlockMinutes" | "breakMinutes">): Interval | null {
+  let best: { iv: Interval; full: number; total: number; dist: number } | null = null;
+  for (let m = LUNCH.from; m + LUNCH.minutes <= LUNCH.to; m += 15) {
+    const iv = { start: atMinutes(day, m), end: atMinutes(day, m + LUNCH.minutes) };
+    if (!free.some((f) => f.start <= iv.start && f.end >= iv.end)) continue;
+    const { full, total } = slotYield(free.flatMap((f) => subtractIntervals(f, [iv])), rules);
+    const dist = Math.abs(m - LUNCH.preferred);
+    if (!best || full > best.full || (full === best.full && (total > best.total || (total === best.total && dist < best.dist)))) best = { iv, full, total, dist };
   }
-  for (let m = LUNCH.preferred - 15; m >= LUNCH.from; m -= 15) {
-    const iv = fits(m);
-    if (iv) return iv;
+  return best?.iv ?? null;
+}
+
+/** Wie viele volle Blöcke und Minuten die freien Zeiten ergeben, zerlegt wie in buildSlots. */
+function slotYield(free: Interval[], rules: Pick<PlannerRules, "blockMinutes" | "minBlockMinutes" | "breakMinutes">) {
+  let full = 0;
+  let total = 0;
+  for (const f of free) {
+    let cursor = f.start;
+    while (minutesOf({ start: cursor, end: f.end }) >= rules.minBlockMinutes) {
+      const len = Math.min(rules.blockMinutes, minutesOf({ start: cursor, end: f.end }));
+      total += len;
+      if (len >= rules.blockMinutes) full++;
+      cursor = addMinutes(cursor, len + rules.breakMinutes);
+    }
   }
-  return null;
+  return { full, total };
 }
 
 export function buildSlots(input: PlannerInput, until: Date): Slot[] {
@@ -234,7 +248,7 @@ export function buildSlots(input: PlannerInput, until: Date): Slot[] {
     if (winStart < earliest) winStart = earliest;
     let free = subtractIntervals({ start: winStart, end: winEnd > until ? until : winEnd }, merged);
     if (rules.lunchBreak) {
-      const lunch = findLunch(day, free);
+      const lunch = findLunch(day, free, rules);
       if (lunch) free = free.flatMap((f) => subtractIntervals(f, [lunch]));
     }
     const daySlots: Slot[] = [];

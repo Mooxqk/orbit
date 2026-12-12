@@ -3,7 +3,7 @@
 import type { Db } from "../db.js";
 import { addDays, formatDuration, hm, parseYmd, startOfDay, ymd } from "../lib/time.js";
 import { listSubjects, upcomingExams } from "./subjects.js";
-import { examStatus, getBlock, getRules, listBlocks } from "./study.js";
+import { calendarBusy, examStatus, getBlock, getRules, listBlocks } from "./study.js";
 import { examProgress } from "./story.js";
 
 export interface BlockWhy {
@@ -106,4 +106,42 @@ export function explainBlock(db: Db, id: number, now = new Date()): BlockWhy | n
   }
   facts.unshift({ label: "Block", value: `${day === ymd(now) ? "heute" : dm(start)} ${hm(start)}–${hm(new Date(b.end_at))}` });
   return { blockId: b.id, title: b.title, sentences: out, facts };
+}
+
+const WD = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+
+/**
+ * Text zum Kopieren, wenn ein Block komisch wirkt: der Block, die Erklärung, alle Blöcke und Termine
+ * des Tages (nur Uhrzeiten, keine Titel) und die Lernregeln. Max kann ihn in den Chat einfügen.
+ */
+export async function blockReport(db: Db, id: number, now = new Date()): Promise<string | null> {
+  const why = explainBlock(db, id, now);
+  const b = getBlock(db, id);
+  if (!why || !b) return null;
+  const start = new Date(b.start_at);
+  const from = startOfDay(start);
+  const to = addDays(from, 1);
+  const codes = new Map(listSubjects(db).map((s) => [s.id, s.code]));
+  const rules = getRules(db);
+  const { busy, calendarError } = await calendarBusy(db, from, to);
+  const span = (a: Date | string, z: Date | string) => `${hm(new Date(a))}–${hm(new Date(z))}`;
+  const lines = [
+    `Orbit-Lernplan, Block ${b.id}: ${b.title}`,
+    `${WD[start.getDay()]} ${dm(start)} ${span(b.start_at, b.end_at)} · Art ${b.kind}${b.pinned ? " · angeheftet" : ""} · Status ${b.status}`,
+    "",
+    "Erklärung von Orbit:",
+    ...why.sentences.map((x) => `- ${x}`),
+    "",
+    "Blöcke an dem Tag:",
+    ...listBlocks(db, from, to).map((x) => `- ${span(x.start_at, x.end_at)} ${codes.get(x.subject_id) ?? "?"} ${x.kind}${x.pinned ? " (angeheftet)" : ""}${x.status !== "planned" ? ` (${x.status})` : ""}`),
+    "",
+    "Termine an dem Tag (nur Uhrzeiten):",
+    ...(busy.length ? busy.map((x) => `- ${span(x.start, x.end)}`) : [calendarError ? `- ${calendarError}` : "- keine"]),
+    "",
+    `Regeln: Lernzeit ${rules.dayStart}–${rules.dayEnd} (Wochenende ab ${rules.weekendStart}), Block ${rules.blockMinutes} min (mind. ${rules.minBlockMinutes}), Pause ${rules.breakMinutes} min, Puffer ${rules.bufferMinutes} min, ` +
+      `höchstens ${rules.maxBlocksPerDay} Blöcke am Tag und ${rules.maxSameSubjectPerDay} pro Fach, gleichmäßig ${rules.spread ? "an" : "aus"}, Mittagspause ${rules.lunchBreak ? "an" : "aus"}, ` +
+      `Stoff durch ${rules.learnDoneDays} Tage vorher, Fokuswoche ${rules.focusDays} Tage, Faktor ${rules.effortFactor}, freie Wochentage ${rules.freeWeekdays.map((d) => WD[d]).join(", ") || "keine"}.`,
+    `Stand: ${dm(now)} ${hm(now)}`,
+  ];
+  return lines.join("\n");
 }
