@@ -20,7 +20,7 @@ import { StartCard } from "./StartCard";
 import { AwayCard } from "./AwayCard";
 import { RescueCard } from "./Rescue";
 import { ForgottenTimerCard } from "./ForgottenTimer";
-import { shownStory, Specials, StoryTeaser, TEASER_SENTENCES } from "./Story";
+import { SeatCard, shownStory, Specials, StoryTeaser, TEASER_SENTENCES } from "./Story";
 
 type Item =
   | { type: "event"; start: Date; end: Date; title: string; meta?: string; color: string }
@@ -395,6 +395,7 @@ export function BriefingBody({ b, live }: { b: Briefing; live: boolean }) {
         {live && <SetupBanner fallback={<SetupHints />} />}
         {live && <ExamDoneCard b={b} />}
         {live && <NextCard b={b} />}
+        {live && <SeatCard />}
         <div className="card">
           {b.specials && b.specials.length > 0 && (
             <div style={{ marginBottom: 12 }}>

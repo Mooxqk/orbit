@@ -1,0 +1,200 @@
+// Bib-Platz (anny): wann ein Platz gebraucht wird, was schon gebucht ist, und die Einstellungen dazu.
+import { useState } from "react";
+import { useApi } from "../lib/useApi";
+import { act, post, put } from "../lib/api";
+import { addDays, hm, parseYmd, shortDate, weekdayShort } from "../lib/format";
+import { Empty, PageHead, Spinner, Toggle } from "../components/ui";
+import { IconCheck, IconExternal } from "../components/Icons";
+
+export interface LibraryPrefs {
+  enabled: boolean;
+  days: number[];
+  url: string;
+  daysAhead: number;
+  remindAt: string | null;
+  checkinMin: number | null;
+  mergeGapMin: number;
+}
+
+export interface SeatRange {
+  start: string;
+  end: string;
+  codes: string[];
+  blocks: number;
+  status: "booked" | "partly" | "open";
+}
+
+export interface SeatDay {
+  date: string;
+  bookable: boolean;
+  ranges: SeatRange[];
+}
+
+const WEEKDAYS: [number, string][] = [
+  [1, "Mo"],
+  [2, "Di"],
+  [3, "Mi"],
+  [4, "Do"],
+  [5, "Fr"],
+  [6, "Sa"],
+  [0, "So"],
+];
+
+const STATUS: Record<SeatRange["status"], string> = { booked: "Gebucht", partly: "Teilweise gebucht", open: "Noch offen" };
+
+/** Ab wann ein Tag bei anny buchbar ist (daysAhead Tage vorher), als „ab Di“. */
+export function bookableFrom(date: string, daysAhead: number) {
+  const d = addDays(parseYmd(date), -daysAhead);
+  return `ab ${weekdayShort(d.getDay())}`;
+}
+
+export function SeatRow({ r, bookable, url, onChange, from }: { r: SeatRange; bookable: boolean; url: string; onChange: () => void; from?: string }) {
+  const booked = r.status === "booked";
+  const chip = bookable || booked ? STATUS[r.status] : `buchbar ${from ?? "später"}`;
+  return (
+    <div className="row seat-row">
+      <div className="seat-info">
+        <div className="title hstack" style={{ gap: 8 }}>
+          <span style={{ whiteSpace: "nowrap" }}>
+            {hm(r.start)}–{hm(r.end)}
+          </span>
+          <span className={`chip seat-${booked ? "booked" : bookable ? "open" : "later"}`}>{chip}</span>
+        </div>
+        <div className="meta">
+          {r.codes.join(", ")} · {r.blocks === 1 ? "1 Lernblock" : `${r.blocks} Lernblöcke`}
+        </div>
+      </div>
+      <div className="seat-actions">
+        {!booked && bookable && (
+          <a className="btn small" href={url} target="_blank" rel="noopener noreferrer">
+            Bei anny buchen <IconExternal width={14} height={14} />
+          </a>
+        )}
+        <button
+          className={`btn small${booked ? " primary" : ""}`}
+          aria-pressed={booked}
+          onClick={() => void act(() => post("/library/booked", { start: r.start, end: r.end, booked: !booked }), booked ? "Als offen markiert" : "Als gebucht markiert").then(onChange)}
+        >
+          <IconCheck width={14} height={14} /> {booked ? "Gebucht" : "Hab gebucht"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function Library() {
+  const { data, reload } = useApi<{ prefs: LibraryPrefs; days: SeatDay[] }>("/library");
+  if (!data) return <Spinner />;
+  return (
+    <>
+      <PageHead title="Bib-Platz" sub="Lernplätze in der KIT-Bibliothek über anny" />
+      <div className="grid grid-2" style={{ alignItems: "start" }}>
+        <div className="grid">
+          {data.prefs.enabled ? (
+            data.days.length === 0 ? (
+              <div className="card">
+                <Empty>In den nächsten Tagen liegen keine Lernblöcke an deinen Bib-Tagen.</Empty>
+              </div>
+            ) : (
+              data.days.map((d) => (
+                <div key={d.date} className="card flat">
+                  <div className="card-title" style={{ padding: "14px 16px 0" }}>
+                    {shortDate(d.date)}
+                    {!d.bookable && <span className="small muted">buchbar {bookableFrom(d.date, data.prefs.daysAhead)}</span>}
+                  </div>
+                  <div className="list">
+                    {d.ranges.map((r) => (
+                      <SeatRow key={r.start} r={r} bookable={d.bookable} from={bookableFrom(d.date, data.prefs.daysAhead)} url={data.prefs.url} onChange={() => void reload()} />
+                    ))}
+                  </div>
+                </div>
+              ))
+            )
+          ) : (
+            <div className="card">
+              <p style={{ marginTop: 0 }}>
+                Orbit sagt dir, wann du für deine Lernblöcke einen Platz in der Bib brauchst, erinnert dich, sobald die Tage bei anny buchbar sind, und kurz vorher an den Check-in.
+              </p>
+              <p className="small muted" style={{ marginBottom: 0 }}>
+                Gebucht wird bei anny selbst mit deinem KIT-Konto. Mit „Hab gebucht“ merkt sich Orbit die Buchung. Steht die Buchung als „Lernplatz“ oder „Einzelarbeitsplatz“ in deinem Kalender, erkennt Orbit sie auch so.
+              </p>
+            </div>
+          )}
+          <div className="small muted" style={{ padding: "0 4px" }}>
+            Einzelplätze in der KIT-Bibliothek Süd: bis 3 Tage vorher buchbar, höchstens 5 Stunden pro Buchung. Check-in am Terminal im Erdgeschoss (Neubau) mit dem QR-Code aus der anny-Mail, sonst verfällt der Platz 15 Minuten nach Beginn.
+          </div>
+        </div>
+        <LibrarySettings key={JSON.stringify(data.prefs)} initial={data.prefs} onSaved={() => void reload()} />
+      </div>
+    </>
+  );
+}
+
+function LibrarySettings({ initial, onSaved }: { initial: LibraryPrefs; onSaved: () => void }) {
+  const [p, setP] = useState(initial);
+  const save = (next: LibraryPrefs) => void act(() => put("/library/prefs", next), "Gespeichert").then(onSaved);
+  return (
+    <div className="card">
+      <div className="card-title">Einstellungen</div>
+      <div className="stack" style={{ gap: 14 }}>
+        <div className="hstack between" style={{ flexWrap: "nowrap" }}>
+          <span>Bib-Platz planen</span>
+          <Toggle
+            checked={p.enabled}
+            onChange={(v) => {
+              const next = { ...p, enabled: v };
+              setP(next);
+              save(next);
+            }}
+            label="Bib-Platz planen"
+          />
+        </div>
+        <div>
+          <div className="small muted" style={{ marginBottom: 6 }}>
+            An diesen Tagen lernst du in der Bib
+          </div>
+          <div role="group" aria-label="Bib-Tage" style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 6 }}>
+            {WEEKDAYS.map(([d, l]) => {
+              const on = p.days.includes(d);
+              return (
+                <button key={d} type="button" className={`btn small${on ? " primary" : ""}`} aria-pressed={on} onClick={() => setP({ ...p, days: on ? p.days.filter((x) => x !== d) : [...p.days, d].sort() })}>
+                  {l}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <div className="hstack between" style={{ flexWrap: "nowrap" }}>
+          <span>Erinnerung zum Buchen</span>
+          <span className="hstack" style={{ flexWrap: "nowrap" }}>
+            {p.remindAt !== null && <input className="input" type="time" style={{ width: 110 }} value={p.remindAt} onChange={(e) => setP({ ...p, remindAt: e.target.value })} />}
+            <Toggle checked={p.remindAt !== null} onChange={(v) => setP({ ...p, remindAt: v ? "08:30" : null })} label="Erinnerung zum Buchen" />
+          </span>
+        </div>
+        <div className="hstack between" style={{ flexWrap: "nowrap" }}>
+          <span>Check-in-Erinnerung</span>
+          <span className="hstack" style={{ flexWrap: "nowrap" }}>
+            {p.checkinMin !== null && (
+              <select className="input" style={{ width: "auto" }} value={p.checkinMin} onChange={(e) => setP({ ...p, checkinMin: Number(e.target.value) })}>
+                {[5, 10, 15, 20, 30].map((m) => (
+                  <option key={m} value={m}>
+                    {m} min vorher
+                  </option>
+                ))}
+              </select>
+            )}
+            <Toggle checked={p.checkinMin !== null} onChange={(v) => setP({ ...p, checkinMin: v ? 15 : null })} label="Check-in-Erinnerung" />
+          </span>
+        </div>
+        <label className="field">
+          Buchungsseite
+          <input className="input" value={p.url} onChange={(e) => setP({ ...p, url: e.target.value.trim() })} />
+          <span className="small muted">Standard ist die KIT-Anmeldung bei anny. Du kannst hier auch direkt deine Lieblingsseite bei anny eintragen.</span>
+        </label>
+        <button className="btn primary block" onClick={() => save(p)}>
+          Speichern
+        </button>
+      </div>
+    </div>
+  );
+}

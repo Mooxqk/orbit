@@ -17,8 +17,9 @@ import { bucketOf, completeTask, createTask, deleteTask, getTask, listTasks, reo
 import * as time from "../services/timetracking.js";
 import { widgetData } from "../services/widget.js";
 import * as study from "../services/study.js";
-import { buildBriefing, getBriefingById, listBriefings, speakText } from "../services/briefing.js";
+import { buildBriefing, eventsFor, getBriefingById, listBriefings, speakText } from "../services/briefing.js";
 import { getBriefingPrefs, setBriefingPrefs } from "../services/story.js";
+import { getLibraryPrefs, seatDays, setBooked, setLibraryPrefs } from "../services/library.js";
 import { removeSubscription, saveSubscription, sendPush, vapidKeys } from "../services/push.js";
 import { notifySettings, runBriefing } from "../services/jobs.js";
 import { iliasFilePath, listIliasFiles, markIliasRead, reassignIliasFiles, scanIlias, topicSuggestions } from "../services/ilias.js";
@@ -223,6 +224,33 @@ export function apiRoutes(db: Db, opts: { accounts?: AccountsApi } = {}) {
     if (row) return c.json({ id: row.id, briefing: JSON.parse(row.payload) });
     const b = await buildBriefing(db, now.getHours() >= 18 ? "evening" : "morning", now);
     return c.json({ id: null, briefing: b });
+  });
+  // Bib-Platz (anny)
+  api.get("/library", async (c) => {
+    const now = new Date();
+    const prefs = getLibraryPrefs(db);
+    if (!prefs.enabled) return c.json({ prefs, days: [] });
+    const events = (await Promise.all([0, 1, 2, 3, 4, 5, 6].map((i) => eventsFor(db, addDays(now, i), [])))).flat();
+    return c.json({ prefs, days: seatDays(db, now, events, 7) });
+  });
+  api.put("/library/prefs", async (c) => {
+    const patch = await body(
+      c,
+      z.object({
+        enabled: z.boolean().optional(),
+        days: z.array(z.number().int().min(0).max(6)).max(7).optional(),
+        url: z.string().url().startsWith("https://").max(500).optional(),
+        daysAhead: z.number().int().min(0).max(14).optional(),
+        remindAt: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
+        checkinMin: z.number().int().min(0).max(120).nullable().optional(),
+        mergeGapMin: z.number().int().min(0).max(240).optional(),
+      }),
+    );
+    return c.json(setLibraryPrefs(db, patch));
+  });
+  api.post("/library/booked", async (c) => {
+    const b = await body(c, z.object({ start: z.string().datetime({ offset: true }), end: z.string().datetime({ offset: true }), booked: z.boolean() }));
+    return c.json(setBooked(db, new Date(b.start), new Date(b.end), b.booked));
   });
   api.get("/briefing/prefs", (c) => c.json(getBriefingPrefs(db)));
   api.put("/briefing/prefs", async (c) => {

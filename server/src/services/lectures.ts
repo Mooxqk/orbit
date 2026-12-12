@@ -62,3 +62,9 @@ export function lectureWeekdays(s: LectureSettings, events: Pick<CalendarEvent, 
   }
   return [...days].sort();
 }
+
+/** Ein Kalendereintrag, der eine Platzbuchung in der Bib ist (z. B. aus der anny-Bestätigung übernommen). Zählt als Lernzeit, nicht als Termin. */
+export function isSeatBooking(e: { title: string; location?: string }): boolean {
+  const t = `${e.title} ${e.location ?? ""}`;
+  return /\b(lernplatz|einzelarbeitsplatz|einzelplatz|leseplatz|bib-platz|bibplatz)\b/i.test(t) || (/\banny\b/i.test(e.title) && /bib|platz|kit/i.test(t));
+}

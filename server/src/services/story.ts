@@ -404,6 +404,16 @@ export interface StoryInput {
   missedYesterday?: number;
   /** am Klausurtag: so viel wurde insgesamt für das Fach gelernt */
   examMinutes?: number;
+  /** Erste Bib-Buchung des Tages (morgens heute, abends morgen) */
+  seat?: { start: string; end: string; status: "booked" | "partly" | "open" } | null;
+}
+
+function seatSentence(seat: NonNullable<StoryInput["seat"]>, evening: boolean): string {
+  const from = clk(new Date(seat.start));
+  const to = clk(new Date(seat.end));
+  const late = clk(new Date(new Date(seat.start).getTime() + 15 * 60_000));
+  if (seat.status === "booked") return evening ? `Dein Bib-Platz morgen ab ${from} ist gebucht.` : `Dein Bib-Platz ab ${from} ist gebucht. Check-in am Terminal bis ${late}.`;
+  return evening ? `Für morgen ${from}–${to} fehlt noch ein Bib-Platz.` : `Für heute ${from}–${to} hast du noch keinen Bib-Platz.`;
 }
 
 /** Uhrzeit im Fließtext ohne führende Null: „9:45“ statt „09:45“ */
@@ -510,6 +520,7 @@ export function writeStory(i: StoryInput): { sentences: string[]; hintIds: strin
 
     // Das Wichtigste (Lernblöcke stehen schon oben)
     if (i.focus && i.focus.kind !== "block" && i.focus.kind !== "exam") out.push(`Am wichtigsten heute: ${i.focus.text}.`);
+    if (i.seat && !i.dayOff) out.push(seatSentence(i.seat, false));
 
     // Wichtige Hinweise (Schirm, Fokuswoche …) wörtlich
     for (const h of hintsTop.slice(0, 2)) {
@@ -576,6 +587,7 @@ export function writeStory(i: StoryInput): { sentences: string[]; hintIds: strin
   } else if (i.tomorrow && !i.tomorrow.events.some((e) => !e.allDay) && !i.tomorrow.blocks.some((b) => b.status === "planned")) {
     out.push("Morgen ist nichts geplant.");
   }
+  if (i.seat) out.push(seatSentence(i.seat, true));
   for (const h of hintsTop.filter((h) => !(h.id === "early" && w?.wake)).slice(0, 2)) {
     out.push(h.text);
     used.push(h.id);

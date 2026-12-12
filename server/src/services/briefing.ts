@@ -16,6 +16,7 @@ import { behindFromReport } from "./rescue.js";
 import { computeStreak, countedEnd, listEntries } from "./timetracking.js";
 import { awayInfo, type AwayInfo } from "./presence.js";
 import { listIliasFiles } from "./ilias.js";
+import { getLibraryPrefs, seatDays, type SeatDay } from "./library.js";
 import {
   examProgress,
   getBriefingPrefs,
@@ -112,6 +113,8 @@ export interface Briefing {
   specials?: Special[];
   /** Sonnenaufgang und -untergang (HH:MM) */
   sun?: { rise: string; set: string } | null;
+  /** Bib-Platz (anny): morgens für heute, abends für morgen */
+  seats?: SeatDay[];
   warnings: string[];
 }
 
@@ -400,6 +403,11 @@ function addStory(db: Db, b: Briefing, now: Date, weather: Awaited<ReturnType<ty
   });
   const day = weather?.daily.find((d) => d.date === b.date);
   b.sun = day?.sunrise && day?.sunset ? { rise: day.sunrise.slice(11, 16), set: day.sunset.slice(11, 16) } : null;
+  if (getLibraryPrefs(db).enabled) {
+    const day = b.kind === "evening" ? addDays(today, 1) : today;
+    const events = b.kind === "evening" ? (b.tomorrow?.events ?? []) : b.events;
+    b.seats = seatDays(db, b.kind === "evening" ? day : now, events, 1).filter((d) => d.date === ymd(day));
+  }
   const examToday = upcomingExams(db, now).filter((e) => ymd(new Date(e.starts_at)) === b.date);
   const rec = b.mensa?.recommendation;
   const recTomorrow = b.tomorrow?.mensa?.recommendation;
@@ -426,6 +434,7 @@ function addStory(db: Db, b: Briefing, now: Date, weather: Awaited<ReturnType<ty
     dayOffReason: b.dayOffReason,
     missedYesterday: b.missedYesterday,
     examMinutes: examToday.length ? subjectMinutes(db, examToday.map((e) => e.subject_id), now) : undefined,
+    seat: b.seats?.[0]?.ranges[0] ? { ...b.seats[0].ranges[0] } : null,
   });
   b.story = story.sentences;
   b.storyHintIds = story.hintIds;

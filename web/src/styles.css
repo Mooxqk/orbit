@@ -423,3 +423,11 @@ button.chip, a.chip { min-height: 30px; padding: 4px 11px; }
 .progress-track { background: var(--card2); border-radius: 4px; overflow: hidden; }
 .progress-track .bar-fill { border-radius: 4px; }
 a.bar-row { border-radius: 8px; }
+
+/* Bib-Platz */
+.seat-row { flex-wrap: wrap; row-gap: 10px; align-items: center; }
+.seat-info { flex: 1 1 200px; min-width: 0; }
+.seat-actions { display: flex; gap: 6px; flex: 0 0 auto; flex-wrap: wrap; }
+.chip.seat-open { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--text); }
+.chip.seat-booked { background: color-mix(in srgb, var(--good) 20%, transparent); color: var(--text); }
+.chip.seat-later { color: var(--text2); }

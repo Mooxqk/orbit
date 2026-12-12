@@ -1,0 +1,100 @@
+import { describe, expect, it } from "vitest";
+import { Db } from "../src/db.js";
+import { listSubjects, seedIfEmpty } from "../src/services/subjects.js";
+import { bookingReminderText, checkinsDue, isSeatBooking, rangeLabel, seatDays, seatRanges, setBooked, setLibraryPrefs } from "../src/services/library.js";
+import { buildBriefing } from "../src/services/briefing.js";
+
+const at = (d: string, h: number, m = 0) => new Date(`${d}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00+01:00`);
+
+describe("Bib-Platz: Buchungen zusammenfassen", () => {
+  const b = (h: number, m: number, len: number, code = "OS") => ({ start: at("2027-01-13", h, m), end: new Date(at("2027-01-13", h, m).getTime() + len * 60_000), code });
+  it("legt Blöcke mit Mittagslücke zusammen, trennt aber bei Vorlesungen dazwischen", () => {
+    const blocks = [b(9, 45, 90), b(12, 45, 60, "WT"), b(16, 0, 90)];
+    const lecture = { start: at("2027-01-13", 14, 0), end: at("2027-01-13", 15, 30) };
+    const r = seatRanges(blocks, [lecture], 105);
+    expect(r.map((x) => [x.start.toISOString(), x.end.toISOString(), x.codes])).toEqual([
+      [at("2027-01-13", 9, 45).toISOString(), at("2027-01-13", 13, 45).toISOString(), ["OS", "WT"]],
+      [at("2027-01-13", 16).toISOString(), at("2027-01-13", 17, 30).toISOString(), ["OS"]],
+    ]);
+  });
+  it("teilt nach höchstens 5 Stunden", () => {
+    const r = seatRanges([b(8, 0, 90), b(9, 45, 90), b(11, 30, 90), b(13, 15, 90)], [], 75);
+    expect(r).toHaveLength(2);
+    expect((r[0].end.getTime() - r[0].start.getTime()) / 60_000).toBeLessThanOrEqual(300);
+  });
+  it("erkennt Platzbuchungen im Kalender, aber keine Termine mit Anny", () => {
+    expect(isSeatBooking({ title: "Einzelarbeitsplatz KIT-BIB Süd" })).toBe(true);
+    expect(isSeatBooking({ title: "anny: Platz 3.OG", location: "KIT-Bibliothek Süd" })).toBe(true);
+    expect(isSeatBooking({ title: "Kaffee mit Anny", location: "Café" })).toBe(false);
+    expect(isSeatBooking({ title: "PSE-Meeting", location: "InformatiKOM Gruppenraum 2" })).toBe(false);
+  });
+});
+
+describe("Bib-Platz: Stand und Erinnerungen", () => {
+  function setup() {
+    const db = new Db(":memory:");
+    seedIfEmpty(db);
+    const os = listSubjects(db).find((s) => s.code === "OS")!;
+    const ins = (d: string, h: number, m: number, len: number) =>
+      db.run(
+        "INSERT INTO study_blocks(subject_id, kind, title, start_at, end_at, status, created_at) VALUES(?, 'learn', 'OS: Scheduling', ?, ?, 'planned', ?)",
+        os.id,
+        at(d, h, m).toISOString(),
+        new Date(at(d, h, m).getTime() + len * 60_000).toISOString(),
+        at(d, 0).toISOString(),
+      );
+    ins("2027-01-12", 9, 45, 90);
+    ins("2027-01-13", 9, 45, 90);
+    ins("2027-01-13", 12, 45, 60);
+    ins("2027-01-16", 10, 0, 90); // Samstag: kein Bib-Tag
+    ins("2027-01-18", 9, 45, 90); // Montag: noch nicht buchbar
+    setLibraryPrefs(db, { enabled: true });
+    return db;
+  }
+  const now = at("2027-01-12", 8, 30);
+
+  it("zeigt nur Bib-Tage und markiert, was schon buchbar ist", () => {
+    const db = setup();
+    const days = seatDays(db, now, [], 7);
+    expect(days.map((d) => [d.date, d.bookable, d.ranges.length])).toEqual([
+      ["2027-01-12", true, 1],
+      ["2027-01-13", true, 1],
+      ["2027-01-18", false, 1],
+    ]);
+    expect(days[1].ranges[0]).toMatchObject({ status: "open", blocks: 2, codes: ["OS"] });
+    expect(rangeLabel(days[1].ranges[0], now)).toBe("morgen 9:45–13:45");
+  });
+
+  it("merkt sich Buchungen, auch aus dem Kalender, und erinnert nur an Offenes", () => {
+    const db = setup();
+    expect(bookingReminderText(seatDays(db, now, [], 7), now)).toBe("Noch kein Bib-Platz für heute 9:45–11:15, morgen 9:45–13:45. Jetzt bei anny buchen?");
+    setBooked(db, at("2027-01-12", 9, 45), at("2027-01-12", 11, 15), true, now);
+    const cal = [{ title: "Lernplatz KIT-BIB", start: at("2027-01-13", 9, 30).toISOString(), end: at("2027-01-13", 11, 30).toISOString(), allDay: false }];
+    const days = seatDays(db, now, cal, 7);
+    expect(days[0].ranges[0].status).toBe("booked");
+    expect(days[1].ranges[0].status).toBe("partly");
+    expect(bookingReminderText(days, now)).toBe("Noch kein Bib-Platz für morgen 9:45–13:45. Jetzt bei anny buchen?");
+    // wieder freigeben
+    setBooked(db, at("2027-01-12", 9, 45), at("2027-01-12", 11, 15), false, now);
+    expect(seatDays(db, now, [], 7)[0].ranges[0].status).toBe("open");
+  });
+
+  it("erinnert kurz vorher an den Check-in, einmal pro zusammenhängender Buchung", () => {
+    const db = setup();
+    setBooked(db, at("2027-01-12", 9, 45), at("2027-01-12", 11, 15), true, now);
+    setBooked(db, at("2027-01-12", 11, 15), at("2027-01-12", 13, 0), true, now);
+    expect(checkinsDue(db, at("2027-01-12", 9, 25), [], 15)).toEqual([]);
+    const due = checkinsDue(db, at("2027-01-12", 9, 31), [], 15);
+    expect(due.map((d) => d.start)).toEqual([at("2027-01-12", 9, 45).toISOString()]);
+  });
+
+  it("steht im Briefing", async () => {
+    const db = setup();
+    const b = await buildBriefing(db, "morning", now);
+    expect(b.seats?.[0].ranges[0].status).toBe("open");
+    expect(b.story?.join(" ")).toContain("Für heute 9:45–11:15 hast du noch keinen Bib-Platz.");
+    setBooked(db, at("2027-01-13", 9, 45), at("2027-01-13", 13, 45), true, now);
+    const e = await buildBriefing(db, "evening", at("2027-01-12", 21));
+    expect(e.story?.join(" ")).toContain("Dein Bib-Platz morgen ab 9:45 ist gebucht.");
+  });
+});

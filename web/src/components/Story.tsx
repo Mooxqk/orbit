@@ -3,10 +3,12 @@
 import { useEffect, useState } from "react";
 import type { Briefing, BriefingRecap, ExamProgress, WakeTip, WeekPreview } from "../lib/types";
 import { Link } from "../lib/router";
-import { dur, hm, parseYmd, plural, shortDate } from "../lib/format";
+import { dur, hm, parseYmd, plural, shortDate, ymd } from "../lib/format";
 import { themed } from "../lib/palette";
 import { canSpeak, speak, stopSpeaking } from "../lib/speak";
-import { IconAlarm, IconChevron, IconFlame, IconSparkle, IconSpeaker, IconStop, IconTarget } from "./Icons";
+import { useApi } from "../lib/useApi";
+import { SeatRow, type SeatDay } from "../pages/Library";
+import { IconAlarm, IconChevron, IconFlame, IconSeat, IconSparkle, IconSpeaker, IconStop, IconTarget } from "./Icons";
 
 /** Der Text des Briefings; ältere Briefings ohne Text zeigen die Zusammenfassung. */
 export function storyOf(b: Briefing): string[] {
@@ -305,5 +307,35 @@ export function StoryTeaser({ b, sentences = TEASER_SENTENCES }: { b: Briefing; 
         <SpeakButton text={speakTextOf(b)} />
       </div>
     </>
+  );
+}
+
+/** Auf Heute: Bib-Platz von heute (Check-in) oder der nächste noch offene, der schon buchbar ist. */
+export function SeatCard() {
+  const { data, reload } = useApi<{ prefs: { enabled: boolean; url: string }; days: SeatDay[] }>("/library");
+  if (!data?.prefs.enabled) return null;
+  const today = ymd(new Date());
+  const todays = data.days.find((d) => d.date === today)?.ranges.filter((r) => new Date(r.end) > new Date()) ?? [];
+  const open = data.days.filter((d) => d.bookable).flatMap((d) => d.ranges.filter((r) => r.status !== "booked").map((r) => ({ r, d })));
+  const booked = todays.find((r) => r.status === "booked");
+  const show = booked ? { r: booked, d: data.days.find((d) => d.date === today)! } : open[0];
+  if (!show) return null;
+  return (
+    <div className="card flat">
+      <div className="card-title" style={{ padding: "14px 16px 0" }}>
+        <span className="hstack" style={{ gap: 6 }}>
+          <IconSeat width={15} height={15} aria-hidden /> Bib-Platz {show.d.date === today ? "heute" : shortDate(show.d.date)}
+        </span>
+        <Link to="/bib">{open.length > 1 ? `${open.length} offen` : "Alle"}</Link>
+      </div>
+      {booked && (
+        <div className="small muted" style={{ padding: "0 16px" }}>
+          Check-in am Terminal im Erdgeschoss bis {hm(new Date(new Date(booked.start).getTime() + 15 * 60_000))}.
+        </div>
+      )}
+      <div className="list">
+        <SeatRow r={show.r} bookable={show.d.bookable} url={data.prefs.url} onChange={() => void reload()} />
+      </div>
+    </div>
   );
 }

@@ -16,6 +16,7 @@ import { listSubjects, upcomingExams } from "./subjects.js";
 import { notionConfigured, syncNotion } from "./notion.js";
 import { buildWeekReview, reviewPushText } from "./review.js";
 import { makeBackup } from "./backup.js";
+import { bookingReminderText, checkinsDue, getLibraryPrefs, seatDays } from "./library.js";
 
 export interface NotifySettings {
   morningTime: string | null;
@@ -102,6 +103,35 @@ export async function tick(db: Db, now = new Date()) {
       await safe("Block-Erinnerung", () =>
         sendPush(db, { title: `Um ${hm(new Date(b.start_at))}: Lernblock`, body: `${b.title} (bis ${hm(new Date(b.end_at))}). Tippe, um den Timer zu starten.`, url: `/?block=${b.id}`, tag: `block-${b.id}` }),
       );
+    }
+  }
+
+  // Bib-Platz: Erinnerung zum Buchen (sobald die Tage buchbar sind) und zum Check-in
+  const lib = getLibraryPrefs(db);
+  if (lib.enabled) {
+    if (lib.remindAt && time >= lib.remindAt && time < "21:00" && once(db, "library-remind", today)) {
+      await safe("Bib-Erinnerung", async () => {
+        const events = await eventsFor(db, now, []);
+        const days = seatDays(db, now, [...events, ...(await eventsFor(db, addDays(now, 1), [])), ...(await eventsFor(db, addDays(now, 2), [])), ...(await eventsFor(db, addDays(now, 3), []))], lib.daysAhead + 1);
+        const text = bookingReminderText(days, now);
+        if (text) await sendPush(db, { title: "Bib-Platz buchen", body: text, url: "/bib", tag: "library-book" });
+      });
+    }
+    if (lib.checkinMin) {
+      await safe("Check-in-Erinnerung", async () => {
+        const due = checkinsDue(db, now, await eventsFor(db, now, []), lib.checkinMin!);
+        for (const b of due) {
+          if (!once(db, `checkin-${b.start}`, "1")) continue;
+          const start = new Date(b.start);
+          const late = new Date(start.getTime() + 15 * 60_000);
+          await sendPush(db, {
+            title: `Bib-Platz ab ${hm(start)}`,
+            body: `Check-in am Terminal im Erdgeschoss (Neubau) mit dem QR-Code aus der anny-Mail, spätestens ${hm(late)}. Sonst verfällt der Platz.`,
+            url: "/bib",
+            tag: "library-checkin",
+          });
+        }
+      });
     }
   }
 

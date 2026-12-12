@@ -1,0 +1,178 @@
+// Lernplatz in der Bibliothek (KIT-BIB über anny): Orbit sagt, wann für welche Lernblöcke ein Platz
+// gebraucht wird, erinnert, sobald die Tage buchbar sind (Einzelplätze bis 3 Tage vorher), merkt sich,
+// was gebucht ist, und erinnert an den Check-in (sonst verfällt der Platz 15 Minuten nach Beginn).
+// Gebucht wird bei anny selbst: dort meldet man sich mit dem KIT-Konto an, das bleibt außerhalb von Orbit.
+
+import type { Db } from "../db.js";
+import { addDays, endOfDay, hm, startOfDay, ymd } from "../lib/time.js";
+import { listBlocks } from "./study.js";
+import { listSubjects } from "./subjects.js";
+import { isSeatBooking } from "./lectures.js";
+
+export { isSeatBooking };
+
+export interface LibraryPrefs {
+  enabled: boolean;
+  /** Wochentage, an denen in der Bib gelernt wird (0 = Sonntag) */
+  days: number[];
+  /** Wo gebucht wird (anny-Seite der KIT-Bibliothek oder eine eigene Lieblingsseite) */
+  url: string;
+  /** So viele Tage vorher lassen sich Einzelplätze buchen */
+  daysAhead: number;
+  /** Uhrzeit der Buchungs-Erinnerung (HH:MM), null = aus */
+  remindAt: string | null;
+  /** Minuten vor Beginn für die Check-in-Erinnerung, null = aus */
+  checkinMin: number | null;
+  /** Lücken bis zu so vielen Minuten (z. B. Mittag) bleiben in einer Buchung */
+  mergeGapMin: number;
+}
+
+/** KIT-Anmeldung bei anny (Link von der Reservierungsseite der KIT-Bibliothek) */
+export const KIT_ANNY_URL = "https://auth.anny.eu/start-session?entityId=https://idp.scc.kit.edu/idp/shibboleth";
+/** Einzelplätze: höchstens 5 Stunden pro Buchung */
+export const MAX_BOOKING_MIN = 300;
+
+export const DEFAULT_LIBRARY_PREFS: LibraryPrefs = { enabled: false, days: [1, 2, 3, 4, 5], url: KIT_ANNY_URL, daysAhead: 3, remindAt: "08:30", checkinMin: 15, mergeGapMin: 105 };
+
+export function getLibraryPrefs(db: Db): LibraryPrefs {
+  return { ...DEFAULT_LIBRARY_PREFS, ...db.getSetting<Partial<LibraryPrefs>>("library.prefs", {}) };
+}
+
+export function setLibraryPrefs(db: Db, patch: Partial<LibraryPrefs>): LibraryPrefs {
+  const next = { ...getLibraryPrefs(db), ...patch };
+  db.setSetting("library.prefs", next);
+  return next;
+}
+
+export interface Booking {
+  /** ISO-Zeiten */
+  start: string;
+  end: string;
+  /** von Hand markiert oder im Kalender gefunden */
+  source: "manual" | "calendar";
+}
+
+export function manualBookings(db: Db, now = new Date()): Booking[] {
+  const keep = startOfDay(addDays(now, -1)).toISOString();
+  return db.getSetting<Booking[]>("library.bookings", []).filter((b) => b.end > keep);
+}
+
+export function setBooked(db: Db, start: Date, end: Date, booked: boolean, now = new Date()): Booking[] {
+  const list = manualBookings(db, now).filter((b) => !(new Date(b.start) < end && new Date(b.end) > start));
+  if (booked) list.push({ start: start.toISOString(), end: end.toISOString(), source: "manual" });
+  list.sort((a, b) => a.start.localeCompare(b.start));
+  db.setSetting("library.bookings", list);
+  return list;
+}
+
+export interface SeatRange {
+  start: string;
+  end: string;
+  /** Fächer der Blöcke darin */
+  codes: string[];
+  blocks: number;
+  status: "booked" | "partly" | "open";
+}
+
+export interface SeatDay {
+  date: string;
+  /** schon buchbar (innerhalb von daysAhead) */
+  bookable: boolean;
+  ranges: SeatRange[];
+}
+
+/**
+ * Fasst die Lernblöcke eines Tages zu Buchungen zusammen: Blöcke mit kurzer Lücke (Mittag) gehören
+ * zu einer Buchung, solange kein Termin dazwischen liegt (dann ist man ohnehin weg). Höchstens 5 Stunden je Buchung.
+ */
+export function seatRanges(
+  blocks: { start: Date; end: Date; code: string }[],
+  busy: { start: Date; end: Date }[],
+  mergeGapMin: number,
+): { start: Date; end: Date; codes: string[]; blocks: number }[] {
+  const sorted = [...blocks].sort((a, b) => a.start.getTime() - b.start.getTime());
+  const out: { start: Date; end: Date; codes: string[]; blocks: number }[] = [];
+  for (const b of sorted) {
+    const last = out[out.length - 1];
+    const gap = last ? (b.start.getTime() - last.end.getTime()) / 60_000 : Infinity;
+    const awayBetween = last ? busy.some((x) => x.start < b.start && x.end > last.end) : false;
+    const tooLong = last ? (b.end.getTime() - last.start.getTime()) / 60_000 > MAX_BOOKING_MIN : false;
+    if (last && gap <= mergeGapMin && !awayBetween && !tooLong) {
+      last.end = b.end;
+      if (!last.codes.includes(b.code)) last.codes.push(b.code);
+      last.blocks++;
+    } else out.push({ start: b.start, end: b.end, codes: [b.code], blocks: 1 });
+  }
+  return out;
+}
+
+function statusOf(r: { start: Date; end: Date }, bookings: Booking[]): SeatRange["status"] {
+  const over = bookings.filter((b) => new Date(b.start) < r.end && new Date(b.end) > r.start);
+  if (over.some((b) => new Date(b.start) <= r.start && new Date(b.end) >= r.end)) return "booked";
+  // mehrere Buchungen hintereinander, die zusammen alles abdecken
+  let cursor = r.start.getTime();
+  for (const b of over.sort((x, y) => x.start.localeCompare(y.start))) {
+    if (new Date(b.start).getTime() > cursor + 60_000) break;
+    cursor = Math.max(cursor, new Date(b.end).getTime());
+  }
+  if (cursor >= r.end.getTime()) return "booked";
+  return over.length ? "partly" : "open";
+}
+
+/** Platzbedarf für heute und die nächsten Tage (bis eine Woche), mit Buchungsstand. */
+export function seatDays(
+  db: Db,
+  now: Date,
+  events: { title: string; start: string; end: string; allDay: boolean; location?: string }[],
+  days = 7,
+): SeatDay[] {
+  const prefs = getLibraryPrefs(db);
+  if (!prefs.enabled) return [];
+  const codes = new Map(listSubjects(db, true).map((s) => [s.id, s.code]));
+  const fromCalendar: Booking[] = events.filter((e) => !e.allDay && isSeatBooking(e)).map((e) => ({ start: e.start, end: e.end, source: "calendar" as const }));
+  const bookings = [...manualBookings(db, now), ...fromCalendar];
+  const busy = events.filter((e) => !e.allDay && !isSeatBooking(e)).map((e) => ({ start: new Date(e.start), end: new Date(e.end) }));
+  const out: SeatDay[] = [];
+  for (let i = 0; i < days; i++) {
+    const day = addDays(startOfDay(now), i);
+    if (!prefs.days.includes(day.getDay())) continue;
+    const blocks = listBlocks(db, day, endOfDay(day))
+      .filter((b) => b.status === "planned" && new Date(b.end_at) > now)
+      .map((b) => ({ start: new Date(b.start_at), end: new Date(b.end_at), code: codes.get(b.subject_id) ?? "" }));
+    if (!blocks.length) continue;
+    const ranges = seatRanges(blocks, busy, prefs.mergeGapMin).map((r) => ({
+      start: r.start.toISOString(),
+      end: r.end.toISOString(),
+      codes: r.codes,
+      blocks: r.blocks,
+      status: statusOf(r, bookings),
+    }));
+    out.push({ date: ymd(day), bookable: i <= prefs.daysAhead, ranges });
+  }
+  return out;
+}
+
+/** „Mi 9:45–15:30“ */
+export function rangeLabel(r: { start: string; end: string }, now: Date): string {
+  const s = new Date(r.start);
+  const d = ymd(s) === ymd(now) ? "heute" : ymd(s) === ymd(addDays(now, 1)) ? "morgen" : ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"][s.getDay()];
+  const t = (x: Date) => hm(x).replace(/^0/, "");
+  return `${d} ${t(s)}–${t(new Date(r.end))}`;
+}
+
+/** Text der täglichen Buchungs-Erinnerung, null wenn alles gebucht ist. */
+export function bookingReminderText(days: SeatDay[], now: Date): string | null {
+  const open = days.filter((d) => d.bookable).flatMap((d) => d.ranges.filter((r) => r.status !== "booked" && new Date(r.start) > now));
+  if (!open.length) return null;
+  const list = open.slice(0, 3).map((r) => rangeLabel(r, now));
+  return `Noch kein Bib-Platz für ${list.join(", ")}${open.length > 3 ? " …" : ""}. Jetzt bei anny buchen?`;
+}
+
+/** Gebuchte Zeiten, deren Beginn in den nächsten `minutes` Minuten liegt (für die Check-in-Erinnerung). */
+export function checkinsDue(db: Db, now: Date, events: { title: string; start: string; end: string; allDay: boolean; location?: string }[], minutes: number): Booking[] {
+  const soon = now.getTime() + minutes * 60_000;
+  const all = [...manualBookings(db, now), ...events.filter((e) => !e.allDay && isSeatBooking(e)).map((e) => ({ start: e.start, end: e.end, source: "calendar" as const }))];
+  // direkt aneinander gebuchte Zeiten brauchen nur einen Check-in
+  const starts = all.filter((b) => !all.some((o) => o !== b && o.end === b.start));
+  return starts.filter((b) => new Date(b.start).getTime() > now.getTime() && new Date(b.start).getTime() <= soon);
+}

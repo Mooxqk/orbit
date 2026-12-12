@@ -17,6 +17,7 @@ import {
   IconNote,
   IconSiri,
   IconSliders,
+  IconSeat,
   IconSpeaker,
   IconTasks,
   IconTime,
@@ -56,6 +57,7 @@ export const GROUPS: NavGroup[] = [
     items: [
       { to: "/lernen/plan", label: "Lernplan", sub: "Woche, 14 Tage, Neu planen", icon: IconCalendar },
       { to: "/karten", label: "Karteikarten", short: "Karten", sub: "Wiederholen und verwalten", icon: IconCards },
+      { to: "/bib", label: "Bib-Platz", sub: "Lernplätze bei anny planen und buchen", icon: IconSeat },
       { to: "/mehr/studium", label: "Noten und ECTS", short: "Noten, ECTS", sub: "ECTS, Notenschnitt, frühere Semester", icon: IconGrad },
       { to: "/rueckblick", label: "Wochenrückblick", short: "Rückblick", sub: "Lernzeit, Ziele und Ausblick pro Woche", icon: IconChart },
       { to: "/mehr/ilias", label: "ILIAS-Dateien", short: "ILIAS", sub: "Neue Dateien aus PFERD", icon: IconFile, ownerOnly: true },

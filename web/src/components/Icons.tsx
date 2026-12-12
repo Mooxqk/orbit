@@ -298,3 +298,10 @@ export const IconTarget = (p: P) => (
     <circle cx="12" cy="12" r="0.8" fill="currentColor" />
   </svg>
 );
+export const IconSeat = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M3.5 10.5h17M5.5 10.5v9M18.5 10.5v9" />
+    <path d="M8 10.5V7a1.5 1.5 0 0 1 1.5-1.5h5A1.5 1.5 0 0 1 16 7v3.5" />
+    <path d="M9.5 14.5h5" />
+  </svg>
+);
