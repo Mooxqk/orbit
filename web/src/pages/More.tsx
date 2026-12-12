@@ -2,53 +2,16 @@ import { post } from "../lib/api";
 import { Link } from "../lib/router";
 import { hardHome } from "../lib/router";
 import { PageHead } from "../components/ui";
-import {
-  IconArchive,
-  IconBell,
-  IconCalendar,
-  IconChart,
-  IconCheckCircle,
-  IconChevron,
-  IconCloud,
-  IconDownload,
-  IconFile,
-  IconGrad,
-  IconLearn,
-  IconLink,
-  IconLogout,
-  IconMensa,
-  IconNote,
-  IconSiri,
-  IconSliders,
-  IconUsers,
-} from "../components/Icons";
+import { IconCalendar, IconChevron, IconLogout } from "../components/Icons";
+import { SETTINGS, visible } from "../components/nav";
 
-const ITEMS = [
-  { to: "/mehr/einrichtung", label: "Einrichtung", sub: "Was läuft schon, was fehlt noch", icon: IconCheckCircle },
-  { to: "/mehr/sicherung", label: "Sicherung", sub: "Jede Nacht automatisch, Kopie herunterladen", icon: IconDownload },
-  { to: "/mehr/verbindungen", label: "Verbindungen", sub: "Google Calendar, ILIAS, Notion", icon: IconLink },
-  { to: "/mehr/benachrichtigungen", label: "Mitteilungen", sub: "Briefing-Zeiten, Erinnerungen, Ruhezeit", icon: IconBell },
-  { to: "/mehr/faecher", label: "Fächer und Klausuren", sub: "Farben, ECTS, Termine, Semesterstart", icon: IconLearn },
-  { to: "/mehr/studium", label: "Studium und Noten", sub: "ECTS, Notenschnitt, frühere Semester", icon: IconGrad },
-  { to: "/mehr/lernregeln", label: "Lernregeln", sub: "Lernzeiten, Blocklänge, freie Tage", icon: IconSliders },
-  { to: "/mehr/mensa", label: "Mensa-Vorlieben", sub: "Mensa, Lieblingsessen, ausgeblendete Linien", icon: IconMensa },
-  { to: "/mehr/kurzbefehle", label: "Siri und Kurzbefehle", sub: "Timer, Aufgaben und Briefing per Sprache", icon: IconSiri },
-  { to: "/mehr/notion", label: "Notion", sub: "Notizen, Stofflisten, Aufgaben", icon: IconNote },
-  { to: "/mehr/ilias", label: "ILIAS-Dateien", sub: "Neue Dateien aus PFERD", icon: IconFile },
-  { to: "/rueckblick", label: "Wochenrückblick", sub: "Lernzeit, Ziele und Ausblick pro Woche", icon: IconChart },
-  { to: "/mehr/briefings", label: "Briefing-Archiv", sub: "Frühere Morgen- und Abendbriefings", icon: IconArchive },
-  { to: "/mehr/wetter", label: "Wetter", sub: "Stündlich und 7 Tage", icon: IconCloud },
-];
-
+/** Einstellungen. Die übrigen Bereiche (Noten, Karten, Wetter …) stehen in der Seitenleiste bzw. im Menü am Handy. */
 export function More() {
-  const owner = localStorage.getItem("orbit.owner") !== "0";
-  // Freundeskonten: ILIAS und Notion laufen nur im Hauptkonto
-  const items = owner
-    ? [...ITEMS, { to: "/mehr/konten", label: "Konten für Freunde", sub: "Eigenes Orbit für Freunde auf deinem Server", icon: IconUsers }]
-    : ITEMS.filter((i) => i.to !== "/mehr/notion" && i.to !== "/mehr/ilias");
+  // Freundeskonten: keine Kontenverwaltung
+  const items = visible(SETTINGS);
   return (
     <>
-      <PageHead title="Mehr" gear={false} />
+      <PageHead title="Einstellungen" gear={false} />
       <div className="card flat list">
         {items.map((i) => (
           <Link key={i.to} to={i.to} className="row tap">

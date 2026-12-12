@@ -100,7 +100,7 @@ export async function setupStatus(db: Db, opts: { probe?: boolean; now?: Date } 
     group: "basis",
     title: "Mitteilungen",
     status: subs > 0 ? "ok" : "todo",
-    detail: subs > 0 ? `${subs === 1 ? "Ein Gerät" : `${subs} Geräte`} angemeldet.` : "Auf dem iPhone Orbit vom Home-Bildschirm öffnen und Mitteilungen erlauben (Mehr → Mitteilungen).",
+    detail: subs > 0 ? `${subs === 1 ? "Ein Gerät" : `${subs} Geräte`} angemeldet.` : "Auf dem iPhone Orbit vom Home-Bildschirm öffnen und Mitteilungen erlauben (Einstellungen › Mitteilungen).",
     to: "/mehr/benachrichtigungen",
   });
 

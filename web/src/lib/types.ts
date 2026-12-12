@@ -234,11 +234,15 @@ export interface MensaDay {
   recommendation: ScoredMeal | null;
   note?: string | null;
   favorites: string[];
+  /** An diesem Wochentag ist man an der Uni (sonst kein Tipp) */
+  uniDay?: boolean;
 }
 export interface MensaPrefs {
   favorites: string[];
   hiddenLines: string[];
   avoidTags: string[];
+  /** 0 = Sonntag … 6 = Samstag */
+  uniDays?: number[];
 }
 export interface MensaResponse {
   canteen: string;
@@ -296,7 +300,7 @@ export interface Briefing {
     recommendation: ScoredMeal | null;
     alternatives: ScoredMeal[];
     open: boolean;
-    closed?: "weekend" | "noplan";
+    closed?: "weekend" | "noplan" | "away";
     next?: { date: string; title: string; line: string } | null;
     note?: string;
   } | null;

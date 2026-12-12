@@ -46,7 +46,7 @@ export function Studies() {
 
   return (
     <>
-      <PageHead title="Studium" backTo="/mehr">
+      <PageHead title="Noten und ECTS">
         <button className="btn ghost small" onClick={() => setEdit("new")}>
           <IconPlus /> Modul
         </button>

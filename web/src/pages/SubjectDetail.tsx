@@ -186,7 +186,7 @@ function ProjectDetail({ s, notes, hasTopics }: { s: SubjectOverview; notes: boo
           {(s.cards?.total ?? 0) > 0 && <SubjectCardsCard subjectId={s.id} />}
           {hasTopics && (
             <div className="small muted" style={{ padding: "0 4px" }}>
-              Für {s.code} sind noch Themen angelegt. Projektfächer plant Orbit nicht im Lernplan ein; unter Mehr → Fächer lässt sich {s.code} wieder auf „mit Klausur“ stellen.
+              Für {s.code} sind noch Themen angelegt. Projektfächer plant Orbit nicht im Lernplan ein; unter Einstellungen › Fächer und Klausuren lässt sich {s.code} wieder auf „mit Klausur“ stellen.
             </div>
           )}
         </div>

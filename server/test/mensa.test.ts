@@ -152,3 +152,38 @@ describe("Kein Nachtisch als Tipp", async () => {
     expect(new Set(tips).size).toBeGreaterThanOrEqual(3);
   });
 });
+
+describe("Nur an Uni-Tagen", async () => {
+  const { recommendDays, DEFAULT_MENSA_PREFS, isUniDay } = await import("../src/services/mensa.js");
+  const { lectureWeekdays } = await import("../src/services/lectures.js");
+  const m = (title: string) => ({ title, additives: [], prices: { student: 4.2, guest: null, staff: null, pupil: null }, tags: [] });
+  const week = [
+    { date: "2027-01-11", lines: [{ name: "Linie 3", meals: [m("Pizza Margherita"), m("Putengeschnetzeltes")] }] },
+    { date: "2027-01-12", lines: [{ name: "Linie 3", meals: [m("Schnitzel mit Pommes")] }] },
+    { date: "2027-01-13", lines: [{ name: "Linie 6", meals: [m("Salami-Pizza")] }] },
+  ];
+
+  it("gibt nur an Uni-Tagen Tipps und hebt nichts für Tage ohne Uni auf", () => {
+    const prefs = { ...DEFAULT_MENSA_PREFS, favorites: [...DEFAULT_MENSA_PREFS.favorites, "Salami-Pizza"], hiddenLines: [], uniDays: [1, 2] };
+    const r = recommendDays(week, prefs);
+    expect(r.has("2027-01-13")).toBe(false);
+    // Mittwoch ist er nicht da, also gibt es die Pizza schon am Montag
+    expect(r.get("2027-01-11")?.recommendation?.title).toBe("Pizza Margherita");
+    expect(r.get("2027-01-11")?.note).toBeUndefined();
+    expect(r.get("2027-01-12")?.recommendation?.title).toBe("Schnitzel mit Pommes");
+    expect(isUniDay("2027-01-13", prefs)).toBe(false);
+    expect(isUniDay("2027-01-13", DEFAULT_MENSA_PREFS)).toBe(true);
+  });
+
+  it("schlägt die Uni-Tage aus dem Uni-Kalender vor", () => {
+    const ev = (start: string, calendarName = "KIT", allDay = false) => ({ calendarId: calendarName, calendarName, start, allDay });
+    const days = lectureWeekdays({ calendars: null, free: [{ from: "2026-12-22", to: "2027-01-10" }] }, [
+      ev("2026-12-14T09:45:00+01:00"),
+      ev("2026-12-16T14:00:00+01:00", "KIT-Tuts"),
+      ev("2026-12-17T11:30:00+01:00", "Privat"),
+      ev("2026-12-18T00:00:00+01:00", "KIT", true),
+      ev("2026-12-22T09:45:00+01:00"),
+    ]);
+    expect(days).toEqual([1, 3]);
+  });
+});

@@ -527,7 +527,7 @@ export async function createSummaryPage(
   input: { title: string; subjectId: number | null; source?: string | null; iliasFileId?: number | null },
 ): Promise<{ id: string; url: string }> {
   const m = notesMapping(db);
-  if (!m) throw new NotionError(400, "Wähle zuerst unter Mehr > Notion deine Notizen-Datenbank.");
+  if (!m) throw new NotionError(400, "Wähle zuerst unter Studium › Notion deine Notizen-Datenbank.");
   const props: Json = { [m.title]: { title: rt(input.title) } };
   const subject = input.subjectId ? getSubject(db, input.subjectId) : undefined;
   if (m.subject && subject) props[m.subject] = selectValue(propType(m, m.subject), optionForSubject(db, subject, propOptions(m, m.subject)));

@@ -22,7 +22,7 @@ export function Ilias() {
   for (const f of data?.files ?? []) groups.set(f.course, [...(groups.get(f.course) ?? []), f]);
   return (
     <>
-      <PageHead title="ILIAS-Dateien" sub={data?.lastScan ? `Zuletzt geprüft ${new Date(data.lastScan.at).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : undefined} backTo="/mehr">
+      <PageHead title="ILIAS-Dateien" sub={data?.lastScan ? `Zuletzt geprüft ${new Date(data.lastScan.at).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : undefined}>
         <button className="icon-btn" aria-label="Jetzt prüfen" onClick={() => void act(() => post("/ilias/scan"), "Ordner geprüft")}>
           <IconRefresh />
         </button>

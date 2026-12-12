@@ -12,6 +12,15 @@ const CANTEENS = [
   ["gottesaue", "Mensa Schloss Gottesaue"],
   ["holzgarten", "Mensa Holzgartenstraße"],
 ];
+const WEEKDAYS: [number, string][] = [
+  [1, "Mo"],
+  [2, "Di"],
+  [3, "Mi"],
+  [4, "Do"],
+  [5, "Fr"],
+];
+const DAY_NAMES = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
+const sameDays = (a: number[], b: number[]) => a.length === b.length && a.every((x) => b.includes(x));
 const TAGS: [string, string][] = [
   ["schwein", "Schwein"],
   ["rind", "Rind"],
@@ -30,9 +39,13 @@ export function MensaSettings() {
 }
 
 function Form({ data }: { data: MensaResponse }) {
-  const [p, setP] = useState<MensaPrefs>(data.prefs);
+  const [p, setP] = useState<MensaPrefs>({ ...data.prefs, uniDays: data.prefs.uniDays ?? [1, 2, 3, 4, 5] });
   const [canteen, setCanteen] = useState(data.canteen);
   const [fav, setFav] = useState("");
+  const uni = p.uniDays ?? [1, 2, 3, 4, 5];
+  // Vorschlag aus dem Uni-Kalender (Tage mit Vorlesungen oder Tutorien)
+  const { data: sug } = useApi<{ suggestion: number[] | null }>("/mensa/uni-days");
+  const suggestion = sug?.suggestion?.filter((d) => d >= 1 && d <= 5) ?? null;
   const lineNames = [...new Set([...data.days.flatMap((d) => d.lines.map((l) => l.name)), ...p.hiddenLines])];
   return (
     <div className="grid grid-2" style={{ alignItems: "start" }}>
@@ -46,6 +59,38 @@ function Form({ data }: { data: MensaResponse }) {
               </option>
             ))}
           </select>
+        </div>
+        <div className="card">
+          <div className="card-title">An der Uni</div>
+          <div className="small muted" style={{ marginBottom: 10 }}>
+            Nur an diesen Tagen schlägt Orbit ein Essen vor und schickt die Mitteilung zum Lieblingsessen. Lieblingsessen werden für diese Tage aufgehoben.
+          </div>
+          <div role="group" aria-label="Uni-Tage" style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 6 }}>
+            {WEEKDAYS.map(([d, l]) => {
+              const on = uni.includes(d);
+              return (
+                <button
+                  key={d}
+                  type="button"
+                  className={`btn small${on ? " primary" : ""}`}
+                  aria-pressed={on}
+                  aria-label={DAY_NAMES[d]}
+                  onClick={() => setP({ ...p, uniDays: on ? uni.filter((x) => x !== d) : [...uni, d].sort() })}
+                >
+                  {l}
+                </button>
+              );
+            })}
+          </div>
+          {uni.length === 0 && <div className="small mt" style={{ color: "var(--warn)" }}>Kein Tag gewählt: Orbit schlägt dann gar nichts vor.</div>}
+          {suggestion && suggestion.length > 0 && !sameDays(suggestion, uni) && (
+            <div className="hstack between mt small">
+              <span className="muted">Laut Uni-Kalender: {suggestion.map((d) => DAY_NAMES[d].slice(0, 2)).join(", ")}</span>
+              <button type="button" className="btn small" onClick={() => setP({ ...p, uniDays: suggestion })}>
+                Übernehmen
+              </button>
+            </div>
+          )}
         </div>
         <div className="card">
           <div className="card-title">Lieblingsessen</div>

@@ -47,3 +47,18 @@ export function dropFreeLectures<T extends Pick<CalendarEvent, "calendarId" | "c
   if (s.free.length === 0) return events;
   return events.filter((e) => !(isLectureCalendar(s, e) && lectureFreeRange(s, ymd(new Date(e.start)))));
 }
+
+/**
+ * Wochentage mit Uni-Terminen (0 = Sonntag … 6 = Samstag), z. B. als Vorschlag, an welchen Tagen man in der Mensa isst.
+ * Ganztägige Termine und Tage in vorlesungsfreien Zeiten zählen nicht.
+ */
+export function lectureWeekdays(s: LectureSettings, events: Pick<CalendarEvent, "calendarId" | "calendarName" | "start" | "allDay">[]): number[] {
+  const days = new Set<number>();
+  for (const e of events) {
+    if (e.allDay || !isLectureCalendar(s, e)) continue;
+    const d = new Date(e.start);
+    if (lectureFreeRange(s, ymd(d))) continue;
+    days.add(d.getDay());
+  }
+  return [...days].sort();
+}

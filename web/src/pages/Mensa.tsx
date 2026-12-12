@@ -16,7 +16,8 @@ export function Mensa() {
   const day = data?.days[Math.min(idx, (data?.days.length ?? 1) - 1)];
   const lines: MensaLine[] = day ? (showAll ? day.lines : day.filtered.lines) : [];
   const favSet = new Set(day?.favorites ?? []);
-  const hiddenCount = day ? day.lines.length - day.filtered.lines.length : 0;
+  const hiddenNames = day ? day.lines.filter((l) => !day.filtered.lines.some((f) => f.name === l.name)).map((l) => l.name) : [];
+  const hiddenCount = hiddenNames.length;
 
   return (
     <>
@@ -50,6 +51,12 @@ export function Mensa() {
             ))}
           </div>
 
+          {!day.recommendation && day.uniDay === false && (
+            <div className="card small muted" style={{ marginBottom: 14 }}>
+              An diesem Tag bist du nicht an der Uni, deshalb gibt es keinen Tipp.{" "}
+              <Link to="/mehr/mensa">Uni-Tage ändern</Link>
+            </div>
+          )}
           {day.recommendation && (
             <div className="next-card" style={{ marginBottom: 14 }}>
               <div className="label">Dein Tipp</div>
@@ -70,7 +77,7 @@ export function Mensa() {
                   {l.info && <span className="tiny muted" style={{ textTransform: "none", letterSpacing: 0 }}>{l.info}</span>}
                 </div>
                 {l.closed || l.meals.length === 0 ? (
-                  <div className="muted small">Heute geschlossen</div>
+                  <div className="muted small">Geschlossen</div>
                 ) : (
                   <div className="stack" style={{ gap: 10 }}>
                     {l.meals.map((m, i) => (
@@ -100,7 +107,7 @@ export function Mensa() {
           {hiddenCount > 0 && (
             <div className="hstack between card mt">
               <span className="small">
-                {showAll ? "Alle Linien werden angezeigt" : `${hiddenCount} ${hiddenCount === 1 ? "Linie" : "Linien"} ausgeblendet (${data.prefs.hiddenLines.join(", ")})`}
+                {showAll ? "Alle Linien werden angezeigt" : `${hiddenCount} ${hiddenCount === 1 ? "Linie" : "Linien"} ausgeblendet (${hiddenNames.join(", ")})`}
               </span>
               <Toggle checked={showAll} onChange={setShowAll} label="Alle Linien zeigen" />
             </div>

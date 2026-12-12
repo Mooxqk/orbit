@@ -30,13 +30,21 @@ export interface MensaPrefs {
   favorites: string[];
   hiddenLines: string[];
   avoidTags: MealTag[];
+  /** Wochentage, an denen man an der Uni isst (0 = Sonntag … 6 = Samstag). Nur dann gibt es Tipps und Mitteilungen. */
+  uniDays: number[];
 }
 
 export const DEFAULT_MENSA_PREFS: MensaPrefs = {
   favorites: ["curry", "schnitzel", "pizza", "gnocchi"],
   hiddenLines: ["Linie 1", "Linie 2"],
   avoidTags: [],
+  uniDays: [1, 2, 3, 4, 5],
 };
+
+/** Ist man an diesem Tag (YYYY-MM-DD) an der Uni? */
+export function isUniDay(date: string, prefs: Pick<MensaPrefs, "uniDays">): boolean {
+  return (prefs.uniDays ?? DEFAULT_MENSA_PREFS.uniDays).includes(new Date(`${date}T12:00:00`).getDay());
+}
 
 /** Synonyme, damit z. B. das [kœri]werk als Curry zählt. */
 const SYNONYMS: Record<string, string[]> = {
@@ -294,10 +302,12 @@ const WEEKDAY = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Fre
  *   am Mittwoch), nicht schon am Montag eine andere Pizza.
  * - Dieselbe Art Essen nicht zwei Tage hintereinander, und über die Woche möglichst verschieden (Abwechslung).
  * - Nachtisch, Beilagen und Dessert-Linien sind nie der Tipp (siehe scoreDay).
+ * - Nur an Uni-Tagen (prefs.uniDays): Die Salami-Pizza wird für Mittwoch nur aufgehoben, wenn man mittwochs da ist.
  * Die Tage müssen aufsteigend sortiert sein; der erste Tag bekommt keinen Rückblick.
  */
 export function recommendDays(days: MensaDay[], prefs: MensaPrefs): Map<string, DayRecommendation> {
-  const scored = days.map((d) => ({ date: d.date, meals: scoreDay(d, prefs) }));
+  // Nur Tage, an denen man an der Uni ist: Dort wird aufgehoben und abgewechselt, die anderen bekommen keinen Tipp
+  const scored = days.filter((d) => isUniDay(d.date, prefs)).map((d) => ({ date: d.date, meals: scoreDay(d, prefs) }));
   // Bester Tag je Lieblings-Art innerhalb derselben Kalenderwoche
   const best = new Map<string, { date: string; score: number; meal: ScoredMeal }>();
   for (const d of scored) {

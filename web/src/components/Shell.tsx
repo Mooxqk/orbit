@@ -1,27 +1,24 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "../lib/router";
 import { useStore } from "../lib/store";
 import { useNow } from "../lib/useApi";
 import { clock, longDur } from "../lib/format";
 import { LONG_TIMER_MINUTES } from "../lib/longTimer";
-import { IconGear, IconLearn, IconMensa, IconSearch, IconStop, IconTasks, IconTime, IconToday } from "./Icons";
+import { IconChevron, IconGear, IconMenu, IconSearch, IconStop } from "./Icons";
 import { openPalette } from "./Palette";
 import { DEMO, demoLabel } from "../demo/boot";
+import { activeTo, GROUPS, MENSA, SETTINGS, TABS, visible } from "./nav";
+import { Sheet } from "./ui";
 
-const TABS = [
-  { to: "/", label: "Heute", icon: IconToday },
-  { to: "/lernen", label: "Lernen", icon: IconLearn },
-  { to: "/zeit", label: "Zeit", icon: IconTime },
-  { to: "/aufgaben", label: "Aufgaben", icon: IconTasks },
-  { to: "/mensa", label: "Mensa", icon: IconMensa },
-];
-
-function isActive(path: string, to: string) {
-  return to === "/" ? path === "/" : path === to || path.startsWith(to + "/");
-}
+const SIDEBAR_TOS = [...TABS, MENSA, ...GROUPS.flatMap((g) => g.items), { to: "/mehr" }].map((i) => i.to);
 
 export function Shell({ children }: { children: ReactNode }) {
   const { path } = useLocation();
+  const [menu, setMenu] = useState(false);
+  // Nach jedem Seitenwechsel ist das Menü zu
+  useEffect(() => setMenu(false), [path]);
+  const side = activeTo(path, SIDEBAR_TOS);
+  const tab = activeTo(path, TABS.map((t) => t.to));
   return (
     <div className="app">
       <nav className="sidebar" aria-label="Navigation">
@@ -34,16 +31,30 @@ export function Shell({ children }: { children: ReactNode }) {
           Suchen
           <kbd>{navigator.platform.toLowerCase().includes("mac") ? "⌘K" : "Strg K"}</kbd>
         </button>
-        {TABS.map((t) => (
-          <Link key={t.to} to={t.to} className={isActive(path, t.to) ? "active" : ""}>
-            <t.icon />
-            {t.label}
-          </Link>
-        ))}
-        <div className="spacer" />
-        <Link to="/mehr" className={isActive(path, "/mehr") ? "active" : ""}>
+        <div className="side-scroll">
+          {[...TABS, MENSA].map((t) => (
+            <Link key={t.to} to={t.to} className={side === t.to ? "active" : ""}>
+              <t.icon />
+              {t.label}
+            </Link>
+          ))}
+          {GROUPS.map((g) => (
+            <div key={g.title} className="side-group">
+              <div className="side-title">{g.title}</div>
+              {visible(g.items)
+                .filter((i) => i.to !== MENSA.to)
+                .map((i) => (
+                  <Link key={i.to} to={i.to} className={side === i.to ? "active" : ""}>
+                    <i.icon />
+                    {i.label}
+                  </Link>
+                ))}
+            </div>
+          ))}
+        </div>
+        <Link to="/mehr" className={side === "/mehr" ? "active" : ""}>
           <IconGear />
-          Mehr
+          Einstellungen
         </Link>
       </nav>
       <main className="main">
@@ -57,13 +68,70 @@ export function Shell({ children }: { children: ReactNode }) {
       </main>
       <nav className="tabbar" aria-label="Tabs">
         {TABS.map((t) => (
-          <Link key={t.to} to={t.to} className={isActive(path, t.to) ? "active" : ""}>
+          <Link key={t.to} to={t.to} className={!menu && tab === t.to ? "active" : ""}>
             <t.icon />
             {t.label}
           </Link>
         ))}
+        <button className={menu || !tab ? "active" : ""} onClick={() => setMenu((v) => !v)} aria-expanded={menu} aria-label="Menü mit allen Bereichen">
+          <IconMenu />
+          Menü
+        </button>
       </nav>
+      <MenuSheet open={menu} onClose={() => setMenu(false)} path={path} />
     </div>
+  );
+}
+
+/** Menü am Handy: alle Bereiche als Kacheln, Einstellungen als Liste darunter */
+function MenuSheet({ open, onClose, path }: { open: boolean; onClose: () => void; path: string }) {
+  const current = activeTo(path, [...GROUPS.flatMap((g) => g.items), ...SETTINGS].map((i) => i.to));
+  return (
+    <Sheet open={open} onClose={onClose}>
+      <button
+        className="side-search menu-search"
+        onClick={() => {
+          onClose();
+          openPalette();
+        }}
+      >
+        <IconSearch />
+        Suchen
+      </button>
+      {/* Am Handy zuerst der Alltag (Mensa hat hier keinen eigenen Tab) */}
+      {[...GROUPS].reverse().map((g) => (
+        <section key={g.title} className="menu-group">
+          <div className="menu-title">{g.title}</div>
+          <div className="menu-tiles">
+            {visible(g.items).map((i) => (
+              <Link key={i.to} to={i.to} className={`menu-tile${current === i.to ? " active" : ""}`} onClick={onClose}>
+                <i.icon />
+                <span>{i.short ?? i.label}</span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      ))}
+      <section className="menu-group">
+        <div className="menu-title">Einstellungen</div>
+        <div className="card flat list">
+          {visible(SETTINGS)
+            .slice(0, 5)
+            .map((i) => (
+              <Link key={i.to} to={i.to} className="row tap" onClick={onClose}>
+                <i.icon style={{ width: 20, height: 20, flex: "none" }} />
+                <div className="grow title">{i.label}</div>
+                <IconChevron className="chev" />
+              </Link>
+            ))}
+          <Link to="/mehr" className="row tap" onClick={onClose}>
+            <IconGear style={{ width: 20, height: 20, flex: "none" }} />
+            <div className="grow title">Alle Einstellungen</div>
+            <IconChevron className="chev" />
+          </Link>
+        </div>
+      </section>
+    </Sheet>
   );
 }
 

@@ -11,7 +11,7 @@ export function NotionSettings() {
   const { data: st, error } = useApi<NotionStatus>("/notion/status");
   return (
     <>
-      <PageHead title="Notion" sub={st?.bot ? `Verbunden mit ${st.bot.workspace ?? st.bot.name}` : st && !st.configured ? "Nicht verbunden" : undefined} backTo="/mehr">
+      <PageHead title="Notion" sub={st?.bot ? `Verbunden mit ${st.bot.workspace ?? st.bot.name}` : st && !st.configured ? "Nicht verbunden" : undefined}>
         {st?.configured && (
           <button className="icon-btn" aria-label="Jetzt abgleichen" onClick={() => void act(() => post("/notion/sync"), "Mit Notion abgeglichen")}>
             <IconRefresh />

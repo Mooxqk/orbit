@@ -161,7 +161,9 @@ function MensaClosed({ mensa, tomorrow }: { mensa: Briefing["mensa"]; tomorrow: 
     ? "Der Speiseplan ist noch nicht geladen."
     : mensa.closed === "weekend"
       ? "Am Wochenende hat die Mensa zu."
-      : `${day} gibt es keinen Speiseplan, die Mensa hat wohl zu.`;
+      : mensa.closed === "away"
+        ? `${day} bist du nicht an der Uni.`
+        : `${day} gibt es keinen Speiseplan, die Mensa hat wohl zu.`;
   const next = mensa?.next;
   if (!next) return <div className="muted">{why}</div>;
   const when = dayWord(next.date);

@@ -145,7 +145,7 @@ async function accessToken(db: Db): Promise<string> {
     if (/invalid_grant|expired|revoked/i.test((e as Error).message)) {
       db.deleteSetting("google.tokens");
       db.setSetting("google.lostAt", new Date().toISOString());
-      throw new Error("Google-Zugriff ist abgelaufen. Unter Mehr > Verbindungen neu verbinden.");
+      throw new Error("Google-Zugriff ist abgelaufen. Unter Einstellungen › Verbindungen neu verbinden.");
     }
     throw e;
   }

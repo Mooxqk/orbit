@@ -4,7 +4,7 @@ import type { Db } from "../db.js";
 import { config } from "../config.js";
 import { addDays, daysBetween, endOfDay, formatDuration, germanDate, hm, startOfDay, ymd } from "../lib/time.js";
 import * as google from "./google.js";
-import { getMensaDays, getMensaPrefs, recommendDays, scoreDay, ScoredMeal } from "./mensa.js";
+import { getMensaDays, getMensaPrefs, isUniDay, recommendDays, ScoredMeal } from "./mensa.js";
 import { getWeather, summarizeWeather, WeatherSummary } from "./weather.js";
 import { bucketOf, dueSoon, listTasks } from "./tasks.js";
 import { cardSummary } from "./cards.js";
@@ -42,7 +42,7 @@ export interface Briefing {
     alternatives: ScoredMeal[];
     open: boolean;
     /** Warum es keinen Plan gibt: Wochenende oder kein Plan für den Tag (Ferien, Feiertag) */
-    closed?: "weekend" | "noplan";
+    closed?: "weekend" | "noplan" | "away";
     /** Nächster Tag mit Speiseplan und Tipp, wenn der Tag selbst zu ist */
     next?: { date: string; title: string; line: string } | null;
     /** Hinweis, warum heute nicht das Lieblingsessen (kommt später in der Woche) */
@@ -103,7 +103,7 @@ export async function eventsFor(db: Db, day: Date, warnings: string[]): Promise<
 
 async function calendarEventsFor(db: Db, day: Date, warnings: string[]): Promise<BriefingEvent[]> {
   if (!google.googleStatus(db).connected) {
-    const msg = db.getSetting<string | null>("google.lostAt", null) ? "Google Calendar ist abgemeldet. Unter Mehr > Verbindungen neu verbinden." : "Kalender nicht verbunden";
+    const msg = db.getSetting<string | null>("google.lostAt", null) ? "Google Calendar ist abgemeldet. Unter Einstellungen › Verbindungen neu verbinden." : "Kalender nicht verbunden";
     if (!warnings.includes(msg)) warnings.push(msg);
     return [];
   }
@@ -142,21 +142,24 @@ export async function mensaFor(db: Db, day: Date, warnings: string[]): Promise<B
   const key = ymd(day);
   // Ab heute gemeinsam planen: Lieblingsessen am besten Tag der Woche, Abwechslung zwischen den Tagen
   const fromToday = [...days].filter((x) => x.date >= ymd(new Date(Math.min(day.getTime(), Date.now())))).sort((a, b) => a.date.localeCompare(b.date));
-  const rec = recommendDays(fromToday, prefs).get(key);
+  const recs = recommendDays(fromToday, prefs);
+  const rec = recs.get(key);
   if (rec?.recommendation) return { recommendation: rec.recommendation, alternatives: rec.alternatives, open: true, ...(rec.note ? { note: rec.note } : {}) };
   const weekend = day.getDay() === 0 || day.getDay() === 6;
-  if (!days.length && !weekend) return null;
-  // Nächster Tag mit Essen, damit am Wochenende oder in den Ferien trotzdem etwas dasteht
+  // Wochentag, an dem man nicht an der Uni ist (in den Einstellungen gewählt)
+  const away = !weekend && !isUniDay(key, prefs);
+  if (!days.length && !weekend && !away) return null;
+  // Nächster Uni-Tag mit Essen, damit am Wochenende, in den Ferien oder an freien Tagen trotzdem etwas dasteht
   let next: { date: string; title: string; line: string } | null = null;
-  for (const x of [...days].sort((a, b) => a.date.localeCompare(b.date))) {
+  for (const x of fromToday) {
     if (x.date <= key) continue;
-    const top = scoreDay(x, prefs)[0];
+    const top = recs.get(x.date)?.recommendation;
     if (top) {
       next = { date: x.date, title: top.title, line: top.line };
       break;
     }
   }
-  return { recommendation: null, alternatives: [], open: false, closed: weekend ? "weekend" : "noplan", next };
+  return { recommendation: null, alternatives: [], open: false, closed: weekend ? "weekend" : away ? "away" : "noplan", next };
 }
 
 function minutesOn(db: Db, day: Date, now: Date) {

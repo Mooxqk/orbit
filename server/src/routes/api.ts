@@ -1,4 +1,4 @@
-import { getLectureSettings, isLectureCalendar, setLectureSettings } from "../services/lectures.js";
+import { getLectureSettings, isLectureCalendar, lectureWeekdays, setLectureSettings } from "../services/lectures.js";
 import fs from "node:fs";
 import { applyRescue, rescueOptions } from "../services/rescue.js";
 import path from "node:path";
@@ -9,7 +9,7 @@ import { config } from "../config.js";
 import * as auth from "../auth.js";
 import { addDays, endOfDay, MINUTE, parseHm, parseYmd, startOfDay, startOfWeek, ymd } from "../lib/time.js";
 import { parseQuickAdd } from "../lib/quickadd.js";
-import { canteenInfo, filterDay, getMensaDays, getMensaPrefs, MensaPrefs, recommendDays, refreshMensa, scoreDay } from "../services/mensa.js";
+import { canteenInfo, filterDay, getMensaDays, getMensaPrefs, isUniDay, MensaPrefs, recommendDays, refreshMensa, scoreDay } from "../services/mensa.js";
 import { describeCode, getWeather, summarizeWeather } from "../services/weather.js";
 import * as google from "../services/google.js";
 import { addTopics, getSubject, lastExamBySubject, listExams, listSubjects, listTopics, parseTopicLines, subjectProgress, upcomingExams } from "../services/subjects.js";
@@ -234,13 +234,24 @@ export function apiRoutes(db: Db, opts: { accounts?: AccountsApi } = {}) {
     const days = open.map((d) => {
       const scored = scoreDay(d, prefs);
       const r = recs.get(d.date);
-      return { ...d, filtered: filterDay(d, prefs), recommendation: r?.recommendation ?? null, note: r?.note ?? null, favorites: scored.filter((s) => s.favorite).map((s) => s.title) };
+      return { ...d, filtered: filterDay(d, prefs), recommendation: r?.recommendation ?? null, note: r?.note ?? null, favorites: scored.filter((s) => s.favorite).map((s) => s.title), uniDay: isUniDay(d.date, prefs) };
     });
     return c.json({ canteen, canteenName: canteenInfo(canteen).name, prefs, days, fetchedAt: res.fetchedAt, error: res.error });
   });
   api.post("/mensa/refresh", async (c) => {
     const days = await refreshMensa(db);
     return c.json({ ok: true, days: days.length });
+  });
+  // Vorschlag für die Uni-Tage aus dem Uni-Kalender: zwei Wochen zurück und zwei nach vorn, ohne vorlesungsfreie Zeit
+  api.get("/mensa/uni-days", async (c) => {
+    const now = new Date();
+    try {
+      const events = await google.listEvents(db, addDays(startOfDay(now), -14), addDays(startOfDay(now), 15));
+      const days = lectureWeekdays(getLectureSettings(db), events);
+      return c.json({ suggestion: days.length ? days : null });
+    } catch {
+      return c.json({ suggestion: null });
+    }
   });
   api.put("/mensa/prefs", async (c) => {
     const p = await body(
@@ -250,10 +261,16 @@ export function apiRoutes(db: Db, opts: { accounts?: AccountsApi } = {}) {
         hiddenLines: z.array(z.string()).optional(),
         avoidTags: z.array(z.enum(["vegan", "vegetarisch", "schwein", "rind", "gefluegel", "fisch", "regional"])).optional(),
         canteen: z.string().optional(),
+        uniDays: z.array(z.number().int().min(0).max(6)).max(7).optional(),
       }),
     );
     const cur = getMensaPrefs(db);
-    const next: MensaPrefs = { favorites: p.favorites ?? cur.favorites, hiddenLines: p.hiddenLines ?? cur.hiddenLines, avoidTags: p.avoidTags ?? cur.avoidTags };
+    const next: MensaPrefs = {
+      favorites: p.favorites ?? cur.favorites,
+      hiddenLines: p.hiddenLines ?? cur.hiddenLines,
+      avoidTags: p.avoidTags ?? cur.avoidTags,
+      uniDays: p.uniDays ? [...new Set(p.uniDays)].sort() : cur.uniDays,
+    };
     db.setSetting("mensa.prefs", next);
     if (p.canteen) db.setSetting("mensa.canteen", p.canteen);
     return c.json(next);

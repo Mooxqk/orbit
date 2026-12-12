@@ -14,7 +14,7 @@ export function WeatherPage() {
   const next24 = (w?.hourly ?? []).filter((h) => new Date(h.time) >= new Date(nowKey.getTime() - 3600_000)).slice(0, 24);
   return (
     <>
-      <PageHead title="Wetter" sub={data?.location} backTo="/mehr" />
+      <PageHead title="Wetter" sub={data?.location} />
       {error && !data && <ErrorBox error={error} />}
       {!data && !error && <Spinner />}
       {data && !w && <ErrorBox error={data.error ?? "Keine Wetterdaten"} />}

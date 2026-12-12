@@ -122,6 +122,16 @@ describe("Mensa an Tagen ohne Speiseplan", () => {
     expect(m).toMatchObject({ open: false, closed: "weekend", next: { date: "2026-12-14", title: "Schweineschnitzel mit Pommes", line: "Linie 6" } });
   });
 
+  it("gibt an Tagen ohne Uni keinen Tipp und nennt den nächsten Uni-Tag", async () => {
+    const db = new Db(":memory:");
+    db.setSetting("mensa.prefs", { uniDays: [1, 3] });
+    db.setCache("mensa:adenauerring", [day("2026-12-15", [meal("Hähnchen mit Reis")]), day("2026-12-16", [meal("Rinderroulade mit Klößen")])], new Date());
+    const m = await mensaFor(db, new Date(2026, 11, 15, 9), []);
+    expect(m).toMatchObject({ open: false, closed: "away", recommendation: null, next: { date: "2026-12-16", title: "Rinderroulade mit Klößen" } });
+    const wed = await mensaFor(db, new Date(2026, 11, 16, 9), []);
+    expect(wed).toMatchObject({ open: true, recommendation: { title: "Rinderroulade mit Klößen" } });
+  });
+
   it("unterscheidet einen Werktag ohne Plan vom Wochenende", async () => {
     const db = new Db(":memory:");
     db.setCache("mensa:adenauerring", [day("2026-12-21", [meal("Curry")])], new Date());
