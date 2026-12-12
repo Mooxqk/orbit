@@ -238,6 +238,26 @@ function BriefingPrefsForm({ initial }: { initial: BriefingPrefs }) {
             <input className="input" placeholder="TT.MM." value={bday} onChange={(e) => setBday(e.target.value)} />
           </Field>
         </div>
+        <div className="hstack between" style={{ flexWrap: "nowrap" }}>
+          <span>
+            Erinnerung zum Losgehen
+            <span className="small muted" style={{ display: "block" }}>
+              Mitteilung vor der Abfahrt zur ersten Vorlesung (an Bib-Tagen zum ersten Lernblock)
+            </span>
+          </span>
+          <span className="hstack" style={{ flexWrap: "nowrap" }}>
+            {p.leaveReminderMin != null && (
+              <select className="input" style={{ width: "auto" }} value={p.leaveReminderMin} onChange={(e) => setP((x) => ({ ...x, leaveReminderMin: Number(e.target.value) }))}>
+                {[0, 5, 10, 15, 20, 30].map((m) => (
+                  <option key={m} value={m}>
+                    {m === 0 ? "pünktlich" : `${m} min vorher`}
+                  </option>
+                ))}
+              </select>
+            )}
+            <Toggle checked={p.leaveReminderMin != null} onChange={(v) => setP((x) => ({ ...x, leaveReminderMin: v ? 10 : null }))} label="Erinnerung zum Losgehen" />
+          </span>
+        </div>
         <button
           className="btn primary block"
           onClick={() => {
@@ -247,7 +267,7 @@ function BriefingPrefsForm({ initial }: { initial: BriefingPrefs }) {
               return;
             }
             const sleepHours = Math.min(12, Math.max(4, p.sleepHours || 7.5));
-            void act(() => put("/briefing/prefs", { commuteMin: Math.round(p.commuteMin), readyMin: Math.round(p.readyMin), sleepHours, birthday }), "Gespeichert");
+            void act(() => put("/briefing/prefs", { commuteMin: Math.round(p.commuteMin), readyMin: Math.round(p.readyMin), sleepHours, birthday, leaveReminderMin: p.leaveReminderMin ?? null }), "Gespeichert");
           }}
         >
           Speichern

@@ -1,4 +1,6 @@
 import { isIdle } from "./presence.js";
+import { getBriefingPrefs, leaveInfo, leaveText } from "./story.js";
+import { campusDays } from "./travel.js";
 import { Cron } from "croner";
 import type { Db } from "../db.js";
 import { config } from "../config.js";
@@ -104,6 +106,20 @@ export async function tick(db: Db, now = new Date()) {
         sendPush(db, { title: `Um ${hm(new Date(b.start_at))}: Lernblock`, body: `${b.title} (bis ${hm(new Date(b.end_at))}). Tippe, um den Timer zu starten.`, url: `/?block=${b.id}`, tag: `block-${b.id}` }),
       );
     }
+  }
+
+  // Losgehen zur Uni: kurz vor der Abfahrt eine Mitteilung (Weg aus den Briefing-Einstellungen)
+  const bp = getBriefingPrefs(db);
+  if (bp.leaveReminderMin !== null && time >= "05:00" && time < "20:00" && !isIdle(db, now) && db.getSetting<string | null>("jobs.leave.sent", null) !== today) {
+    await safe("Losgeh-Erinnerung", async () => {
+      const todayBlocks = db.all<StudyBlock>("SELECT * FROM study_blocks WHERE status = 'planned' AND start_at >= ? AND start_at < ?", startOfDay(now).toISOString(), addDays(startOfDay(now), 1).toISOString());
+      const l = leaveInfo(await eventsFor(db, now, []), todayBlocks, bp, campusDays(db).includes(now.getDay()));
+      if (!l || l.at <= now) return;
+      const notifyAt = l.leave.getTime() - bp.leaveReminderMin! * 60_000;
+      if (now.getTime() >= notifyAt && once(db, "leave.sent", today)) {
+        await sendPush(db, { title: "Gleich los zur Uni", body: leaveText(l, now), url: "/", tag: "leave" });
+      }
+    });
   }
 
   // Bib-Platz: Erinnerung zum Buchen (sobald die Tage buchbar sind) und zum Check-in

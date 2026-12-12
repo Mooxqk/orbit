@@ -391,6 +391,7 @@ export interface BriefingPrefs {
   readyMin: number;
   sleepHours: number;
   birthday: string | null;
+  leaveReminderMin?: number | null;
 }
 
 export interface PlanResult {

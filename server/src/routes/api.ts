@@ -261,6 +261,7 @@ export function apiRoutes(db: Db, opts: { accounts?: AccountsApi } = {}) {
         commuteMin: z.number().int().min(0).max(240).optional(),
         readyMin: z.number().int().min(0).max(240).optional(),
         sleepHours: z.number().min(4).max(12).optional(),
+        leaveReminderMin: z.number().int().min(0).max(120).nullable().optional(),
         birthday: z
           .string()
           .regex(/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/)

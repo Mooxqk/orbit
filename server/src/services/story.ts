@@ -3,7 +3,7 @@
 // Die Rechenteile lesen aus der Datenbank, writeStory und specialDays sind reine Funktionen (gut testbar).
 
 import type { Db } from "../db.js";
-import { DEFAULT_COMMUTE_MIN, ONLINE } from "./travel.js";
+import { DEFAULT_COMMUTE_MIN, needsTravel, ONLINE } from "./travel.js";
 import { addDays, endOfDay, formatDuration, hm, parseYmd, startOfDay, startOfWeek, ymd } from "../lib/time.js";
 import { listSubjects, listTopics, upcomingExams } from "./subjects.js";
 import { bestStreak, computeStreak, countedEnd, listEntries, totalMinutes } from "./timetracking.js";
@@ -23,9 +23,11 @@ export interface BriefingPrefs {
   sleepHours: number;
   /** Geburtstag als MM-TT, optional */
   birthday: string | null;
+  /** Mitteilung so viele Minuten vor dem Losgehen zur Uni, null = aus */
+  leaveReminderMin: number | null;
 }
 
-export const DEFAULT_BRIEFING_PREFS: BriefingPrefs = { commuteMin: DEFAULT_COMMUTE_MIN, readyMin: 45, sleepHours: 7.5, birthday: null };
+export const DEFAULT_BRIEFING_PREFS: BriefingPrefs = { commuteMin: DEFAULT_COMMUTE_MIN, readyMin: 45, sleepHours: 7.5, birthday: null, leaveReminderMin: 10 };
 
 export function getBriefingPrefs(db: Db): BriefingPrefs {
   return { ...DEFAULT_BRIEFING_PREFS, ...db.getSetting<Partial<BriefingPrefs>>("briefing.prefs", {}) };
@@ -266,6 +268,32 @@ export function wakeTip(
   wake.setSeconds(0, 0);
   const bed = new Date(wake.getTime() - prefs.sleepHours * 3_600_000);
   return { wake: hm(wake), bed: hm(bed), ...(leave ? { leave: hm(leave) } : {}), first: info, late: false };
+}
+
+/**
+ * Wann Max heute los muss: erster Termin außer Haus (mit Ort, nicht online) oder an Bib-Tagen der erste
+ * Lernblock, minus Weg. Null, wenn heute nichts außer Haus ansteht.
+ */
+export function leaveInfo(
+  events: { title: string; start: string; allDay: boolean; location?: string | null }[],
+  blocks: { title: string; start_at: string; status: string }[],
+  prefs: Pick<BriefingPrefs, "commuteMin">,
+  campus = false,
+): { leave: Date; title: string; at: Date; location: string | null } | null {
+  const items = [
+    ...events.filter((e) => needsTravel(e)).map((e) => ({ title: e.title, at: new Date(e.start), location: e.location?.trim() || null })),
+    ...(campus ? blocks.filter((b) => b.status === "planned").map((b) => ({ title: b.title, at: new Date(b.start_at), location: "Bib" })) : []),
+  ].sort((a, b) => a.at.getTime() - b.at.getTime());
+  const first = items[0];
+  if (!first) return null;
+  return { ...first, leave: new Date(first.at.getTime() - prefs.commuteMin * 60_000) };
+}
+
+/** „In 10 Minuten musst du los: „OS Vorlesung“ um 9:45 (Audimax).“ */
+export function leaveText(l: { leave: Date; title: string; at: Date; location: string | null }, now: Date): string {
+  const mins = Math.max(0, Math.round((l.leave.getTime() - now.getTime()) / 60_000));
+  const when = mins <= 1 ? "Jetzt musst du los" : `In ${mins} Minuten musst du los`;
+  return `${when}: „${l.title}“ um ${clk(l.at)}${l.location ? ` (${l.location})` : ""}.`;
 }
 
 /* ------------------------------------------------------------------ Wochenvorschau */

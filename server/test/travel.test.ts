@@ -31,3 +31,17 @@ describe("Fahrzeit zur Uni", () => {
     expect(slots.every((s) => s.end <= at("2027-02-02", 9) || s.start >= at("2027-02-02", 12))).toBe(true);
   });
 });
+
+describe("Losgehen zur Uni", () => {
+  it("nimmt den ersten Termin mit Ort und zieht den Weg ab", async () => {
+    const { leaveInfo, leaveText } = await import("../src/services/story.js");
+    const events = [ev("PSE Meeting", at("2027-01-11", 8), at("2027-01-11", 9), "Zoom"), ev("OS Vorlesung", at("2027-01-11", 9, 45), at("2027-01-11", 11, 15), "Audimax")];
+    const blocks = [{ title: "TGI: CYK", start_at: at("2027-01-11", 7, 30).toISOString(), status: "planned" }];
+    const l = leaveInfo(events, blocks, { commuteMin: 45 })!;
+    expect(l.leave).toEqual(at("2027-01-11", 9));
+    expect(leaveText(l, at("2027-01-11", 8, 50))).toBe("In 10 Minuten musst du los: „OS Vorlesung“ um 9:45 (Audimax).");
+    // Bib-Tag: der erste Lernblock ist schon an der Uni
+    expect(leaveInfo(events, blocks, { commuteMin: 45 }, true)!.leave).toEqual(at("2027-01-11", 6, 45));
+    expect(leaveInfo([ev("Zoom-Call", at("2027-01-11", 10), at("2027-01-11", 11), "Zoom")], [], { commuteMin: 45 })).toBeNull();
+  });
+});
