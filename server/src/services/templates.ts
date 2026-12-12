@@ -144,6 +144,7 @@ export const TEMPLATES: SubjectTemplate[] = [
     note: "Die Klausur Technische Informatik prüft Rechnerorganisation und Digitaltechnik (TI-1) zusammen, deshalb stehen hier auch die DT-Themen. Mit den Folien abgleichen.",
     topics: [
       ["Einführung und Leistungsbewertung (CPI, Amdahl)", 90],
+      ["MIMA und Mikroprogrammierung", 120],
       ["Befehlssatzarchitektur und Assembler", 120],
       ["Unterprogramme, Stack und Aufrufkonventionen", 90],
       ["Rechnerarithmetik: Addierer, Multiplikation, Gleitkomma (IEEE 754)", 120],
@@ -158,9 +159,12 @@ export const TEMPLATES: SubjectTemplate[] = [
       ["DT: Boolesche Algebra und Normalformen", 90],
       ["DT: Minimierung mit KV-Diagramm und Quine-McCluskey", 120],
       ["DT: Schaltnetze (Multiplexer, Decoder, Addierer)", 90],
+      ["DT: Laufzeiteffekte und Hazards in Schaltnetzen", 60],
       ["DT: Flipflops und Schaltwerke (Register, Zähler)", 120],
       ["DT: Automatenentwurf (Mealy, Moore)", 120],
       ["DT: CMOS-Technik und Schaltungsrealisierung", 90],
+      ["DT: Halbleiterspeicher (SRAM, DRAM, ROM)", 60],
+      ["DT: Programmierbare Logik (PLA, PAL, FPGA)", 60],
     ],
     cards: [
       ["Amdahlsches Gesetz", "Speedup = 1 / ((1 − p) + p/s), wenn ein Anteil p der Laufzeit um den Faktor s beschleunigt wird."],
