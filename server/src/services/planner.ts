@@ -131,6 +131,8 @@ export interface PlannerInput {
   extraDays?: string[];
   /** Lernblöcke, die schon feststehen (heute erledigt, laufend), zählen bei den Tagesgrenzen mit */
   taken?: { subjectId: number; start: Date }[];
+  /** Bisheriger Plan (offene, nicht angeheftete Blöcke): Fächer bleiben möglichst auf ihrem Platz */
+  previous?: { start: Date; subjectId: number; kind: string }[];
 }
 
 export type BlockKind = "learn" | "review" | "exam_prep";
@@ -381,6 +383,10 @@ export function planStudy(input: PlannerInput): PlanResult {
   }
 
   const queueSlots: Slot[] = [...slots];
+  // Stabil bleiben: Welches Fach stand im alten Plan zu dieser Startzeit? Dann bleibt es dort, solange es
+  // nicht zu weit vorarbeitet und kein anderes Fach dringender ist. Sonst springt der Plan jede Nacht herum.
+  const previousAt = new Map<number, number>();
+  for (const p of input.previous ?? []) if (p.kind === "learn") previousAt.set(p.start.getTime(), p.subjectId);
 
   // Gleichmäßig verteilen: pro Fach die Lerntage bis zum Ziel (eine Woche vor der Wiederholungsphase).
   // Ein Fach bekommt erst wieder einen Block, wenn sein Soll bis heute die Mitte des nächsten Blocks erreicht.
@@ -491,7 +497,10 @@ export function planStudy(input: PlannerInput): PlanResult {
       if (focusedElsewhere(sid, slot.day) && urgency <= 1) return [];
       // Gestreckt: vorgearbeitet genug, solange das Fach nicht knapp wird. Am ersten Plantag ist jedes Fach
       // dran (Soll > 0), damit häufiges Neuplanen nach verpassten Blöcken nichts immer weiter nach hinten schiebt.
-      if (rules.spread && urgency <= SPREAD_MAX_LOAD && (planned.get(sid) ?? 0) >= paceTarget(sid, slot.day)) return [];
+      const sticky = previousAt.get(slot.start.getTime()) === sid;
+      const ahead = (planned.get(sid) ?? 0) - paceTarget(sid, slot.day);
+      if (rules.spread && urgency <= SPREAD_MAX_LOAD && ahead >= (sticky ? rules.blockMinutes : 0)) return [];
+      if (sticky) urgency += 0.15;
       const today = info.bySubject.get(sid) ?? 0;
       // Abwechslung, außer ein Fach liegt in der Klausurphase im Rückstand: dann geht es vor
       if (today >= sameCap(slot.day) && !(inPhase(slot.day) && urgency > 1)) urgency -= 10;

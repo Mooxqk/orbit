@@ -9,10 +9,10 @@ import { inQuietHours, sendPush } from "./push.js";
 import { refreshMensa } from "./mensa.js";
 import { getWeather } from "./weather.js";
 import { scanIlias } from "./ilias.js";
-import { applyPlan, markMissed, NIGHTLY_AT, StudyBlock } from "./study.js";
+import { applyPlan, markMissed, NIGHTLY_AT, replanIfCalendarChanged, StudyBlock } from "./study.js";
 import { runningEntry } from "./timetracking.js";
 import { Task } from "./tasks.js";
-import { upcomingExams } from "./subjects.js";
+import { listSubjects, upcomingExams } from "./subjects.js";
 import { notionConfigured, syncNotion } from "./notion.js";
 import { buildWeekReview, reviewPushText } from "./review.js";
 import { makeBackup } from "./backup.js";
@@ -220,6 +220,42 @@ export async function tick(db: Db, now = new Date()) {
   }
 }
 
+/**
+ * Kalender alle 15 Minuten prüfen: Fällt ein Termin weg oder kommt einer dazu, plant Orbit sofort neu
+ * (statt erst nachts) und sagt Bescheid, wenn sich heute oder morgen etwas ändert.
+ */
+export async function calendarWatch(db: Db, now = new Date()) {
+  if (isIdle(db, now)) return;
+  const r = await replanIfCalendarChanged(db, now);
+  if (!r.changed || !r.result) return;
+  const text = calendarChangeText(db, r, now);
+  if (text) await sendPush(db, { title: "Lernplan angepasst", body: text, url: "/lernen/plan", tag: "plan-calendar" });
+}
+
+export function calendarChangeText(db: Db, r: { added: number; removed: number; result?: { plan: { diff: { added: { subjectId: number; start: string }[]; moved: { subjectId: number; to: { start: string } }[] } } } }, now: Date): string | null {
+  const diff = r.result?.plan.diff;
+  if (!diff) return null;
+  const soonEnd = addDays(startOfDay(now), 2).getTime();
+  const codes = new Map(listSubjects(db, true).map((s) => [s.id, s.code]));
+  const soon = [...diff.added.map((a) => ({ subjectId: a.subjectId, start: a.start })), ...diff.moved.map((m) => ({ subjectId: m.subjectId, start: m.to.start }))]
+    .filter((x) => new Date(x.start).getTime() < soonEnd && new Date(x.start) > now)
+    .sort((a, b) => a.start.localeCompare(b.start));
+  if (soon.length === 0) return null;
+  const reason =
+    r.added > 0 && r.removed > 0
+      ? "Dein Kalender hat sich geändert"
+      : r.removed > 0
+        ? r.removed === 1
+          ? "Ein Termin ist weggefallen"
+          : `${r.removed} Termine sind weggefallen`
+        : r.added === 1
+          ? "Ein neuer Termin ist dazugekommen"
+          : `${r.added} neue Termine sind dazugekommen`;
+  const day = (d: Date) => (ymd(d) === ymd(now) ? "heute" : "morgen");
+  const list = soon.slice(0, 3).map((x) => `${day(new Date(x.start))} ${hm(new Date(x.start)).replace(/^0/, "")} ${codes.get(x.subjectId) ?? ""}`.trim());
+  return `${reason}, ich habe den Lernplan angepasst. Jetzt: ${list.join(", ")}${soon.length > 3 ? " …" : ""}.`;
+}
+
 export function startJobs(db: Db) {
   if (config.disableJobs) return [];
   // Erste Sicherung gleich beim ersten Start, nicht erst in der Nacht
@@ -231,6 +267,7 @@ export function startJobs(db: Db) {
     new Cron("*/30 * * * *", opts, () => safe("Wetter", () => getWeather(db, 25))),
     new Cron("*/15 * * * *", opts, () => safe("ILIAS", () => config.iliasDir && scanIlias(db))),
     new Cron("*/10 * * * *", opts, () => safe("Notion", () => notionConfigured() && syncNotion(db))),
+    new Cron("7,22,37,52 6-21 * * *", opts, () => safe("Kalender-Abgleich", () => calendarWatch(db))),
   ];
   // Beim Start einmal Daten holen
   void safe("Start-Mensa", () => refreshMensa(db));

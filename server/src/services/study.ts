@@ -179,7 +179,8 @@ export function buildPlannerInput(db: Db, now: Date, busy: Interval[]): PlannerI
       now.toISOString(),
     )
     .map((b) => ({ subjectId: b.subject_id, start: new Date(b.start_at) }));
-  return { now, rules: getRules(db), exams: plannerExams, topics, reviews, busy: [...busy, ...fixed], taken, daysOff: getDaysOff(db, now), extraDays: getExtraDays(db, now) };
+  const previous = futurePlanned(db, now).map((b) => ({ start: new Date(b.start_at), subjectId: b.subject_id, kind: b.kind }));
+  return { now, rules: getRules(db), exams: plannerExams, topics, reviews, busy: [...busy, ...fixed], taken, previous, daysOff: getDaysOff(db, now), extraDays: getExtraDays(db, now) };
 }
 
 export interface DiffBlock {
@@ -276,12 +277,62 @@ export function setPinned(db: Db, id: number, pinned: boolean): StudyBlock | und
 }
 
 export async function previewPlan(db: Db, now = new Date()): Promise<PlanResult & { calendarError?: string; diff: PlanDiff; hasPlan: boolean }> {
-  const exams = upcomingExams(db, now);
-  const until = exams.length ? new Date(exams[exams.length - 1].starts_at) : addDays(now, 1);
+  const { busyKeys: _keys, ...rest } = await previewWithBusy(db, now);
+  return rest;
+}
+
+async function previewWithBusy(db: Db, now: Date): Promise<PlanResult & { calendarError?: string; diff: PlanDiff; hasPlan: boolean; busyKeys: string[] | null }> {
+  const until = planHorizon(db, now);
   const { busy, calendarError } = await calendarBusy(db, now, until);
   const result = planStudy(buildPlannerInput(db, now, busy));
   namePracticeBlocks(db, result.blocks);
-  return { ...result, calendarError, diff: diffPlan(futurePlanned(db, now), result.blocks), hasPlan: Boolean(db.getSetting("planner.lastApplied", null)) };
+  return {
+    ...result,
+    calendarError,
+    diff: diffPlan(futurePlanned(db, now), result.blocks),
+    hasPlan: Boolean(db.getSetting("planner.lastApplied", null)),
+    busyKeys: calendarError ? null : busyKeys(busy, now),
+  };
+}
+
+function planHorizon(db: Db, now: Date): Date {
+  const exams = upcomingExams(db, now);
+  return exams.length ? new Date(exams[exams.length - 1].starts_at) : addDays(now, 1);
+}
+
+/** Kommende Termine als „Beginn|Ende“, um Änderungen im Kalender zu bemerken */
+export function busyKeys(busy: Interval[], now: Date): string[] {
+  return [...new Set(busy.filter((b) => b.end > now).map((b) => `${b.start.toISOString()}|${b.end.toISOString()}`))].sort();
+}
+
+/** Was im Kalender seit dem letzten Plan dazugekommen oder weggefallen ist (nur noch kommende Termine). */
+export function calendarChanges(stored: string[], current: string[], now: Date): { added: string[]; removed: string[] } {
+  const future = (k: string) => new Date(k.split("|")[1]) > now;
+  const a = new Set(stored.filter(future));
+  const b = new Set(current.filter(future));
+  return { added: [...b].filter((k) => !a.has(k)), removed: [...a].filter((k) => !b.has(k)) };
+}
+
+/**
+ * Kalender geändert (Termin gelöscht, verschoben, neu)? Dann gleich neu planen statt erst nachts:
+ * Frei gewordene Zeit wird genutzt, Blöcke unter neuen Terminen rücken weg. Gibt die Änderungen zurück.
+ */
+export async function replanIfCalendarChanged(db: Db, now = new Date()): Promise<{ changed: boolean; added: number; removed: number; result?: ApplyResult }> {
+  const none = { changed: false, added: 0, removed: 0 };
+  if (!db.getSetting("planner.lastApplied", null) || !db.getSetting<boolean>("planner.autoReplan", true)) return none;
+  if (upcomingExams(db, now).length === 0) return none;
+  const { busy, calendarError } = await calendarBusy(db, now, planHorizon(db, now));
+  if (calendarError) return none;
+  const current = busyKeys(busy, now);
+  const stored = db.getSetting<string[] | null>("planner.busyKeys", null);
+  if (!stored) {
+    db.setSetting("planner.busyKeys", current);
+    return none;
+  }
+  const diff = calendarChanges(stored, current, now);
+  if (diff.added.length === 0 && diff.removed.length === 0) return none;
+  const result = await applyPlan(db, now);
+  return { changed: true, added: diff.added.length, removed: diff.removed.length, result };
 }
 
 /**
@@ -346,7 +397,8 @@ export function applyPlan(db: Db, now = new Date()): Promise<ApplyResult> {
 }
 
 async function applyPlanNow(db: Db, now: Date): Promise<ApplyResult> {
-  const plan = await previewPlan(db, now);
+  const { busyKeys: keys, ...plan } = await previewWithBusy(db, now);
+  if (keys) db.setSetting("planner.busyKeys", keys);
   const old = futurePlanned(db, now);
   const bySlot = new Map<string, StudyBlock>();
   for (const o of old) if (!bySlot.has(`${o.start_at}|${o.end_at}`)) bySlot.set(`${o.start_at}|${o.end_at}`, o);
