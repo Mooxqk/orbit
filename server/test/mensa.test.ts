@@ -118,3 +118,37 @@ describe("Genauere Lieblingsessen", async () => {
     expect(r.get("2027-01-13")?.recommendation?.title).toBe("Salami-Pizza");
   });
 });
+
+describe("Kein Nachtisch als Tipp", async () => {
+  const { recommendDays, scoreDay, DEFAULT_MENSA_PREFS } = await import("../src/services/mensa.js");
+  const m = (title: string, price: number) => ({ title, additives: [], prices: { student: price, guest: null, staff: null, pupil: null }, tags: [] });
+  const dates = ["2027-01-11", "2027-01-12", "2027-01-13", "2027-01-14", "2027-01-15"];
+  const mains = ["Hähnchenbrust mit Reis", "Rinderhacksteak mit Kartoffeln", "Seelachsfilet mit Kartoffelsalat", "Chili con Carne", "Putengeschnetzeltes mit Spätzle"];
+  const week = dates.map((date, i) => ({
+    date,
+    lines: [
+      { name: "Linie 1", meals: [m("Gemüsepfanne", 3.6)] },
+      { name: "Linie 3", meals: [m(mains[i], 4.2), m("Schokopudding", 1.2)] },
+      { name: "[kœri]werk", info: "11-14 Uhr", meals: [m("Reine Kalbsbratwurst mit [Koeri]soße", 2.6), m("[Koeri]frites", 1.5)] },
+      { name: "[pizza]werk", info: "Pizza · 11-14 Uhr", meals: [m(i === 2 ? "Pizza Salami - mit Mozzarella" : "Pizza Margherita", 5.15), m("Tiramisu", 2.4), m("Schokoladenküchlein mit Vanillesoße", 2.9)] },
+      { name: "Dessert", meals: [m("Apfelküchle mit Zimtzucker", 3.2)] },
+    ],
+  }));
+  const prefs = { ...DEFAULT_MENSA_PREFS, favorites: [...DEFAULT_MENSA_PREFS.favorites, "Salami-Pizza"] };
+
+  it("zählt Nachtisch, Beilagen und Dessert-Linien nicht als Hauptgericht", () => {
+    const titles = scoreDay(week[0], prefs).map((s) => s.title);
+    expect(titles).toContain("Pizza Margherita");
+    expect(titles).toContain("Reine Kalbsbratwurst mit [Koeri]soße");
+    for (const t of ["Tiramisu", "Schokopudding", "[Koeri]frites", "Schokoladenküchlein mit Vanillesoße", "Apfelküchle mit Zimtzucker"]) expect(titles).not.toContain(t);
+  });
+
+  it("schlägt keinen Nachtisch vor, die Salami-Pizza am Mittwoch und sonst abwechselnd", () => {
+    const r = recommendDays(week, prefs);
+    const tips = dates.map((d) => r.get(d)?.recommendation?.title ?? "");
+    expect(tips.every((t) => t && !/tiramisu|pudding|küchle|frites/i.test(t))).toBe(true);
+    expect(tips[2]).toBe("Pizza Salami - mit Mozzarella");
+    for (let i = 1; i < tips.length; i++) expect(tips[i]).not.toBe(tips[i - 1]);
+    expect(new Set(tips).size).toBeGreaterThanOrEqual(3);
+  });
+});

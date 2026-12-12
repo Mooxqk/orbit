@@ -131,11 +131,20 @@ export function parseMensaHtml(html: string): MensaDay[] {
 
 const norm = (x: string) => x.toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ");
 
+/** „Salami-Pizza“ passt auch auf „Pizza Salami“: Alle Wörter des Lieblingsessens müssen vorkommen. */
 function matchesFavorite(text: string, fav: string): boolean {
   const t = norm(text);
-  const words = SYNONYMS[fav.toLowerCase()] ?? [norm(fav)];
-  return words.some((w) => t.includes(w));
+  const syn = SYNONYMS[fav.toLowerCase().trim()];
+  if (syn) return syn.some((w) => t.includes(w));
+  const words = norm(fav).trim().split(" ").filter(Boolean);
+  return words.length > 0 && words.every((w) => t.includes(w));
 }
+
+/** Nachtisch und Süßes: steht im Speiseplan, wird aber nie als Mittagessen vorgeschlagen. */
+const SWEET =
+  /dessert|nachtisch|nachspeise|süßspeise|pudding|mousse|tiramisu|panna cotta|joghurt|jogurt|yoghurt|quarkspeise|obstsalat|kompott|grütze|sorbet|muffin|brownie|cookie|keks|donut|eisbecher|milchreis|grießbrei|griessbrei|kaiserschmarrn|dampfnudel|germknödel|waffel|(vanille|schoko|schokoladen|zitronen|mascarpone|quark|erdbeer|himbeer|kokos)creme\b|(?<!flamm|pfann|zwiebel|kartoffel|reibe|blech|gemüse|lauch|speck|fisch)kuchen\b|strudel\b|\beis\b|\bobst\b/i;
+/** Linien, die nur Nachtisch, Kuchen, Beilagen oder Vorspeisen anbieten */
+const SIDE_LINE = /dessert|nachtisch|süßes|kuchen|gebäck|beilagen?\b|vorspeisen?\b|salate\b/i;
 
 export interface ScoredMeal extends MensaMeal {
   line: string;
@@ -150,14 +159,20 @@ export function scoreDay(day: MensaDay, prefs: MensaPrefs): ScoredMeal[] {
   for (const line of day.lines) {
     if (prefs.hiddenLines.some((h) => h.toLowerCase() === line.name.toLowerCase())) continue;
     if (/spätausgabe|abendessen/i.test(line.name)) continue;
+    const lineText = `${line.name} ${line.info ?? ""}`;
+    const sideLine = SIDE_LINE.test(lineText);
+    // Beilage oder Nachtisch in derselben Linie: deutlich billiger als das Hauptgericht dort
+    const lineMax = Math.max(0, ...line.meals.map((m) => m.prices.student ?? 0));
     for (const meal of line.meals) {
       const price = meal.prices.student;
       if (price === null) continue;
-      const text = `${line.name} ${line.info ?? ""} ${meal.title} ${meal.extra ?? ""}`;
-      const matched = prefs.favorites.filter((f) => matchesFavorite(text, f));
+      const text = `${meal.title} ${meal.extra ?? ""}`;
+      if (sideLine || SWEET.test(meal.title) || price < lineMax * 0.6) continue;
+      const byTitle = prefs.favorites.filter((f) => matchesFavorite(text, f));
+      if (price < 2.2 && byTitle.length === 0) continue;
+      // Die Linie zählt nur fürs [kœri]werk: Jedes Hauptgericht dort ist Curry. Im [pizza]werk muss „Pizza“ im Titel stehen.
+      const matched = byTitle.length ? byTitle : prefs.favorites.filter((f) => f.trim().toLowerCase() === "curry" && matchesFavorite(lineText, f));
       const favorite = matched.length > 0;
-      const isMain = price >= 2.2 || favorite;
-      if (!isMain) continue;
       let score = 0;
       // Genauere Treffer zählen mehr: „Salami-Pizza“ (zwei Lieblingsbegriffe) schlägt eine einfache Pizza
       if (favorite) score += 10 + 2 * (matched.length - 1);
@@ -165,7 +180,7 @@ export function scoreDay(day: MensaDay, prefs: MensaPrefs): ScoredMeal[] {
       if (/buffet|je 100/i.test(text)) score -= 1;
       // Leicht bevorzugen: echte Hauptgerichte im mittleren Preisbereich
       if (price >= 3 && price <= 6) score += 1;
-      out.push({ ...meal, line: line.info ? `${line.name} (${line.info})` : line.name, score, favorite, isMain });
+      out.push({ ...meal, line: line.info ? `${line.name} (${line.info})` : line.name, score, favorite, isMain: true });
     }
   }
   return out.sort((a, b) => b.score - a.score || (a.prices.student ?? 99) - (b.prices.student ?? 99));
@@ -277,7 +292,8 @@ const WEEKDAY = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Fre
  * Tipps für mehrere Tage, die zusammenpassen:
  * - Ein Lieblingsessen wird an dem Tag der Woche vorgeschlagen, an dem es am besten passt (die Salami-Pizza
  *   am Mittwoch), nicht schon am Montag eine andere Pizza.
- * - Dieselbe Art Essen nicht zwei Tage hintereinander (Abwechslung).
+ * - Dieselbe Art Essen nicht zwei Tage hintereinander, und über die Woche möglichst verschieden (Abwechslung).
+ * - Nachtisch, Beilagen und Dessert-Linien sind nie der Tipp (siehe scoreDay).
  * Die Tage müssen aufsteigend sortiert sein; der erste Tag bekommt keinen Rückblick.
  */
 export function recommendDays(days: MensaDay[], prefs: MensaPrefs): Map<string, DayRecommendation> {
@@ -304,14 +320,20 @@ export function recommendDays(days: MensaDay[], prefs: MensaPrefs): Map<string, 
       const g = mealGroup(m, prefs);
       let s = m.score;
       const reserved = g ? best.get(`${wk.year}-${wk.week}:${g}`) : undefined;
-      if (reserved && reserved.date !== d.date) {
+      // Nur für einen späteren Tag aufheben, an dem es dieses Essen wirklich besser gibt (Salami-Pizza statt Margherita)
+      if (reserved && reserved.date > d.date && reserved.score > m.score) {
         s -= 12;
         if (m === d.meals[0] && reserved.date > d.date) {
           const day = WEEKDAY[new Date(`${reserved.date}T12:00:00`).getDay()];
           note = `${g![0].toUpperCase()}${g!.slice(1)} heb dir für ${day} auf: ${reserved.meal.title} (${reserved.meal.line}).`;
         }
       }
-      if (g && recent.slice(-2).includes(g)) s -= 3;
+      // Abwechslung: gestern dasselbe kostet viel, vorgestern etwas, und jedes weitere Mal in den letzten 5 Tagen ein bisschen
+      if (g) {
+        if (recent.at(-1) === g) s -= 10;
+        else if (recent.at(-2) === g) s -= 3;
+        s -= recent.slice(-5).filter((x) => x === g).length;
+      }
       return { m, s };
     });
     adjusted.sort((a, b) => b.s - a.s || (a.m.prices.student ?? 99) - (b.m.prices.student ?? 99));
