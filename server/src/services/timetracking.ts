@@ -328,6 +328,21 @@ export function computeStreak(db: Db, now = new Date()): number {
   return streak;
 }
 
+/** Längste Serie (Tage mit mindestens 15 Minuten) im letzten Jahr, die laufende eingeschlossen. */
+export function bestStreak(db: Db, now = new Date()): number {
+  const from = addDays(startOfDay(now), -365);
+  const pieces = clip(listEntries(db, from, now), from, now, now);
+  const perDay = new Map<string, number>();
+  for (const p of pieces) for (const d of splitByDay(p)) perDay.set(d.day, (perDay.get(d.day) ?? 0) + d.minutes);
+  let best = 0;
+  let run = 0;
+  for (let day = from; day <= now; day = addDays(day, 1)) {
+    if ((perDay.get(ymd(day)) ?? 0) >= 15) best = Math.max(best, ++run);
+    else if (ymd(day) !== ymd(now)) run = 0; // heute zählt erst ab 15 Minuten, unterbricht aber nichts
+  }
+  return best;
+}
+
 /** Durchschnittliche tägliche Lernzeit pro Fach in den letzten 14 Tagen (Minuten). */
 /** Ø Minuten pro Tag für ein Fach in den letzten `days` Tagen, optional ohne bestimmte Tätigkeiten (z. B. Vorlesung). */
 export function recentDailyAverage(db: Db, subjectId: number, now = new Date(), days = 14, exclude: string[] = []): number {

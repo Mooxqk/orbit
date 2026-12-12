@@ -56,20 +56,36 @@ self.addEventListener("push", (event) => {
   event.waitUntil(Promise.all(tasks));
 });
 
+// Ziel einer angetippten Mitteilung. Steht zusätzlich im Cache, weil iOS eine Seite im Hintergrund einfriert
+// und die Nachricht dann verloren geht: Orbit schaut beim Sichtbarwerden selbst nach (lib/pendingNav.ts).
+const NAV_CACHE = "orbit-nav";
+const NAV_KEY = "/__orbit-nav";
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const url = (event.notification.data as { url?: string })?.url ?? "/";
+  const raw = (event.notification.data as { url?: string })?.url ?? "/";
+  const target = new URL(raw, self.location.origin);
+  const path = target.origin === self.location.origin ? `${target.pathname}${target.search}` : "/";
   event.waitUntil(
     (async () => {
-      const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      for (const c of all) {
-        if ("focus" in c) {
-          await (c as WindowClient).focus();
-          (c as WindowClient).postMessage({ type: "navigate", url });
+      try {
+        const cache = await caches.open(NAV_CACHE);
+        await cache.put(NAV_KEY, new Response(JSON.stringify({ url: path, at: Date.now() }), { headers: { "content-type": "application/json" } }));
+      } catch {
+        // ohne Cache bleibt die Nachricht unten
+      }
+      const all = (await self.clients.matchAll({ type: "window", includeUncontrolled: true })) as WindowClient[];
+      const client = all.find((c) => new URL(c.url).origin === self.location.origin);
+      if (client) {
+        try {
+          const focused = (await client.focus()) ?? client;
+          focused.postMessage({ type: "navigate", url: path });
           return;
+        } catch {
+          // focus() klappt nicht immer (z. B. iOS ohne Nutzergeste): dann neues Fenster
         }
       }
-      await self.clients.openWindow(url);
+      await self.clients.openWindow(path);
     })(),
   );
 });

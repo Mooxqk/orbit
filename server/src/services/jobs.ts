@@ -67,13 +67,14 @@ async function safe(name: string, fn: () => Promise<unknown> | unknown) {
 
 export async function runBriefing(db: Db, kind: "morning" | "evening", now = new Date(), push = true) {
   const b = await buildBriefing(db, kind, now);
-  saveBriefing(db, b);
+  const id = saveBriefing(db, b);
   if (push) {
     const t = pushText(b);
     const badge = b.tasks.filter((x) => x.bucket === "ueberfaellig" || x.bucket === "heute").length;
-    await sendPush(db, { title: t.title, body: t.body, url: "/", tag: `briefing-${kind}`, badge }, { force: true });
+    // Tippen auf die Mitteilung öffnet genau dieses Briefing
+    await sendPush(db, { title: t.title, body: t.body, url: `/briefing/${id}`, tag: `briefing-${kind}`, badge }, { force: true });
   }
-  return b;
+  return { ...b, id };
 }
 
 /** Wird jede Minute aufgerufen. */

@@ -51,7 +51,7 @@ export function getBlock(db: Db, id: number): StudyBlock | undefined {
 
 /** Bereits geleistete Minuten je Thema (erledigte Blöcke voll, teilweise erledigte halb).
  * Blöcke über mehrere Themen werden nach ihrem geplanten Anteil aufgeteilt. */
-function doneMinutesByTopic(db: Db): Map<string, number> {
+export function doneMinutesByTopic(db: Db): Map<string, number> {
   const rows = db.all<{ subject_id: number; topic_id: number | null; status: string; parts: string | null; minutes: number }>(
     `SELECT subject_id, topic_id, status, parts, (julianday(end_at) - julianday(start_at)) * 1440 AS minutes
      FROM study_blocks WHERE kind = 'learn' AND status IN ('done', 'partial')`,

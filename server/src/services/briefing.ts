@@ -16,6 +16,24 @@ import { behindFromReport } from "./rescue.js";
 import { computeStreak, countedEnd, listEntries } from "./timetracking.js";
 import { awayInfo, type AwayInfo } from "./presence.js";
 import { listIliasFiles } from "./ilias.js";
+import {
+  examProgress,
+  getBriefingPrefs,
+  minutesOn,
+  pickFocus,
+  recapFor,
+  specialDays,
+  subjectMinutes,
+  wakeTip,
+  weekPreview,
+  writeStory,
+  type ExamProgress,
+  type Focus,
+  type Recap,
+  type Special,
+  type WakeTip,
+  type WeekPreview,
+} from "./story.js";
 
 export interface BriefingEvent {
   title: string;
@@ -76,6 +94,24 @@ export interface Briefing {
   lectureFree?: { until: string; label?: string };
   /** Persönliche Hinweise (Schirm nach dem Training, Fokuswoche, Lieblingsgericht …), wichtigste zuerst */
   hints?: Hint[];
+  /** Das Briefing als kurzer Text im Ton eines Assistenten, Satz für Satz (fehlt in älteren Briefings) */
+  story?: string[];
+  /** Hinweise, die schon im Text stehen (werden darunter nicht noch einmal gezeigt) */
+  storyHintIds?: string[];
+  /** Morgens Rückblick auf gestern, abends auf heute */
+  recap?: Recap;
+  /** Stand pro kommender Klausur */
+  progress?: ExamProgress[];
+  /** Morgens: das Wichtigste heute */
+  focus?: Focus | null;
+  /** Abends: Wecker-Tipp für morgen */
+  wake?: WakeTip | null;
+  /** Montagmorgen diese Woche, Sonntagabend die nächste */
+  week?: WeekPreview | null;
+  /** Geburtstag, Feiertag, Ferienbeginn, Countdown, Serie */
+  specials?: Special[];
+  /** Sonnenaufgang und -untergang (HH:MM) */
+  sun?: { rise: string; set: string } | null;
   warnings: string[];
 }
 
@@ -160,24 +196,6 @@ export async function mensaFor(db: Db, day: Date, warnings: string[]): Promise<B
     }
   }
   return { recommendation: null, alternatives: [], open: false, closed: weekend ? "weekend" : away ? "away" : "noplan", next };
-}
-
-function minutesOn(db: Db, day: Date, now: Date) {
-  const from = startOfDay(day);
-  const to = endOfDay(day);
-  const subjects = new Map(listSubjects(db, true).map((s) => [s.id, s.code]));
-  const per = new Map<string, number>();
-  let total = 0;
-  for (const e of listEntries(db, from, to)) {
-    const s = Math.max(new Date(e.start_at).getTime(), from.getTime());
-    const en = Math.min(countedEnd(e, now).getTime(), to.getTime());
-    const m = Math.max(0, (en - s) / 60_000);
-    if (m < 1) continue; // z. B. vergessener Timer, der heute nichts mehr zählt
-    total += m;
-    const code = e.subject_id ? (subjects.get(e.subject_id) ?? "?") : "Ohne Fach";
-    per.set(code, (per.get(code) ?? 0) + m);
-  }
-  return { total: Math.round(total), bySubject: [...per.entries()].map(([code, minutes]) => ({ code, minutes: Math.round(minutes) })).sort((a, b) => b.minutes - a.minutes) };
 }
 
 function plural(n: number, one: string, many: string) {
@@ -353,7 +371,64 @@ export async function buildBriefing(db: Db, kind: "morning" | "evening", now = n
     lectureFreeUntil: b.lectureFree?.until,
   });
   b.summary = buildSummary(b);
+  addStory(db, b, now, weatherRes.weather);
   return b;
+}
+
+/** Text im Assistenten-Ton und die Bausteine dafür (Rückblick, Fortschritt, Wecker …). */
+function addStory(db: Db, b: Briefing, now: Date, weather: Awaited<ReturnType<typeof getWeather>>["weather"]) {
+  const prefs = getBriefingPrefs(db);
+  const rules = getRules(db);
+  const today = startOfDay(now);
+  b.recap = recapFor(db, b.kind, now);
+  b.progress = examProgress(db, now, b.behind ?? [], rules.learnDoneDays);
+  if (b.kind === "morning") b.focus = pickFocus({ now, exams: b.exams, tasks: b.tasks, milestones: b.milestones ?? [], blocks: b.blocks, cards: b.cards, dayOff: b.dayOff });
+  if (b.kind === "evening" && b.tomorrow) b.wake = wakeTip(b.tomorrow.events, b.tomorrow.blocks, prefs);
+  b.week = weekPreview(db, b.kind, now);
+  const lectures = getLectureSettings(db);
+  const freeToday = lectureFreeRange(lectures, ymd(today));
+  const freeTomorrow = lectureFreeRange(lectures, ymd(addDays(today, 1)));
+  b.specials = specialDays({
+    date: b.date,
+    kind: b.kind,
+    birthday: prefs.birthday,
+    lectureFree: freeToday ?? null,
+    lectureFreeTomorrow: freeTomorrow && freeTomorrow.from === ymd(addDays(today, 1)) ? freeTomorrow : null,
+    nextExam: b.exams[0] ? { code: b.exams[0].code, daysLeft: b.exams[0].daysLeft } : null,
+    // Serie nur abends feiern, wenn heute schon zählt (morgens stünde dieselbe Zahl noch einmal)
+    streak: b.kind === "evening" && b.recap.minutes >= 15 ? b.recap.streak : 0,
+  });
+  const day = weather?.daily.find((d) => d.date === b.date);
+  b.sun = day?.sunrise && day?.sunset ? { rise: day.sunrise.slice(11, 16), set: day.sunset.slice(11, 16) } : null;
+  const examToday = upcomingExams(db, now).filter((e) => ymd(new Date(e.starts_at)) === b.date);
+  const rec = b.mensa?.recommendation;
+  const recTomorrow = b.tomorrow?.mensa?.recommendation;
+  const story = writeStory({
+    kind: b.kind,
+    date: b.date,
+    now,
+    weather: b.weather,
+    tomorrowWeather: b.tomorrow?.weather ?? null,
+    events: b.events,
+    blocks: b.blocks,
+    tomorrow: b.tomorrow ? { events: b.tomorrow.events, blocks: b.tomorrow.blocks } : undefined,
+    recap: b.recap,
+    progress: b.progress,
+    focus: b.focus,
+    wake: b.wake,
+    week: b.week,
+    specials: b.specials,
+    hints: b.hints,
+    mensa: rec ? { title: rec.title, line: rec.line, favorite: rec.favorite } : null,
+    mensaTomorrow: recTomorrow ? { title: recTomorrow.title, line: recTomorrow.line, favorite: recTomorrow.favorite } : null,
+    exams: b.exams,
+    dayOff: b.dayOff,
+    dayOffReason: b.dayOffReason,
+    missedYesterday: b.missedYesterday,
+    examMinutes: examToday.length ? subjectMinutes(db, examToday.map((e) => e.subject_id), now) : undefined,
+  });
+  b.story = story.sentences;
+  b.storyHintIds = story.hintIds;
 }
 
 /** Letzte Klausur eines Fachs liegt höchstens 3 Tage zurück: Zeit für einen kurzen Abschluss. */
@@ -376,7 +451,7 @@ export function examsDoneRecently(db: Db, now = new Date()): NonNullable<Briefin
     }));
 }
 
-export function saveBriefing(db: Db, b: Briefing) {
+export function saveBriefing(db: Db, b: Briefing): number {
   db.run(
     "INSERT INTO briefings(date, kind, payload, created_at) VALUES(?, ?, ?, ?) ON CONFLICT(date, kind) DO UPDATE SET payload = excluded.payload, created_at = excluded.created_at",
     b.date,
@@ -384,6 +459,7 @@ export function saveBriefing(db: Db, b: Briefing) {
     JSON.stringify(b),
     b.generatedAt,
   );
+  return db.get<{ id: number }>("SELECT id FROM briefings WHERE date = ? AND kind = ?", b.date, b.kind)!.id;
 }
 
 export function listBriefings(db: Db, limit = 30) {
@@ -398,8 +474,25 @@ export function getBriefingById(db: Db, id: number): Briefing | undefined {
   return r ? (JSON.parse(r.payload) as Briefing) : undefined;
 }
 
+/** Die ersten Sätze bis etwa `max` Zeichen (ganze Sätze, mindestens einer). */
+export function firstSentences(sentences: string[], max = 260): string {
+  const out: string[] = [];
+  let len = 0;
+  for (const x of sentences) {
+    if (out.length && len + x.length + 1 > max) break;
+    out.push(x);
+    len += x.length + 1;
+  }
+  return out.join(" ");
+}
+
 /** Kurzer Push-Text. */
 export function pushText(b: Briefing): { title: string; body: string } {
+  const icon = b.weather ? ` · ${Math.round(b.weather.temp)}°` : "";
+  if (b.story?.length) {
+    const title = b.kind === "evening" ? b.greeting : `${b.greeting}${icon}`;
+    return { title, body: firstSentences(b.story) };
+  }
   if (b.kind === "evening") {
     const t = b.tomorrow;
     const parts = [b.summary];
@@ -424,6 +517,7 @@ export function pushText(b: Briefing): { title: string; body: string } {
 
 /** Als Text für Siri/Kurzbefehle. */
 export function speakText(b: Briefing): string {
+  if (b.story?.length) return [`${b.greeting}.`, ...b.story].join(" ");
   const lines = [`${b.greeting}. ${b.dateLabel}.`, b.summary];
   if (b.weather) lines.push(`Wetter: ${b.weather.line}.`);
   const timed = b.events.filter((e) => !e.allDay);

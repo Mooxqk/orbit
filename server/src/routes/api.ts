@@ -18,6 +18,7 @@ import * as time from "../services/timetracking.js";
 import { widgetData } from "../services/widget.js";
 import * as study from "../services/study.js";
 import { buildBriefing, getBriefingById, listBriefings, speakText } from "../services/briefing.js";
+import { getBriefingPrefs, setBriefingPrefs } from "../services/story.js";
 import { removeSubscription, saveSubscription, sendPush, vapidKeys } from "../services/push.js";
 import { notifySettings, runBriefing } from "../services/jobs.js";
 import { iliasFilePath, listIliasFiles, markIliasRead, reassignIliasFiles, scanIlias, topicSuggestions } from "../services/ilias.js";
@@ -212,6 +213,34 @@ export function apiRoutes(db: Db, opts: { accounts?: AccountsApi } = {}) {
     return c.json({ briefing: b, running: time.runningEntry(db) ?? null });
   });
 
+  // Das Briefing zum Lesen: gespeichertes von heute (abends das Abendbriefing), sonst frisch gebaut
+  api.get("/briefing/latest", async (c) => {
+    const now = new Date();
+    const row = db.get<{ id: number; payload: string }>(
+      "SELECT id, payload FROM briefings WHERE date = ? ORDER BY CASE kind WHEN 'evening' THEN 0 ELSE 1 END LIMIT 1",
+      ymd(now),
+    );
+    if (row) return c.json({ id: row.id, briefing: JSON.parse(row.payload) });
+    const b = await buildBriefing(db, now.getHours() >= 18 ? "evening" : "morning", now);
+    return c.json({ id: null, briefing: b });
+  });
+  api.get("/briefing/prefs", (c) => c.json(getBriefingPrefs(db)));
+  api.put("/briefing/prefs", async (c) => {
+    const patch = await body(
+      c,
+      z.object({
+        commuteMin: z.number().int().min(0).max(240).optional(),
+        readyMin: z.number().int().min(0).max(240).optional(),
+        sleepHours: z.number().min(4).max(12).optional(),
+        birthday: z
+          .string()
+          .regex(/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/)
+          .nullable()
+          .optional(),
+      }),
+    );
+    return c.json(setBriefingPrefs(db, patch));
+  });
   api.get("/briefings", (c) => c.json(listBriefings(db, Number(c.req.query("limit") ?? 30))));
   api.get("/briefings/:id", (c) => {
     const b = getBriefingById(db, id(c.req.param("id")));
