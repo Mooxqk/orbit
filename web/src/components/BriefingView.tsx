@@ -20,6 +20,7 @@ import { StartCard } from "./StartCard";
 import { AwayCard } from "./AwayCard";
 import { RescueCard } from "./Rescue";
 import { ForgottenTimerCard } from "./ForgottenTimer";
+import { WeekRings } from "./WeekRings";
 import { SeatCard, shownStory, Specials, StoryTeaser, TEASER_SENTENCES } from "./Story";
 
 type Item =
@@ -444,6 +445,7 @@ export function BriefingBody({ b, live }: { b: Briefing; live: boolean }) {
           tomorrow={b.kind === "evening" && !!b.tomorrow}
         />
         <TimeCard time={b.time} />
+        {live && <WeekRings />}
         <ExamsCard exams={b.exams} milestones={b.milestones} />
         <IliasCard ilias={b.ilias} />
       </div>

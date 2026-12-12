@@ -716,7 +716,35 @@ export function apiRoutes(db: Db, opts: { accounts?: AccountsApi } = {}) {
   api.put("/plan/blocks/:id", async (c) => {
     const { status } = await body(c, z.object({ status: z.enum(["planned", "done", "partial", "missed", "skipped"]) }));
     const b = await study.updateBlockStatus(db, id(c.req.param("id")), status);
-    return b ? c.json(b) : c.json({ error: "Nicht gefunden" }, 404);
+    if (!b) return c.json({ error: "Nicht gefunden" }, 404);
+    // Alle Blöcke von heute erledigt? Dann feiert die App kurz.
+    const now = new Date();
+    const today = study.listBlocks(db, startOfDay(now), addDays(startOfDay(now), 1)).filter((x) => x.status !== "skipped");
+    const dayComplete = (status === "done" || status === "partial") && today.length > 0 && today.every((x) => x.status === "done" || x.status === "partial");
+    return c.json({ ...b, dayComplete, dayBlocks: today.length });
+  });
+
+  // Diese Woche pro Fach: erledigte und geplante Blöcke (für die Ringe auf „Heute“)
+  api.get("/plan/week", (c) => {
+    const now = new Date();
+    const monday = startOfDay(addDays(now, -((now.getDay() + 6) % 7)));
+    const blocks = study.listBlocks(db, monday, addDays(monday, 7)).filter((x) => x.status !== "skipped");
+    const subjects = new Map(listSubjects(db, true).map((s) => [s.id, s]));
+    const by = new Map<number, { subjectId: number; code: string; color: string; done: number; total: number; minutesDone: number }>();
+    for (const x of blocks) {
+      const s = subjects.get(x.subject_id);
+      if (!s) continue;
+      const cur = by.get(s.id) ?? { subjectId: s.id, code: s.code, color: s.color, done: 0, total: 0, minutesDone: 0 };
+      cur.total++;
+      const len = (new Date(x.end_at).getTime() - new Date(x.start_at).getTime()) / 60000;
+      if (x.status === "done") (cur.done += 1), (cur.minutesDone += len);
+      if (x.status === "partial") (cur.done += 0.5), (cur.minutesDone += len / 2);
+      by.set(s.id, cur);
+    }
+    const list = [...by.values()].sort((a, b) => b.total - a.total);
+    const total = list.reduce((n, x) => n + x.total, 0);
+    const done = list.reduce((n, x) => n + x.done, 0);
+    return c.json({ from: ymd(monday), subjects: list, total, done });
   });
   // Wochenplan: Block von Hand verschieben (bleibt dann beim Neuplanen liegen) oder wieder freigeben
   api.put("/plan/blocks/:id/move", async (c) => {

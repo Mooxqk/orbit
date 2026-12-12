@@ -1,4 +1,5 @@
 import { act, put, QUEUED, toast } from "./api";
+import { confetti } from "./confetti";
 
 /** „ Thema „X“ ist damit durch.“ für den Hinweis nach einem erledigten Lernblock. */
 export function finishedText(titles?: string[]): string {
@@ -7,7 +8,9 @@ export function finishedText(titles?: string[]): string {
   return ` ${titles.length} Themen sind damit durch.`;
 }
 
-type BlockResult = { finishedTopics?: string[]; replanned?: boolean };
+type BlockResult = { finishedTopics?: string[]; replanned?: boolean; dayComplete?: boolean; dayBlocks?: number };
+
+const DAY_DONE = ["Alle Lernblöcke für heute geschafft. Stark!", "Tagesziel erreicht. Feierabend hast du dir verdient.", "Alles von heute abgehakt. Läuft bei dir."];
 
 /**
  * Status eines Lernblocks setzen und Bescheid geben, was daraus folgt:
@@ -17,7 +20,10 @@ export async function markBlock(id: number, status: "done" | "partial" | "missed
   const r = await act(() => put<BlockResult>(`/plan/blocks/${id}`, { status }));
   if (r && r !== QUEUED) {
     const extra = finishedText(r.finishedTopics) + (r.replanned ? " Der Plan ist angepasst." : "");
-    toast(extra ? `${label.replace(/\.$/, "")}.${extra}` : label);
+    if (r.dayComplete && (status === "done" || status === "partial")) {
+      confetti();
+      toast(DAY_DONE[new Date().getDate() % DAY_DONE.length] + extra);
+    } else toast(extra ? `${label.replace(/\.$/, "")}.${extra}` : label);
   }
   return r;
 }

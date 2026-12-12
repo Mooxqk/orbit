@@ -436,3 +436,7 @@ a.bar-row { border-radius: 8px; }
 .row-text { all: unset; box-sizing: border-box; cursor: pointer; min-width: 0; display: block; flex: 1 1 auto; }
 .row-text:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 .why-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; background: var(--card2); border-radius: 12px; padding: 10px 12px; }
+
+/* Diese Woche: Ringe pro Fach */
+.week-rings { display: grid; grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)); gap: 6px; }
+.week-ring { display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; }
