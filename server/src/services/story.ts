@@ -25,9 +25,27 @@ export interface BriefingPrefs {
   birthday: string | null;
   /** Mitteilung so viele Minuten vor dem Losgehen zur Uni, null = aus */
   leaveReminderMin: number | null;
+  /** Mitteilung, kurz bevor es anfängt zu regnen */
+  rainAlerts: boolean;
+  /** Gute-Nacht-Erinnerung vor frühen Tagen */
+  bedReminder: boolean;
+  /** Frostwarnung am Vorabend (Abdeckung auf die Scheibe) */
+  frostEvening: boolean;
+  /** Minuten zum Scheibenkratzen bei Frost, 0 = keine (Max hat eine Abdeckung) */
+  frostScrapeMin: number;
 }
 
-export const DEFAULT_BRIEFING_PREFS: BriefingPrefs = { commuteMin: DEFAULT_COMMUTE_MIN, readyMin: 45, sleepHours: 7.5, birthday: null, leaveReminderMin: 10 };
+export const DEFAULT_BRIEFING_PREFS: BriefingPrefs = {
+  commuteMin: DEFAULT_COMMUTE_MIN,
+  readyMin: 45,
+  sleepHours: 7.5,
+  birthday: null,
+  leaveReminderMin: 10,
+  rainAlerts: true,
+  bedReminder: true,
+  frostEvening: true,
+  frostScrapeMin: 0,
+};
 
 export function getBriefingPrefs(db: Db): BriefingPrefs {
   return { ...DEFAULT_BRIEFING_PREFS, ...db.getSetting<Partial<BriefingPrefs>>("briefing.prefs", {}) };
@@ -233,6 +251,14 @@ export function pickFocus(f: FocusInput): Focus | null {
 
 /* ------------------------------------------------------------------ Wecker-Tipp */
 
+const deg = (t: number) => `${t < 0 ? "−" : ""}${Math.abs(t)} °C`;
+
+/** Frost über Nacht: Abdeckung auf die Scheibe, ggf. eingerechnete Kratzzeit. */
+export function frostSentence(t: number, scrapeMin?: number): string {
+  const head = t <= 0 ? `Heute Nacht gibt es Frost (bis ${deg(t)}), leg die Abdeckung auf die Scheibe.` : `Heute Nacht wird es knapp (${deg(t)}), die Scheibe kann trotzdem zufrieren. Leg sicherheitshalber die Abdeckung drauf.`;
+  return scrapeMin ? `${head} ${scrapeMin} Minuten zum Kratzen sind eingerechnet.` : head;
+}
+
 export interface WakeTip {
   /** Wecker (HH:MM), fehlt, wenn es erst mittags losgeht */
   wake?: string;
@@ -243,6 +269,10 @@ export interface WakeTip {
   first: { title: string; at: string; out: boolean };
   /** erst ab 11 Uhr: ausschlafen */
   late: boolean;
+  /** Kälteste Stunde der Nacht bis zur Abfahrt (°C), wenn die Scheibe zufrieren kann */
+  frost?: number;
+  /** eingerechnete Minuten zum Scheibenkratzen */
+  scrapeMin?: number;
 }
 
 
@@ -252,6 +282,8 @@ export function wakeTip(
   prefs: BriefingPrefs,
   /** Bib-Tag: Lernblöcke liegen an der Uni, also braucht auch der erste Block den Weg */
   campus = false,
+  /** Frost in der Nacht (°C): Abdeckung drauf, ggf. Zeit zum Scheibenkratzen (prefs.frostScrapeMin) */
+  frost: number | null = null,
 ): WakeTip | null {
   const items = [
     ...events.filter((e) => !e.allDay).map((e) => ({ title: e.title, at: new Date(e.start), out: !ONLINE.test(`${e.location ?? ""} ${e.title}`) })),
@@ -261,13 +293,14 @@ export function wakeTip(
   if (!first) return null;
   const info = { title: first.title, at: first.at.toISOString(), out: first.out };
   if (first.at.getHours() >= 11) return { first: info, late: true };
-  const leave = first.out ? new Date(first.at.getTime() - prefs.commuteMin * 60_000) : null;
+  const scrape = frost !== null ? (prefs.frostScrapeMin ?? 0) : 0;
+  const leave = first.out ? new Date(first.at.getTime() - (prefs.commuteMin + scrape) * 60_000) : null;
   const wakeRaw = new Date((leave ?? first.at).getTime() - prefs.readyMin * 60_000);
   // auf 5 Minuten abrunden: 6:47 → 6:45
   const wake = new Date(wakeRaw.getTime() - (wakeRaw.getMinutes() % 5) * 60_000);
   wake.setSeconds(0, 0);
   const bed = new Date(wake.getTime() - prefs.sleepHours * 3_600_000);
-  return { wake: hm(wake), bed: hm(bed), ...(leave ? { leave: hm(leave) } : {}), first: info, late: false };
+  return { wake: hm(wake), bed: hm(bed), ...(leave ? { leave: hm(leave) } : {}), ...(leave && frost !== null ? { frost, ...(scrape ? { scrapeMin: scrape } : {}) } : {}), first: info, late: false };
 }
 
 /**
@@ -279,6 +312,7 @@ export function leaveInfo(
   blocks: { title: string; start_at: string; status: string }[],
   prefs: Pick<BriefingPrefs, "commuteMin">,
   campus = false,
+  extraMin = 0,
 ): { leave: Date; title: string; at: Date; location: string | null } | null {
   const items = [
     ...events.filter((e) => needsTravel(e)).map((e) => ({ title: e.title, at: new Date(e.start), location: e.location?.trim() || null })),
@@ -286,7 +320,7 @@ export function leaveInfo(
   ].sort((a, b) => a.at.getTime() - b.at.getTime());
   const first = items[0];
   if (!first) return null;
-  return { ...first, leave: new Date(first.at.getTime() - prefs.commuteMin * 60_000) };
+  return { ...first, leave: new Date(first.at.getTime() - (prefs.commuteMin + extraMin) * 60_000) };
 }
 
 /** „In 10 Minuten musst du los: „OS Vorlesung“ um 9:45 (Audimax).“ */
@@ -622,6 +656,7 @@ export function writeStory(i: StoryInput): { sentences: string[]; hintIds: strin
     const early = Number(w.wake.slice(0, 2)) < 7;
     out.push(
       `Morgen geht's um ${clk(new Date(w.first.at))} mit ${quote(w.first.title)} los. Stell dir den Wecker auf ${nz(w.wake)}${w.leave ? `, los musst du um ${nz(w.leave)}` : ""}.` +
+        (w.frost !== undefined ? ` ${frostSentence(w.frost, w.scrapeMin)}` : "") +
         (early && w.bed ? ` Für genug Schlaf heißt das: um ${nz(w.bed)} ins Bett.` : ""),
     );
   } else if (i.tomorrow && !i.tomorrow.events.some((e) => !e.allDay) && !i.tomorrow.blocks.some((b) => b.status === "planned")) {

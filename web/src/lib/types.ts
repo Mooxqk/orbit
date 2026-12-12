@@ -392,6 +392,10 @@ export interface BriefingPrefs {
   sleepHours: number;
   birthday: string | null;
   leaveReminderMin?: number | null;
+  rainAlerts?: boolean;
+  bedReminder?: boolean;
+  frostEvening?: boolean;
+  frostScrapeMin?: number;
 }
 
 export interface PlanResult {

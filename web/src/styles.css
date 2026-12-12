@@ -440,3 +440,26 @@ a.bar-row { border-radius: 8px; }
 /* Diese Woche: Ringe pro Fach */
 .week-rings { display: grid; grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)); gap: 6px; }
 .week-ring { display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; }
+
+/* Alltag: Gewohnheiten und Countdowns */
+.habit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+.habit { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 12px; min-height: 58px; border-radius: 14px; background: var(--card2); border: 2px solid transparent; color: var(--text); text-align: left; cursor: pointer; font: inherit; transition: border-color .15s; }
+.habit.on { border-color: var(--good); }
+.habit-emoji { font-size: 22px; line-height: 1; flex: none; }
+.habit-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.habit-text b, .countdown-text b { font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.habit .check { pointer-events: none; }
+.habit .check::after { content: none; }
+.countdown-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+.countdown { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 14px; background: var(--card2); color: var(--text); text-decoration: none; }
+.countdown-days { min-width: 42px; height: 42px; padding: 0 6px; border-radius: 11px; background: var(--card3); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 18px; font-variant-numeric: tabular-nums; flex: none; }
+.countdown.soon .countdown-days { background: var(--accent); color: var(--accent-ink); }
+.countdown-text { display: flex; flex-direction: column; min-width: 0; }
+.habit-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.habit-row:last-child { border-bottom: none; }
+.habit-row .grow { flex: 1; min-width: 0; }
+.last7 { display: flex; gap: 5px; margin-top: 6px; }
+.last7-day { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 18px; }
+.last7-dot { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--text3); }
+.last7-dot.on { background: var(--good); border-color: var(--good); }
+.field-row.ev-form { grid-template-columns: 64px minmax(0, 1.4fr) minmax(0, 1fr); }

@@ -5,7 +5,7 @@ import { config } from "../config.js";
 import { addDays, daysBetween, endOfDay, formatDuration, germanDate, hm, startOfDay, ymd } from "../lib/time.js";
 import * as google from "./google.js";
 import { getMensaDays, getMensaPrefs, isUniDay, recommendDays, ScoredMeal } from "./mensa.js";
-import { getWeather, summarizeWeather, WeatherSummary } from "./weather.js";
+import { frostNight, getWeather, summarizeWeather, WeatherSummary } from "./weather.js";
 import { bucketOf, dueSoon, listTasks } from "./tasks.js";
 import { cardSummary } from "./cards.js";
 import { lastExamBySubject, listExams, listSubjects, upcomingExams } from "./subjects.js";
@@ -18,6 +18,7 @@ import { awayInfo, type AwayInfo } from "./presence.js";
 import { listIliasFiles } from "./ilias.js";
 import { getLibraryPrefs, seatDays, toBookToday, type SeatDay } from "./library.js";
 import { campusDays } from "./travel.js";
+import { countdownSpecials } from "./countdowns.js";
 import {
   examProgress,
   getBriefingPrefs,
@@ -389,7 +390,18 @@ async function addStory(db: Db, b: Briefing, now: Date, weather: Awaited<ReturnT
   b.recap = recapFor(db, b.kind, now);
   b.progress = examProgress(db, now, b.behind ?? [], rules.learnDoneDays);
   if (b.kind === "morning") b.focus = pickFocus({ now, exams: b.exams, tasks: b.tasks, milestones: b.milestones ?? [], blocks: b.blocks, cards: b.cards, dayOff: b.dayOff });
-  if (b.kind === "evening" && b.tomorrow) b.wake = wakeTip(b.tomorrow.events, b.tomorrow.blocks, prefs, campusDays(db).includes(addDays(today, 1).getDay()));
+  if (b.kind === "evening" && b.tomorrow) {
+    const campus = campusDays(db).includes(addDays(today, 1).getDay());
+    b.wake = wakeTip(b.tomorrow.events, b.tomorrow.blocks, prefs, campus);
+    // Frost in der Nacht vor der Abfahrt: Abdeckung auf die Scheibe (und ggf. Zeit zum Kratzen)
+    if (b.wake?.leave && weather) {
+      const [hh, mm] = b.wake.leave.split(":").map(Number);
+      const at = addDays(today, 1);
+      at.setHours(hh, mm, 0, 0);
+      const frost = frostNight(weather, at);
+      if (frost !== null) b.wake = wakeTip(b.tomorrow.events, b.tomorrow.blocks, prefs, campus, frost);
+    }
+  }
   b.week = weekPreview(db, b.kind, now);
   const lectures = getLectureSettings(db);
   const freeToday = lectureFreeRange(lectures, ymd(today));
@@ -404,6 +416,8 @@ async function addStory(db: Db, b: Briefing, now: Date, weather: Awaited<ReturnT
     // Serie nur abends feiern, wenn heute schon zählt (morgens stünde dieselbe Zahl noch einmal)
     streak: b.kind === "evening" && b.recap.minutes >= 15 ? b.recap.streak : 0,
   });
+  // Eigene Countdowns (Urlaub, Konzert …) an runden Tagen, nur morgens
+  if (b.kind === "morning") b.specials = [...b.specials, ...countdownSpecials(db, now)].slice(0, 3);
   const day = weather?.daily.find((d) => d.date === b.date);
   b.sun = day?.sunrise && day?.sunset ? { rise: day.sunrise.slice(11, 16), set: day.sunset.slice(11, 16) } : null;
   if (getLibraryPrefs(db).enabled) {

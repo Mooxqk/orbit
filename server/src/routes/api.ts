@@ -19,6 +19,8 @@ import { widgetData } from "../services/widget.js";
 import * as study from "../services/study.js";
 import { buildBriefing, eventsFor, getBriefingById, listBriefings, speakText } from "../services/briefing.js";
 import { blockReport, explainBlock } from "../services/why.js";
+import { addCountdown, deleteCountdown, listCountdowns } from "../services/countdowns.js";
+import { addHabit, deleteHabit, listHabits, setHabitDone } from "../services/habits.js";
 import { getBriefingPrefs, setBriefingPrefs } from "../services/story.js";
 import { getLibraryPrefs, seatDays, setBooked, setLibraryPrefs } from "../services/library.js";
 import { removeSubscription, saveSubscription, sendPush, vapidKeys } from "../services/push.js";
@@ -262,6 +264,10 @@ export function apiRoutes(db: Db, opts: { accounts?: AccountsApi } = {}) {
         readyMin: z.number().int().min(0).max(240).optional(),
         sleepHours: z.number().min(4).max(12).optional(),
         leaveReminderMin: z.number().int().min(0).max(120).nullable().optional(),
+        rainAlerts: z.boolean().optional(),
+        bedReminder: z.boolean().optional(),
+        frostEvening: z.boolean().optional(),
+        frostScrapeMin: z.number().int().min(0).max(30).optional(),
         birthday: z
           .string()
           .regex(/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/)
@@ -723,6 +729,27 @@ export function apiRoutes(db: Db, opts: { accounts?: AccountsApi } = {}) {
     const today = study.listBlocks(db, startOfDay(now), addDays(startOfDay(now), 1)).filter((x) => x.status !== "skipped");
     const dayComplete = (status === "done" || status === "partial") && today.length > 0 && today.every((x) => x.status === "done" || x.status === "partial");
     return c.json({ ...b, dayComplete, dayBlocks: today.length });
+  });
+
+  // Eigene Countdowns
+  api.get("/countdowns", (c) => c.json(listCountdowns(db)));
+  api.post("/countdowns", async (c) => {
+    const b = await body(c, z.object({ title: z.string().trim().min(1).max(60), date: ymdSchema, emoji: z.string().max(8).nullable().optional() }));
+    return c.json(addCountdown(db, b));
+  });
+  api.delete("/countdowns/:id", (c) => c.json({ ok: deleteCountdown(db, c.req.param("id")) }));
+
+  // Gewohnheiten
+  api.get("/habits", (c) => c.json(listHabits(db)));
+  api.post("/habits", async (c) => {
+    const b = await body(c, z.object({ title: z.string().trim().min(1).max(40), emoji: z.string().max(8).nullable().optional(), perWeek: z.number().int().min(1).max(7) }));
+    return c.json(addHabit(db, b));
+  });
+  api.delete("/habits/:id", (c) => c.json({ ok: deleteHabit(db, c.req.param("id")) }));
+  api.put("/habits/:id/done", async (c) => {
+    const b = await body(c, z.object({ done: z.boolean(), date: ymdSchema.optional() }));
+    const h = setHabitDone(db, c.req.param("id"), b.date ?? ymd(new Date()), b.done);
+    return h ? c.json(h) : c.json({ error: "Nicht gefunden" }, 404);
   });
 
   // Diese Woche pro Fach: erledigte und geplante Blöcke (für die Ringe auf „Heute“)

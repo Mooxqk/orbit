@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { BriefingPrefs, NotifySettings, Settings } from "../../lib/types";
 import { act, errorText, post, put, toast } from "../../lib/api";
 import { useApi } from "../../lib/useApi";
@@ -191,6 +191,22 @@ function NotifyForm({ initial, quiet }: { initial: NotifySettings; quiet: Settin
   );
 }
 
+function PrefRow({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
+  return (
+    <div className="hstack between" style={{ flexWrap: "nowrap" }}>
+      <span>
+        {title}
+        <span className="small muted" style={{ display: "block" }}>
+          {hint}
+        </span>
+      </span>
+      <span className="hstack" style={{ flexWrap: "nowrap" }}>
+        {children}
+      </span>
+    </div>
+  );
+}
+
 /** Persönliches fürs Briefing: Wecker-Tipp (Weg, Fertigmachen, Schlaf) und Geburtstag */
 function BriefingPrefsCard() {
   const { data } = useApi<BriefingPrefs>("/briefing/prefs");
@@ -238,26 +254,38 @@ function BriefingPrefsForm({ initial }: { initial: BriefingPrefs }) {
             <input className="input" placeholder="TT.MM." value={bday} onChange={(e) => setBday(e.target.value)} />
           </Field>
         </div>
-        <div className="hstack between" style={{ flexWrap: "nowrap" }}>
-          <span>
-            Erinnerung zum Losgehen
-            <span className="small muted" style={{ display: "block" }}>
-              Mitteilung vor der Abfahrt zur ersten Vorlesung (an Bib-Tagen zum ersten Lernblock)
-            </span>
-          </span>
-          <span className="hstack" style={{ flexWrap: "nowrap" }}>
-            {p.leaveReminderMin != null && (
-              <select className="input" style={{ width: "auto" }} value={p.leaveReminderMin} onChange={(e) => setP((x) => ({ ...x, leaveReminderMin: Number(e.target.value) }))}>
-                {[0, 5, 10, 15, 20, 30].map((m) => (
-                  <option key={m} value={m}>
-                    {m === 0 ? "pünktlich" : `${m} min vorher`}
-                  </option>
-                ))}
-              </select>
-            )}
-            <Toggle checked={p.leaveReminderMin != null} onChange={(v) => setP((x) => ({ ...x, leaveReminderMin: v ? 10 : null }))} label="Erinnerung zum Losgehen" />
-          </span>
-        </div>
+        <PrefRow title="Erinnerung zum Losgehen" hint="Mitteilung vor der Abfahrt zur ersten Vorlesung (an Bib-Tagen zum ersten Lernblock)">
+          <Toggle checked={p.leaveReminderMin != null} onChange={(v) => setP((x) => ({ ...x, leaveReminderMin: v ? 10 : null }))} label="Erinnerung zum Losgehen" />
+        </PrefRow>
+        {p.leaveReminderMin != null && (
+          <PrefRow title="Wie früh" hint="vor der Abfahrt">
+            <select className="input" style={{ width: "auto" }} value={p.leaveReminderMin} onChange={(e) => setP((x) => ({ ...x, leaveReminderMin: Number(e.target.value) }))} aria-label="Wie früh vor der Abfahrt">
+              {[0, 5, 10, 15, 20, 30].map((m) => (
+                <option key={m} value={m}>
+                  {m === 0 ? "pünktlich" : `${m} min vorher`}
+                </option>
+              ))}
+            </select>
+          </PrefRow>
+        )}
+        <PrefRow title="Regenwarnung" hint="Mitteilung, kurz bevor es anfängt zu regnen (7 bis 21 Uhr, höchstens alle 3 Stunden)">
+          <Toggle checked={p.rainAlerts !== false} onChange={(v) => setP((x) => ({ ...x, rainAlerts: v }))} label="Regenwarnung" />
+        </PrefRow>
+        <PrefRow title="Frostwarnung am Vorabend" hint="Um 20 Uhr, wenn es nachts friert und du morgen vormittags losmusst: Abdeckung auf die Scheibe">
+          <Toggle checked={p.frostEvening !== false} onChange={(v) => setP((x) => ({ ...x, frostEvening: v }))} label="Frostwarnung am Vorabend" />
+        </PrefRow>
+        <PrefRow title="Zeit zum Scheibenkratzen" hint="Bei Frost so viel früher los (Wecker und Losgeh-Erinnerung)">
+          <select className="input" style={{ width: "auto" }} value={p.frostScrapeMin ?? 0} onChange={(e) => setP((x) => ({ ...x, frostScrapeMin: Number(e.target.value) }))} aria-label="Zeit zum Scheibenkratzen">
+            {[0, 5, 10, 15].map((m) => (
+              <option key={m} value={m}>
+                {m === 0 ? "keine" : `${m} min`}
+              </option>
+            ))}
+          </select>
+        </PrefRow>
+        <PrefRow title="Gute-Nacht-Erinnerung" hint="Vor frühen Tagen 30 Minuten vor der Schlafenszeit, damit du auf deinen Schlaf kommst">
+          <Toggle checked={p.bedReminder !== false} onChange={(v) => setP((x) => ({ ...x, bedReminder: v }))} label="Gute-Nacht-Erinnerung" />
+        </PrefRow>
         <button
           className="btn primary block"
           onClick={() => {
@@ -267,7 +295,7 @@ function BriefingPrefsForm({ initial }: { initial: BriefingPrefs }) {
               return;
             }
             const sleepHours = Math.min(12, Math.max(4, p.sleepHours || 7.5));
-            void act(() => put("/briefing/prefs", { commuteMin: Math.round(p.commuteMin), readyMin: Math.round(p.readyMin), sleepHours, birthday, leaveReminderMin: p.leaveReminderMin ?? null }), "Gespeichert");
+            void act(() => put("/briefing/prefs", { commuteMin: Math.round(p.commuteMin), readyMin: Math.round(p.readyMin), sleepHours, birthday, leaveReminderMin: p.leaveReminderMin ?? null, rainAlerts: p.rainAlerts !== false, bedReminder: p.bedReminder !== false, frostEvening: p.frostEvening !== false, frostScrapeMin: p.frostScrapeMin ?? 0 }), "Gespeichert");
           }}
         >
           Speichern

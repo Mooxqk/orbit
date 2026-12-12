@@ -1,5 +1,6 @@
 import { isIdle } from "./presence.js";
-import { getBriefingPrefs, leaveInfo, leaveText } from "./story.js";
+import { frostSentence, getBriefingPrefs, leaveInfo, leaveText, wakeTip } from "./story.js";
+import { frostAt, frostNight, getWeather, rainSoon, rainSoonText } from "./weather.js";
 import { campusDays } from "./travel.js";
 import { Cron } from "croner";
 import type { Db } from "../db.js";
@@ -9,7 +10,6 @@ import { buildBriefing, eventsFor, pushText, saveBriefing } from "./briefing.js"
 import { lunchWindow, rainHints } from "./hints.js";
 import { inQuietHours, sendPush } from "./push.js";
 import { refreshMensa } from "./mensa.js";
-import { getWeather } from "./weather.js";
 import { scanIlias } from "./ilias.js";
 import { applyPlan, markMissed, NIGHTLY_AT, replanIfCalendarChanged, StudyBlock } from "./study.js";
 import { runningEntry } from "./timetracking.js";
@@ -80,6 +80,9 @@ export async function runBriefing(db: Db, kind: "morning" | "evening", now = new
   return { ...b, id };
 }
 
+/** Frostwarnung am Vorabend ab dieser Uhrzeit */
+export const FROST_EVENING_AT = "20:00";
+
 /** Wird jede Minute aufgerufen. */
 export async function tick(db: Db, now = new Date()) {
   const s = notifySettings(db);
@@ -108,17 +111,81 @@ export async function tick(db: Db, now = new Date()) {
     }
   }
 
-  // Losgehen zur Uni: kurz vor der Abfahrt eine Mitteilung (Weg aus den Briefing-Einstellungen)
+  // Losgehen zur Uni: kurz vor der Abfahrt eine Mitteilung (Weg aus den Briefing-Einstellungen), bei Frost ggf. mit Kratzzeit
   const bp = getBriefingPrefs(db);
-  if (bp.leaveReminderMin !== null && time >= "05:00" && time < "20:00" && !isIdle(db, now) && db.getSetting<string | null>("jobs.leave.sent", null) !== today) {
+  const awake = !isIdle(db, now);
+  if (bp.leaveReminderMin !== null && time >= "05:00" && time < "20:00" && awake && db.getSetting<string | null>("jobs.leave.sent", null) !== today) {
     await safe("Losgeh-Erinnerung", async () => {
       const todayBlocks = db.all<StudyBlock>("SELECT * FROM study_blocks WHERE status = 'planned' AND start_at >= ? AND start_at < ?", startOfDay(now).toISOString(), addDays(startOfDay(now), 1).toISOString());
-      const l = leaveInfo(await eventsFor(db, now, []), todayBlocks, bp, campusDays(db).includes(now.getDay()));
+      const events = await eventsFor(db, now, []);
+      const campus = campusDays(db).includes(now.getDay());
+      let l = leaveInfo(events, todayBlocks, bp, campus);
       if (!l || l.at <= now) return;
+      const { weather } = await getWeather(db);
+      const frost = weather ? frostAt(weather, l.leave) : null;
+      const scrape = frost !== null ? bp.frostScrapeMin : 0;
+      if (scrape) l = leaveInfo(events, todayBlocks, bp, campus, scrape)!;
       const notifyAt = l.leave.getTime() - bp.leaveReminderMin! * 60_000;
       if (now.getTime() >= notifyAt && once(db, "leave.sent", today)) {
-        await sendPush(db, { title: "Gleich los zur Uni", body: leaveText(l, now), url: "/", tag: "leave" });
+        const deg = frost !== null ? `${frost < 0 ? "−" : ""}${Math.abs(frost)} °C` : "";
+        const extra = frost === null ? "" : scrape ? ` Es hat ${deg}, plan Zeit zum Scheibenkratzen ein.` : ` Es hat ${deg}, auf der Straße kann es glatt sein.`;
+        await sendPush(db, { title: scrape ? "Gleich los, Scheiben kratzen" : "Gleich los zur Uni", body: leaveText(l, now) + extra, url: "/", tag: "leave" });
       }
+    });
+  }
+
+  // Regenwarnung: es ist trocken, in 10 bis 45 Minuten regnet es. Nur tagsüber, höchstens alle 3 Stunden
+  if (bp.rainAlerts && time >= "07:00" && time < "21:00" && awake) {
+    await safe("Regenwarnung", async () => {
+      const last = db.getSetting<string | null>("jobs.rain.last", null);
+      if (last && now.getTime() - new Date(last).getTime() < 3 * 3_600_000) return;
+      const { weather } = await getWeather(db);
+      const r = weather ? rainSoon(weather, now) : null;
+      if (!r) return;
+      db.setSetting("jobs.rain.last", now.toISOString());
+      await sendPush(db, { title: r.heavy ? "Gleich gibt's Starkregen" : "Gleich regnet es", body: rainSoonText(r, now), url: "/mehr/wetter", tag: "rain" });
+    });
+  }
+
+  // Gute Nacht: wenn es morgen früh losgeht, 30 Minuten vor der Schlafenszeit eine Erinnerung
+  if (bp.bedReminder && time >= "20:00" && awake && db.getSetting<string | null>("jobs.bed.sent", null) !== today) {
+    await safe("Gute-Nacht-Erinnerung", async () => {
+      const tomorrow = addDays(startOfDay(now), 1);
+      const blocks = db.all<StudyBlock>("SELECT * FROM study_blocks WHERE status = 'planned' AND start_at >= ? AND start_at < ?", tomorrow.toISOString(), addDays(tomorrow, 1).toISOString());
+      const w = wakeTip(await eventsFor(db, tomorrow, []), blocks, bp, campusDays(db).includes(tomorrow.getDay()));
+      if (!w?.wake || !w.bed || Number(w.wake.slice(0, 2)) >= 8) return;
+      // Schlafenszeit vor Mitternacht liegt heute, danach morgen
+      const [bh, bm] = w.bed.split(":").map(Number);
+      const bed = new Date(bh >= 12 ? startOfDay(now) : tomorrow);
+      bed.setHours(bh, bm, 0, 0);
+      if (now.getTime() >= bed.getTime() - 30 * 60_000 && once(db, "bed.sent", today)) {
+        const first = w.first.title;
+        await sendPush(db, {
+          title: "Zeit, runterzufahren",
+          body: `Morgen klingelt der Wecker um ${w.wake.replace(/^0/, "")} („${first}“). Wenn du um ${w.bed.replace(/^0/, "")} schläfst, kommst du auf ${String(bp.sleepHours).replace(".", ",")} h Schlaf. Gute Nacht!`,
+          url: "/briefing",
+          tag: "bed",
+        });
+      }
+    });
+  }
+
+  // Frost heute Nacht: am Vorabend daran erinnern, die Abdeckung auf die Scheibe zu legen (nur wenn es morgen vormittags losgeht)
+  if (bp.frostEvening && time >= FROST_EVENING_AT && time < "23:00" && awake && db.getSetting<string | null>("jobs.frost.sent", null) !== today) {
+    await safe("Frostwarnung", async () => {
+      const tomorrow = addDays(startOfDay(now), 1);
+      const blocks = db.all<StudyBlock>("SELECT * FROM study_blocks WHERE status = 'planned' AND start_at >= ? AND start_at < ?", tomorrow.toISOString(), addDays(tomorrow, 1).toISOString());
+      const l = leaveInfo(await eventsFor(db, tomorrow, []), blocks, bp, campusDays(db).includes(tomorrow.getDay()));
+      if (!l || l.leave.getHours() >= 12) return;
+      const { weather } = await getWeather(db);
+      const t = weather ? frostNight(weather, l.leave) : null;
+      if (t === null || !once(db, "frost.sent", today)) return;
+      await sendPush(db, {
+        title: t <= 0 ? "Frost heute Nacht" : "Heute Nacht wird's knapp",
+        body: `${frostSentence(t)} Morgen geht's um ${hm(l.leave).replace(/^0/, "")} los („${l.title}“).`,
+        url: "/briefing",
+        tag: "frost",
+      });
     });
   }
 

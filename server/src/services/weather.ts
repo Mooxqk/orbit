@@ -25,11 +25,14 @@ export interface Weather {
   current: { time: string; temp: number; code: number; precip: number; wind: number; isDay: boolean };
   hourly: WeatherHour[];
   daily: WeatherDay[];
+  /** Niederschlag in 15-Minuten-Schritten (mm), für die Regenwarnung; fehlt bei alten Ständen */
+  quarter?: { time: string; precip: number }[];
 }
 
 interface OpenMeteoResponse {
   current: { time: string; temperature_2m: number; weather_code: number; precipitation: number; wind_speed_10m: number; is_day: number };
   hourly: { time: string[]; temperature_2m: number[]; precipitation_probability: number[]; precipitation: number[]; weather_code: number[] };
+  minutely_15?: { time: string[]; precipitation: number[] };
   daily: {
     time: string[];
     temperature_2m_max: number[];
@@ -59,6 +62,7 @@ export function parseOpenMeteo(j: OpenMeteoResponse): Weather {
       precip: j.hourly.precipitation[i] ?? 0,
       code: j.hourly.weather_code[i],
     })),
+    ...(j.minutely_15 ? { quarter: j.minutely_15.time.map((t, i) => ({ time: t, precip: j.minutely_15!.precipitation[i] ?? 0 })) } : {}),
     daily: j.daily.time.map((t, i) => ({
       date: t,
       max: j.daily.temperature_2m_max[i],
@@ -78,6 +82,8 @@ export function weatherUrl(lat = config.location.lat, lon = config.location.lon)
     longitude: String(lon),
     current: "temperature_2m,weather_code,precipitation,wind_speed_10m,is_day",
     hourly: "temperature_2m,precipitation_probability,precipitation,weather_code",
+    minutely_15: "precipitation",
+    forecast_minutely_15: "24",
     daily: "temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,weather_code,sunrise,sunset",
     timezone: config.timezone,
     forecast_days: "3",
@@ -172,4 +178,63 @@ export function summarizeWeather(w: Weather, date: string, fromHour?: number): W
   if (day.max >= 30) advice.push("Hitze: genug trinken.");
   const current = w.current.time.startsWith(date) ? w.current.temp : day.max;
   return { line: parts.join(", "), advice, icon: desc.icon, temp: current, max: day.max, min: day.min, rain };
+}
+
+/**
+ * Regenwarnung: Jetzt ist es trocken, in 10 bis 45 Minuten fängt es an. Nutzt die 15-Minuten-Werte,
+ * sonst die Stundenwerte (Wahrscheinlichkeit ab 60 %). Liefert Beginn und ungefähres Ende.
+ */
+export function rainSoon(w: Weather, now: Date): { start: Date; end: Date; heavy: boolean } | null {
+  const local = (t: string) => new Date(t.length === 16 ? `${t}:00` : t);
+  if (w.current.precip >= 0.1) return null;
+  const steps = w.quarter?.length
+    ? w.quarter.map((q) => ({ at: local(q.time), len: 15, wet: q.precip >= 0.2, mm: q.precip }))
+    : w.hourly.map((h) => ({ at: local(h.time), len: 60, wet: h.precipProb >= 60 && h.precip >= 0.3, mm: h.precip }));
+  const from = now.getTime() + 10 * 60_000;
+  const to = now.getTime() + 45 * 60_000;
+  // Was gerade läuft oder in den nächsten 10 Minuten kommt, zählt nicht als „gleich“
+  const nowStep = steps.find((x) => x.at.getTime() <= now.getTime() && x.at.getTime() + x.len * 60_000 > now.getTime());
+  if (nowStep?.wet) return null;
+  const i = steps.findIndex((x) => x.wet && x.at.getTime() >= from - 5 * 60_000 && x.at.getTime() <= to);
+  if (i < 0) return null;
+  let j = i;
+  while (j + 1 < steps.length && steps[j + 1].wet) j++;
+  const heavy = steps.slice(i, j + 1).some((x) => x.mm >= (x.len === 15 ? 1 : 4));
+  return { start: steps[i].at, end: new Date(steps[j].at.getTime() + steps[j].len * 60_000), heavy };
+}
+
+export function rainSoonText(r: { start: Date; end: Date; heavy: boolean }, now: Date): string {
+  const mins = Math.max(5, Math.round((r.start.getTime() - now.getTime()) / 60_000 / 5) * 5);
+  const h = (d: Date) => `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const len = (r.end.getTime() - r.start.getTime()) / 60_000;
+  const until = len <= 60 ? `, nur kurz bis etwa ${h(r.end)}` : `, voraussichtlich bis ${h(r.end)}`;
+  return `In etwa ${mins} Minuten fängt es an zu ${r.heavy ? "schütten" : "regnen"}${until}. Schirm oder Kapuze bereithalten.`;
+}
+
+/** Frost zur Abfahrt: Temperatur zur vollen Stunde um `at`, wenn sie bei 1 °C oder darunter liegt (Scheiben kratzen). */
+export function frostAt(w: Weather, at: Date): number | null {
+  const key = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}T${String(at.getHours()).padStart(2, "0")}:00`;
+  const h = w.hourly.find((x) => x.time.startsWith(key));
+  return h && h.temp <= 1 ? Math.round(h.temp) : null;
+}
+
+/** Ab dieser Lufttemperatur (°C) kann die Autoscheibe in klaren Nächten zufrieren */
+export const FROST_COVER_MAX = 2;
+
+/**
+ * Kälteste Stunde von 22 Uhr am Vorabend bis zur Abfahrt. Liefert die Temperatur (gerundet),
+ * wenn sie bei FROST_COVER_MAX oder darunter liegt, sonst null.
+ */
+export function frostNight(w: Weather, leave: Date): number | null {
+  const from = new Date(leave);
+  from.setDate(from.getDate() - 1);
+  from.setHours(22, 0, 0, 0);
+  const local = (t: string) => new Date(t.length === 16 ? `${t}:00` : t);
+  const temps = w.hourly.filter((h) => {
+    const at = local(h.time).getTime();
+    return at >= from.getTime() && at <= leave.getTime();
+  });
+  if (!temps.length) return null;
+  const min = Math.round(Math.min(...temps.map((h) => h.temp)));
+  return min <= FROST_COVER_MAX ? min : null;
 }
