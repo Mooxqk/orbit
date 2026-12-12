@@ -91,7 +91,7 @@ export function Notifications() {
           </div>
         </div>
         <div className="grid">
-          {settings ? <NotifyForm initial={settings.notify} quiet={settings.quiet} /> : <Spinner />}
+          {settings ? <NotifyForm key={JSON.stringify([settings.notify, settings.quiet])} initial={settings.notify} quiet={settings.quiet} /> : <Spinner />}
           <BriefingPrefsCard />
         </div>
       </div>
@@ -219,7 +219,7 @@ function BriefingPrefsForm({ initial }: { initial: BriefingPrefs }) {
     <div className="card" id="briefing">
       <div className="card-title">Briefing</div>
       <div className="small muted" style={{ marginBottom: 12 }}>
-        Daraus rechnet das Abendbriefing deinen Wecker: erster Termin minus Weg minus Fertigmachen.
+        Daraus rechnet das Abendbriefing deinen Wecker: erster Termin minus Weg minus Fertigmachen. Den Weg hält auch der Lernplan frei: vor der ersten und nach der letzten Vorlesung eines Tages liegt kein Lernblock zu Hause.
       </div>
       <div className="stack" style={{ gap: 12 }}>
         <div className="field-row">

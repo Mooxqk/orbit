@@ -62,6 +62,13 @@ export function setBooked(db: Db, start: Date, end: Date, booked: boolean, now =
   if (booked) list.push({ start: start.toISOString(), end: end.toISOString(), source: "manual" });
   list.sort((a, b) => a.start.localeCompare(b.start));
   db.setSetting("library.bookings", list);
+  // Gebuchte Zeit bleibt Lernzeit: die Blöcke darin werden angeheftet, damit Neuplanen sie nicht wegschiebt
+  db.run(
+    "UPDATE study_blocks SET pinned = ? WHERE status = 'planned' AND start_at >= ? AND end_at <= ?",
+    booked ? 1 : 0,
+    start.toISOString(),
+    end.toISOString(),
+  );
   return list;
 }
 
@@ -78,6 +85,8 @@ export interface SeatDay {
   date: string;
   /** schon buchbar (innerhalb von daysAhead) */
   bookable: boolean;
+  /** wird heute buchbar (genau daysAhead Tage vorher): heute buchen, sonst sind die Plätze weg */
+  opensToday: boolean;
   ranges: SeatRange[];
 }
 
@@ -147,7 +156,7 @@ export function seatDays(
       blocks: r.blocks,
       status: statusOf(r, bookings),
     }));
-    out.push({ date: ymd(day), bookable: i <= prefs.daysAhead, ranges });
+    out.push({ date: ymd(day), bookable: i <= prefs.daysAhead, opensToday: i === prefs.daysAhead, ranges });
   }
   return out;
 }
@@ -160,12 +169,37 @@ export function rangeLabel(r: { start: string; end: string }, now: Date): string
   return `${d} ${t(s)}–${t(new Date(r.end))}`;
 }
 
-/** Text der täglichen Buchungs-Erinnerung, null wenn alles gebucht ist. */
+const WD_LONG = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
+
+/** „Dienstag, 15.12.“ */
+export function dayLabel(date: string): string {
+  const d = new Date(`${date}T12:00:00`);
+  return `${WD_LONG[d.getDay()]}, ${d.getDate()}.${d.getMonth() + 1}.`;
+}
+
+/** Offene Buchungen des Tages, der heute buchbar wird. */
+export function toBookToday(days: SeatDay[]): { day: SeatDay; ranges: SeatRange[] } | null {
+  const d = days.find((x) => x.opensToday);
+  const ranges = d?.ranges.filter((r) => r.status !== "booked") ?? [];
+  return d && ranges.length ? { day: d, ranges } : null;
+}
+
+/**
+ * Text der täglichen Buchungs-Erinnerung, null wenn nichts zu tun ist. Einzelplätze sind schnell weg,
+ * deshalb geht es um den Tag, der heute buchbar wird. Offene frühere Tage kommen als Nachsatz.
+ */
 export function bookingReminderText(days: SeatDay[], now: Date): string | null {
-  const open = days.filter((d) => d.bookable).flatMap((d) => d.ranges.filter((r) => r.status !== "booked" && new Date(r.start) > now));
-  if (!open.length) return null;
-  const list = open.slice(0, 3).map((r) => rangeLabel(r, now));
-  return `Noch kein Bib-Platz für ${list.join(", ")}${open.length > 3 ? " …" : ""}. Jetzt bei anny buchen?`;
+  const due = toBookToday(days);
+  const t = (x: string) => hm(new Date(x)).replace(/^0/, "");
+  const earlier = days
+    .filter((d) => d.bookable && !d.opensToday)
+    .flatMap((d) => d.ranges.filter((r) => r.status !== "booked" && new Date(r.start) > now));
+  const list = earlier.slice(0, 2).map((r) => rangeLabel(r, now)).join(" und ");
+  if (due) {
+    const times = due.ranges.map((r) => `${t(r.start)}–${t(r.end)}`).join(" und ");
+    return `Ab heute buchbar: ${dayLabel(due.day.date)}, ${times}. Am besten gleich bei anny buchen, bevor die Plätze weg sind.${list ? ` Für ${list} fehlt auch noch einer.` : ""}`;
+  }
+  return list ? `Noch kein Bib-Platz für ${list}. Vielleicht ist bei anny noch einer frei.` : null;
 }
 
 /** Gebuchte Zeiten, deren Beginn in den nächsten `minutes` Minuten liegt (für die Check-in-Erinnerung). */

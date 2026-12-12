@@ -3,6 +3,7 @@
 // Die Rechenteile lesen aus der Datenbank, writeStory und specialDays sind reine Funktionen (gut testbar).
 
 import type { Db } from "../db.js";
+import { DEFAULT_COMMUTE_MIN, ONLINE } from "./travel.js";
 import { addDays, endOfDay, formatDuration, hm, parseYmd, startOfDay, startOfWeek, ymd } from "../lib/time.js";
 import { listSubjects, listTopics, upcomingExams } from "./subjects.js";
 import { bestStreak, computeStreak, countedEnd, listEntries, totalMinutes } from "./timetracking.js";
@@ -24,7 +25,7 @@ export interface BriefingPrefs {
   birthday: string | null;
 }
 
-export const DEFAULT_BRIEFING_PREFS: BriefingPrefs = { commuteMin: 30, readyMin: 45, sleepHours: 7.5, birthday: null };
+export const DEFAULT_BRIEFING_PREFS: BriefingPrefs = { commuteMin: DEFAULT_COMMUTE_MIN, readyMin: 45, sleepHours: 7.5, birthday: null };
 
 export function getBriefingPrefs(db: Db): BriefingPrefs {
   return { ...DEFAULT_BRIEFING_PREFS, ...db.getSetting<Partial<BriefingPrefs>>("briefing.prefs", {}) };
@@ -242,16 +243,17 @@ export interface WakeTip {
   late: boolean;
 }
 
-const ONLINE = /online|zoom|teams|webex|discord|meet\.google/i;
 
 export function wakeTip(
   events: { title: string; start: string; allDay: boolean; location?: string }[],
   blocks: { title: string; start_at: string; status: string }[],
   prefs: BriefingPrefs,
+  /** Bib-Tag: Lernblöcke liegen an der Uni, also braucht auch der erste Block den Weg */
+  campus = false,
 ): WakeTip | null {
   const items = [
     ...events.filter((e) => !e.allDay).map((e) => ({ title: e.title, at: new Date(e.start), out: !ONLINE.test(`${e.location ?? ""} ${e.title}`) })),
-    ...blocks.filter((b) => b.status === "planned").map((b) => ({ title: b.title, at: new Date(b.start_at), out: false })),
+    ...blocks.filter((b) => b.status === "planned").map((b) => ({ title: b.title, at: new Date(b.start_at), out: campus })),
   ].sort((a, b) => a.at.getTime() - b.at.getTime());
   const first = items[0];
   if (!first) return null;
@@ -406,6 +408,15 @@ export interface StoryInput {
   examMinutes?: number;
   /** Erste Bib-Buchung des Tages (morgens heute, abends morgen) */
   seat?: { start: string; end: string; status: "booked" | "partly" | "open" } | null;
+  /** Morgens: Tag, der heute bei anny buchbar wird, mit den noch offenen Zeiten */
+  seatToBook?: { date: string; ranges: { start: string; end: string }[] } | null;
+}
+
+const WD_LONG_STORY = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
+function bookSentence(b: NonNullable<StoryInput["seatToBook"]>): string {
+  const d = new Date(`${b.date}T12:00:00`);
+  const times = b.ranges.map((r) => `${clk(new Date(r.start))}–${clk(new Date(r.end))}`).join(" und ");
+  return `Heute wird ${WD_LONG_STORY[d.getDay()]} bei anny buchbar. Für ${times} brauchst du einen Bib-Platz, buch ihn am besten gleich.`;
 }
 
 function seatSentence(seat: NonNullable<StoryInput["seat"]>, evening: boolean): string {
@@ -413,7 +424,7 @@ function seatSentence(seat: NonNullable<StoryInput["seat"]>, evening: boolean): 
   const to = clk(new Date(seat.end));
   const late = clk(new Date(new Date(seat.start).getTime() + 15 * 60_000));
   if (seat.status === "booked") return evening ? `Dein Bib-Platz morgen ab ${from} ist gebucht.` : `Dein Bib-Platz ab ${from} ist gebucht. Check-in am Terminal bis ${late}.`;
-  return evening ? `Für morgen ${from}–${to} fehlt noch ein Bib-Platz.` : `Für heute ${from}–${to} hast du noch keinen Bib-Platz.`;
+  return evening ? `Für morgen ${from}–${to} hast du noch keinen Bib-Platz. Schau morgen früh bei anny, ob noch einer frei ist.` : `Für heute ${from}–${to} hast du keinen Bib-Platz gebucht.`;
 }
 
 /** Uhrzeit im Fließtext ohne führende Null: „9:45“ statt „09:45“ */
@@ -520,7 +531,8 @@ export function writeStory(i: StoryInput): { sentences: string[]; hintIds: strin
 
     // Das Wichtigste (Lernblöcke stehen schon oben)
     if (i.focus && i.focus.kind !== "block" && i.focus.kind !== "exam") out.push(`Am wichtigsten heute: ${i.focus.text}.`);
-    if (i.seat && !i.dayOff) out.push(seatSentence(i.seat, false));
+    if (i.seat && !i.dayOff && i.seat.status === "booked") out.push(seatSentence(i.seat, false));
+    if (i.seatToBook) out.push(bookSentence(i.seatToBook));
 
     // Wichtige Hinweise (Schirm, Fokuswoche …) wörtlich
     for (const h of hintsTop.slice(0, 2)) {

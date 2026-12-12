@@ -316,7 +316,11 @@ export function SeatCard() {
   if (!data?.prefs.enabled) return null;
   const today = ymd(new Date());
   const todays = data.days.find((d) => d.date === today)?.ranges.filter((r) => new Date(r.end) > new Date()) ?? [];
-  const open = data.days.filter((d) => d.bookable).flatMap((d) => d.ranges.filter((r) => r.status !== "booked").map((r) => ({ r, d })));
+  // Zuerst der Tag, der heute buchbar wird (Plätze sind schnell weg), dann der Rest
+  const open = [...data.days]
+    .filter((d) => d.bookable)
+    .sort((a, b) => Number(Boolean(b.opensToday)) - Number(Boolean(a.opensToday)))
+    .flatMap((d) => d.ranges.filter((r) => r.status !== "booked").map((r) => ({ r, d })));
   const booked = todays.find((r) => r.status === "booked");
   const show = booked ? { r: booked, d: data.days.find((d) => d.date === today)! } : open[0];
   if (!show) return null;
@@ -324,7 +328,7 @@ export function SeatCard() {
     <div className="card flat">
       <div className="card-title" style={{ padding: "14px 16px 0" }}>
         <span className="hstack" style={{ gap: 6 }}>
-          <IconSeat width={15} height={15} aria-hidden /> Bib-Platz {show.d.date === today ? "heute" : shortDate(show.d.date)}
+          <IconSeat width={15} height={15} aria-hidden /> {show.d.opensToday && show.r.status !== "booked" ? `Heute buchen: ${shortDate(show.d.date)}` : `Bib-Platz ${show.d.date === today ? "heute" : shortDate(show.d.date)}`}
         </span>
         <Link to="/bib">{open.length > 1 ? `${open.length} offen` : "Alle"}</Link>
       </div>

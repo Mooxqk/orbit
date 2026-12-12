@@ -46,6 +46,7 @@ describe("Bib-Platz: Stand und Erinnerungen", () => {
     ins("2027-01-12", 9, 45, 90);
     ins("2027-01-13", 9, 45, 90);
     ins("2027-01-13", 12, 45, 60);
+    ins("2027-01-15", 9, 45, 90); // Freitag: wird heute buchbar (3 Tage vorher)
     ins("2027-01-16", 10, 0, 90); // Samstag: kein Bib-Tag
     ins("2027-01-18", 9, 45, 90); // Montag: noch nicht buchbar
     setLibraryPrefs(db, { enabled: true });
@@ -56,10 +57,11 @@ describe("Bib-Platz: Stand und Erinnerungen", () => {
   it("zeigt nur Bib-Tage und markiert, was schon buchbar ist", () => {
     const db = setup();
     const days = seatDays(db, now, [], 7);
-    expect(days.map((d) => [d.date, d.bookable, d.ranges.length])).toEqual([
-      ["2027-01-12", true, 1],
-      ["2027-01-13", true, 1],
-      ["2027-01-18", false, 1],
+    expect(days.map((d) => [d.date, d.bookable, d.opensToday, d.ranges.length])).toEqual([
+      ["2027-01-12", true, false, 1],
+      ["2027-01-13", true, false, 1],
+      ["2027-01-15", true, true, 1],
+      ["2027-01-18", false, false, 1],
     ]);
     expect(days[1].ranges[0]).toMatchObject({ status: "open", blocks: 2, codes: ["OS"] });
     expect(rangeLabel(days[1].ranges[0], now)).toBe("morgen 9:45–13:45");
@@ -67,16 +69,23 @@ describe("Bib-Platz: Stand und Erinnerungen", () => {
 
   it("merkt sich Buchungen, auch aus dem Kalender, und erinnert nur an Offenes", () => {
     const db = setup();
-    expect(bookingReminderText(seatDays(db, now, [], 7), now)).toBe("Noch kein Bib-Platz für heute 9:45–11:15, morgen 9:45–13:45. Jetzt bei anny buchen?");
+    expect(bookingReminderText(seatDays(db, now, [], 7), now)).toBe(
+      "Ab heute buchbar: Freitag, 15.1., 9:45–11:15. Am besten gleich bei anny buchen, bevor die Plätze weg sind. Für heute 9:45–11:15 und morgen 9:45–13:45 fehlt auch noch einer.",
+    );
     setBooked(db, at("2027-01-12", 9, 45), at("2027-01-12", 11, 15), true, now);
     const cal = [{ title: "Lernplatz KIT-BIB", start: at("2027-01-13", 9, 30).toISOString(), end: at("2027-01-13", 11, 30).toISOString(), allDay: false }];
     const days = seatDays(db, now, cal, 7);
     expect(days[0].ranges[0].status).toBe("booked");
     expect(days[1].ranges[0].status).toBe("partly");
-    expect(bookingReminderText(days, now)).toBe("Noch kein Bib-Platz für morgen 9:45–13:45. Jetzt bei anny buchen?");
+    expect(bookingReminderText(days, now)).toMatch(/Für morgen 9:45–13:45 fehlt auch noch einer\.$/);
+    // Gebuchte Blöcke sind angeheftet und bleiben beim Neuplanen liegen
+    expect(db.get<{ pinned: number }>("SELECT pinned FROM study_blocks WHERE start_at = ?", at("2027-01-12", 9, 45).toISOString())?.pinned).toBe(1);
+    setBooked(db, at("2027-01-15", 9, 45), at("2027-01-15", 11, 15), true, now);
+    expect(bookingReminderText(seatDays(db, now, cal, 7), now)).toBe("Noch kein Bib-Platz für morgen 9:45–13:45. Vielleicht ist bei anny noch einer frei.");
     // wieder freigeben
     setBooked(db, at("2027-01-12", 9, 45), at("2027-01-12", 11, 15), false, now);
     expect(seatDays(db, now, [], 7)[0].ranges[0].status).toBe("open");
+    expect(db.get<{ pinned: number }>("SELECT pinned FROM study_blocks WHERE start_at = ?", at("2027-01-12", 9, 45).toISOString())?.pinned).toBe(0);
   });
 
   it("erinnert kurz vorher an den Check-in, einmal pro zusammenhängender Buchung", () => {
@@ -92,7 +101,8 @@ describe("Bib-Platz: Stand und Erinnerungen", () => {
     const db = setup();
     const b = await buildBriefing(db, "morning", now);
     expect(b.seats?.[0].ranges[0].status).toBe("open");
-    expect(b.story?.join(" ")).toContain("Für heute 9:45–11:15 hast du noch keinen Bib-Platz.");
+    expect(b.story?.join(" ")).toContain("Heute wird Freitag bei anny buchbar. Für 9:45–11:15 brauchst du einen Bib-Platz, buch ihn am besten gleich.");
+    expect(b.seatToBook?.date).toBe("2027-01-15");
     setBooked(db, at("2027-01-13", 9, 45), at("2027-01-13", 13, 45), true, now);
     const e = await buildBriefing(db, "evening", at("2027-01-12", 21));
     expect(e.story?.join(" ")).toContain("Dein Bib-Platz morgen ab 9:45 ist gebucht.");

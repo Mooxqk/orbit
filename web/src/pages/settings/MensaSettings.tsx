@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { MensaPrefs, MensaResponse } from "../../lib/types";
-import { act, put } from "../../lib/api";
+import { put, toast } from "../../lib/api";
 import { useApi } from "../../lib/useApi";
 import { PageHead, Spinner, Toggle } from "../../components/ui";
 import { IconX } from "../../components/Icons";
@@ -29,18 +29,36 @@ const TAGS: [string, string][] = [
 ];
 
 export function MensaSettings() {
-  const { data } = useApi<MensaResponse>("/mensa");
+  const { data, reload } = useApi<MensaResponse>("/mensa");
   return (
     <>
       <PageHead title="Mensa-Vorlieben" backTo="/mensa" />
-      {!data ? <Spinner /> : <Form data={data} />}
+      {/* key: kommt ein frischer Stand vom Server, das Formular damit neu füllen (vorher blieb ein alter Stand aus dem Zwischenspeicher stehen) */}
+      {!data ? <Spinner /> : <Form key={JSON.stringify([data.prefs, data.canteen])} data={data} onSaved={() => void reload()} />}
     </>
   );
 }
 
-function Form({ data }: { data: MensaResponse }) {
+function Form({ data, onSaved }: { data: MensaResponse; onSaved: () => void }) {
   const [p, setP] = useState<MensaPrefs>({ ...data.prefs, uniDays: data.prefs.uniDays ?? [1, 2, 3, 4, 5] });
   const [canteen, setCanteen] = useState(data.canteen);
+  // Jede Änderung speichert sich selbst (kurz verzögert, damit mehrere Tipps zusammen gespeichert werden)
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    const t = setTimeout(() => {
+      put("/mensa/prefs", { ...p, canteen })
+        .then(() => {
+          toast("Gespeichert");
+          onSaved();
+        })
+        .catch(() => toast("Speichern hat nicht geklappt"));
+    }, 700);
+    return () => clearTimeout(t);
+  }, [p, canteen]); // eslint-disable-line react-hooks/exhaustive-deps
   const [fav, setFav] = useState("");
   const uni = p.uniDays ?? [1, 2, 3, 4, 5];
   // Vorschlag aus dem Uni-Kalender (Tage mit Vorlesungen oder Tutorien)
@@ -148,10 +166,8 @@ function Form({ data }: { data: MensaResponse }) {
             );
           })}
         </div>
-        <div style={{ padding: 12 }}>
-          <button className="btn primary block" onClick={() => void act(() => put("/mensa/prefs", { ...p, canteen }), "Gespeichert")}>
-            Speichern
-          </button>
+        <div className="small muted" style={{ padding: 12 }}>
+          Änderungen speichern sich sofort.
         </div>
       </div>
     </div>

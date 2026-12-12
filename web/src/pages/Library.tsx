@@ -27,6 +27,8 @@ export interface SeatRange {
 export interface SeatDay {
   date: string;
   bookable: boolean;
+  /** wird heute buchbar: heute buchen */
+  opensToday?: boolean;
   ranges: SeatRange[];
 }
 
@@ -101,6 +103,7 @@ export function Library() {
                   <div className="card-title" style={{ padding: "14px 16px 0" }}>
                     {shortDate(d.date)}
                     {!d.bookable && <span className="small muted">buchbar {bookableFrom(d.date, data.prefs.daysAhead)}</span>}
+                    {d.opensToday && d.ranges.some((r) => r.status !== "booked") && <span className="chip seat-open">Heute buchen</span>}
                   </div>
                   <div className="list">
                     {d.ranges.map((r) => (
@@ -121,7 +124,7 @@ export function Library() {
             </div>
           )}
           <div className="small muted" style={{ padding: "0 4px" }}>
-            Einzelplätze in der KIT-Bibliothek Süd: bis 3 Tage vorher buchbar, höchstens 5 Stunden pro Buchung. Check-in am Terminal im Erdgeschoss (Neubau) mit dem QR-Code aus der anny-Mail, sonst verfällt der Platz 15 Minuten nach Beginn.
+            Einzelplätze in der KIT-Bibliothek Süd: ab 3 Tage vorher buchbar und schnell weg, deshalb erinnert Orbit dich an dem Tag, an dem sie buchbar werden. Höchstens 5 Stunden pro Buchung. Gebuchte Lernblöcke bleiben beim Neuplanen liegen. Check-in am Terminal im Erdgeschoss (Neubau) mit dem QR-Code aus der anny-Mail, sonst verfällt der Platz 15 Minuten nach Beginn.
           </div>
         </div>
         <LibrarySettings key={JSON.stringify(data.prefs)} initial={data.prefs} onSaved={() => void reload()} />

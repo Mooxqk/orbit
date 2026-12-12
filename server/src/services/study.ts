@@ -2,6 +2,7 @@ import { HttpError, netErrorText } from "../lib/http.js";
 import type { Db } from "../db.js";
 import { addDays, Interval, MINUTE, parseYmd, startOfDay, ymd } from "../lib/time.js";
 import { dropFreeLectures, isSeatBooking } from "./lectures.js";
+import { campusDays, commuteMinutes, travelIntervals } from "./travel.js";
 import { BlockPart, DEFAULT_RULES, planStudy, PlannedBlock, PlannerExam, PlannerInput, PlannerReview, PlannerRules, PlannerTopic, PlanResult, REVIEW_ONLY_SHARE, spacedReviewDates } from "./planner.js";
 import { listSubjects, listTopics, upcomingExams } from "./subjects.js";
 import * as google from "./google.js";
@@ -104,7 +105,9 @@ export async function calendarBusy(db: Db, from: Date, to: Date): Promise<{ busy
   try {
     // Gebuchte Bib-Plätze sind Lernzeit, kein Termin
     const events = dropFreeLectures(db, await google.listEvents(db, from, to, { maxAgeMin: 5 })).filter((e) => !isSeatBooking(e));
-    return { busy: events.filter((e) => !e.allDay).map((e) => ({ start: new Date(e.start), end: new Date(e.end) })) };
+    // Fahrzeit vor dem ersten und nach dem letzten Termin außer Haus zählt als belegt
+    const travel = travelIntervals(events, commuteMinutes(db), getRules(db).bufferMinutes, campusDays(db));
+    return { busy: [...events.filter((e) => !e.allDay).map((e) => ({ start: new Date(e.start), end: new Date(e.end) })), ...travel] };
   } catch (e) {
     return { busy: [], calendarError: `Google Calendar nicht erreichbar (${netErrorText(e)}) – der Plan berücksichtigt gerade keine Termine.` };
   }

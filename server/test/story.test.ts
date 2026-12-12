@@ -32,10 +32,10 @@ describe("Besondere Tage", () => {
 });
 
 describe("Wecker-Tipp", () => {
-  const p = DEFAULT_BRIEFING_PREFS; // 30 min Weg, 45 min fertig machen, 7,5 h Schlaf
+  const p = DEFAULT_BRIEFING_PREFS; // 45 min Weg, 45 min fertig machen, 7,5 h Schlaf
   it("rechnet Weg und Fertigmachen vom ersten Termin zurück", () => {
     const t = wakeTip([{ title: "TI Vorlesung", start: at("2027-01-21", 8).toISOString(), allDay: false, location: "HSaF" }], [], p)!;
-    expect(t).toMatchObject({ wake: "06:45", leave: "07:30", bed: "23:15", late: false });
+    expect(t).toMatchObject({ wake: "06:30", leave: "07:15", bed: "23:00", late: false });
     expect(t.first.title).toBe("TI Vorlesung");
   });
 

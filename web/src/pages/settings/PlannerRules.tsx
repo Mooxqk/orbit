@@ -14,7 +14,7 @@ export function PlannerRulesPage() {
   return (
     <>
       <PageHead title="Lernregeln" backTo="/lernen/plan" />
-      {!data ? <Spinner /> : <RulesForm initial={data.rules} defaults={data.defaults} auto={data.autoReplan} />}
+      {!data ? <Spinner /> : <RulesForm key={JSON.stringify([data.rules, data.autoReplan])} initial={data.rules} defaults={data.defaults} auto={data.autoReplan} />}
     </>
   );
 }

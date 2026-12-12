@@ -16,7 +16,8 @@ import { behindFromReport } from "./rescue.js";
 import { computeStreak, countedEnd, listEntries } from "./timetracking.js";
 import { awayInfo, type AwayInfo } from "./presence.js";
 import { listIliasFiles } from "./ilias.js";
-import { getLibraryPrefs, seatDays, type SeatDay } from "./library.js";
+import { getLibraryPrefs, seatDays, toBookToday, type SeatDay } from "./library.js";
+import { campusDays } from "./travel.js";
 import {
   examProgress,
   getBriefingPrefs,
@@ -115,6 +116,8 @@ export interface Briefing {
   sun?: { rise: string; set: string } | null;
   /** Bib-Platz (anny): morgens für heute, abends für morgen */
   seats?: SeatDay[];
+  /** Morgens: Tag, der heute buchbar wird, mit offenen Zeiten */
+  seatToBook?: { date: string; ranges: { start: string; end: string }[] } | null;
   warnings: string[];
 }
 
@@ -374,19 +377,19 @@ export async function buildBriefing(db: Db, kind: "morning" | "evening", now = n
     lectureFreeUntil: b.lectureFree?.until,
   });
   b.summary = buildSummary(b);
-  addStory(db, b, now, weatherRes.weather);
+  await addStory(db, b, now, weatherRes.weather);
   return b;
 }
 
 /** Text im Assistenten-Ton und die Bausteine dafür (Rückblick, Fortschritt, Wecker …). */
-function addStory(db: Db, b: Briefing, now: Date, weather: Awaited<ReturnType<typeof getWeather>>["weather"]) {
+async function addStory(db: Db, b: Briefing, now: Date, weather: Awaited<ReturnType<typeof getWeather>>["weather"]) {
   const prefs = getBriefingPrefs(db);
   const rules = getRules(db);
   const today = startOfDay(now);
   b.recap = recapFor(db, b.kind, now);
   b.progress = examProgress(db, now, b.behind ?? [], rules.learnDoneDays);
   if (b.kind === "morning") b.focus = pickFocus({ now, exams: b.exams, tasks: b.tasks, milestones: b.milestones ?? [], blocks: b.blocks, cards: b.cards, dayOff: b.dayOff });
-  if (b.kind === "evening" && b.tomorrow) b.wake = wakeTip(b.tomorrow.events, b.tomorrow.blocks, prefs);
+  if (b.kind === "evening" && b.tomorrow) b.wake = wakeTip(b.tomorrow.events, b.tomorrow.blocks, prefs, campusDays(db).includes(addDays(today, 1).getDay()));
   b.week = weekPreview(db, b.kind, now);
   const lectures = getLectureSettings(db);
   const freeToday = lectureFreeRange(lectures, ymd(today));
@@ -407,6 +410,13 @@ function addStory(db: Db, b: Briefing, now: Date, weather: Awaited<ReturnType<ty
     const day = b.kind === "evening" ? addDays(today, 1) : today;
     const events = b.kind === "evening" ? (b.tomorrow?.events ?? []) : b.events;
     b.seats = seatDays(db, b.kind === "evening" ? day : now, events, 1).filter((d) => d.date === ymd(day));
+    if (b.kind === "morning") {
+      const lib = getLibraryPrefs(db);
+      const target = addDays(today, lib.daysAhead);
+      const targetEvents = await eventsFor(db, target, []);
+      const due = toBookToday(seatDays(db, now, targetEvents, lib.daysAhead + 1).filter((d) => d.date === ymd(target)));
+      b.seatToBook = due ? { date: due.day.date, ranges: due.ranges.map((r) => ({ start: r.start, end: r.end })) } : null;
+    }
   }
   const examToday = upcomingExams(db, now).filter((e) => ymd(new Date(e.starts_at)) === b.date);
   const rec = b.mensa?.recommendation;
@@ -435,6 +445,7 @@ function addStory(db: Db, b: Briefing, now: Date, weather: Awaited<ReturnType<ty
     missedYesterday: b.missedYesterday,
     examMinutes: examToday.length ? subjectMinutes(db, examToday.map((e) => e.subject_id), now) : undefined,
     seat: b.seats?.[0]?.ranges[0] ? { ...b.seats[0].ranges[0] } : null,
+    seatToBook: b.seatToBook ?? null,
   });
   b.story = story.sentences;
   b.storyHintIds = story.hintIds;
