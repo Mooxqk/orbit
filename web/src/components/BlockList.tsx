@@ -7,12 +7,15 @@ import { activityForBlock, blockKind } from "./BriefingView";
 import { Empty } from "./ui";
 import { isPracticeBlock, openPracticeSheet } from "./PracticeSheet";
 import { IconCheck, IconPlay, IconSkip } from "./Icons";
+import { useState } from "react";
+import { WhySheet } from "./WhySheet";
 
 const STATUS_TEXT: Record<string, string> = { done: "erledigt", partial: "teilweise", missed: "verpasst", skipped: "verschoben", cancelled: "abgesagt" };
 
 /** Lernblöcke nach Tagen gruppiert, mit Aktionen. */
 export function BlockList({ blocks, actions = true, onDayOff }: { blocks: StudyBlock[]; actions?: boolean; onDayOff?: (day: string, openBlocks: number) => void }) {
   const { subject, colorOf, startTimer } = useStore();
+  const [why, setWhy] = useState<number | null>(null);
   const visible = blocks.filter((b) => b.status !== "cancelled");
   if (visible.length === 0) return <Empty>Keine Lernblöcke in diesem Zeitraum.</Empty>;
   const days = new Map<string, StudyBlock[]>();
@@ -23,6 +26,7 @@ export function BlockList({ blocks, actions = true, onDayOff }: { blocks: StudyB
   const now = new Date();
   return (
     <div className="stack" style={{ gap: 14 }}>
+      <WhySheet blockId={why} onClose={() => setWhy(null)} />
       {[...days.entries()].map(([day, list]) => {
         const openLater = list.filter((b) => b.status === "planned" && new Date(b.end_at) > now).length;
         return (
@@ -44,7 +48,7 @@ export function BlockList({ blocks, actions = true, onDayOff }: { blocks: StudyB
               return (
                 <div key={b.id} className="row" style={{ opacity: b.status === "planned" ? 1 : 0.6 }}>
                   <span className="dot" style={{ background: colorOf(b.subject_id) }} />
-                  <div className="grow">
+                  <button type="button" className="grow row-text" aria-label={`${b.title}: Warum dieser Block?`} onClick={() => setWhy(b.id)}>
                     <div className="title clamp-2">{b.title}</div>
                     <div className="meta">
                       {hm(b.start_at)}–{hm(b.end_at)}
@@ -53,7 +57,7 @@ export function BlockList({ blocks, actions = true, onDayOff }: { blocks: StudyB
                       {b.kind !== "learn" ? ` · ${blockKind(b.kind)}` : ""}
                       {b.status !== "planned" ? ` · ${STATUS_TEXT[b.status] ?? b.status}` : ""}
                     </div>
-                  </div>
+                  </button>
                   {actions && b.status === "planned" && (
                     <div className="hstack" style={{ flexWrap: "nowrap", gap: 4 }}>
                       <button className="icon-btn" aria-label="Timer starten" onClick={() => void startTimer({ subject_id: b.subject_id, block_id: b.id, activity: activityForBlock(b.kind) })}>

@@ -18,6 +18,7 @@ import * as time from "../services/timetracking.js";
 import { widgetData } from "../services/widget.js";
 import * as study from "../services/study.js";
 import { buildBriefing, eventsFor, getBriefingById, listBriefings, speakText } from "../services/briefing.js";
+import { explainBlock } from "../services/why.js";
 import { getBriefingPrefs, setBriefingPrefs } from "../services/story.js";
 import { getLibraryPrefs, seatDays, setBooked, setLibraryPrefs } from "../services/library.js";
 import { removeSubscription, saveSubscription, sendPush, vapidKeys } from "../services/push.js";
@@ -747,6 +748,11 @@ export function apiRoutes(db: Db, opts: { accounts?: AccountsApi } = {}) {
     if (off && list.some((d) => d < ymd(new Date()))) throw new HttpError(400, "Vergangene Tage lassen sich nicht mehr freinehmen.");
     return c.json(await study.setDaysOff(db, list, off, reason || undefined));
   });
+  api.get("/plan/blocks/:id/why", (c) => {
+    const why = explainBlock(db, Number(c.req.param("id")));
+    return why ? c.json(why) : c.json({ error: "Block nicht gefunden" }, 404);
+  });
+
   api.post("/plan/blocks/:id/skip", async (c) => {
     const b = await study.setBlockStatus(db, id(c.req.param("id")), "skipped");
     if (!b) return c.json({ error: "Nicht gefunden" }, 404);

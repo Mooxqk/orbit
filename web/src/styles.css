@@ -431,3 +431,8 @@ a.bar-row { border-radius: 8px; }
 .chip.seat-open { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--text); }
 .chip.seat-booked { background: color-mix(in srgb, var(--good) 20%, transparent); color: var(--text); }
 .chip.seat-later { color: var(--text2); }
+
+/* Zeile, die sich wie Text verhält, aber antippbar ist (z. B. „Warum dieser Block?“) */
+.row-text { all: unset; box-sizing: border-box; cursor: pointer; min-width: 0; display: block; flex: 1 1 auto; }
+.row-text:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.why-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; background: var(--card2); border-radius: 12px; padding: 10px 12px; }

@@ -5,6 +5,7 @@ import { useApi } from "../lib/useApi";
 import { useStore } from "../lib/store";
 import { addDays, hm, shortDate, startOfDay, ymd } from "../lib/format";
 import { Spinner } from "./ui";
+import { WhySheet } from "./WhySheet";
 import { IconBack, IconChevron } from "./Icons";
 
 const HOUR_PX = 44;
@@ -49,6 +50,7 @@ export function WeekGrid() {
   const gridRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
+  const [why, setWhy] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
 
   const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(monday, i)), [monday.getTime()]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -291,6 +293,7 @@ export function WeekGrid() {
         </div>
       )}
 
+      <WhySheet blockId={why} onClose={() => setWhy(null)} />
       <div className="small" style={{ padding: "10px 6px 0", minHeight: 40 }}>
         {sel ? (
           <div className="hstack between" style={{ flexWrap: "nowrap", gap: 8 }}>
@@ -301,6 +304,9 @@ export function WeekGrid() {
                 {sel.pinned ? " · von dir verschoben, bleibt beim Neuplanen" : ""}
               </div>
             </div>
+            <button className="btn ghost small" onClick={() => setWhy(sel.id)}>
+              Warum?
+            </button>
             {sel.pinned ? (
               <button
                 className="btn ghost small"
@@ -311,7 +317,7 @@ export function WeekGrid() {
             ) : null}
           </div>
         ) : (
-          <span className="tiny muted">Block antippen für Details, mit dem Finger auf eine andere Zeit oder einen anderen Tag ziehen. Graue Flächen sind Termine aus dem Kalender.</span>
+          <span className="tiny muted">Block antippen für Details und „Warum?“, mit dem Finger auf eine andere Zeit oder einen anderen Tag ziehen. Graue Flächen sind Termine aus dem Kalender.</span>
         )}
       </div>
     </div>

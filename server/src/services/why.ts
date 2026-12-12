@@ -1,0 +1,109 @@
+// „Warum dieser Block?“: erklärt in ein paar Sätzen, warum der Planer einen Lernblock so gelegt hat.
+// Die Sätze beschreiben die Regeln, nach denen planner.ts arbeitet, mit den Zahlen von diesem Block.
+import type { Db } from "../db.js";
+import { addDays, formatDuration, hm, parseYmd, startOfDay, ymd } from "../lib/time.js";
+import { listSubjects, upcomingExams } from "./subjects.js";
+import { examStatus, getBlock, getRules, listBlocks } from "./study.js";
+import { examProgress } from "./story.js";
+
+export interface BlockWhy {
+  blockId: number;
+  title: string;
+  sentences: string[];
+  /** Kurze Fakten zum Fach, für eine Zeile unter dem Text */
+  facts: { label: string; value: string }[];
+}
+
+const dm = (d: Date) => `${d.getDate()}.${d.getMonth() + 1}.`;
+const days = (n: number) => (n === 1 ? "1 Tag" : `${n} Tagen`);
+
+export function explainBlock(db: Db, id: number, now = new Date()): BlockWhy | null {
+  const b = getBlock(db, id);
+  if (!b) return null;
+  const rules = getRules(db);
+  const subject = listSubjects(db).find((s) => s.id === b.subject_id);
+  const code = subject?.code ?? "Das Fach";
+  const start = new Date(b.start_at);
+  const day = ymd(start);
+  const report = examStatus(db);
+  const rep = report?.exams.find((e) => e.subjectId === b.subject_id);
+  const exam = upcomingExams(db, now).find((e) => e.subject_id === b.subject_id);
+  const examAt = exam ? new Date(exam.starts_at) : null;
+  const label = rep?.label ?? code;
+  const sr = rules.subjectRules?.[String(b.subject_id)];
+  const out: string[] = [];
+  const facts: BlockWhy["facts"] = [];
+
+  // 1. Was für ein Block ist das?
+  if (b.pinned) {
+    out.push(`Diesen Block hast du selbst hierhin gezogen. Orbit lässt ihn beim Neuplanen da liegen.`);
+  } else if (b.kind === "review") {
+    out.push(`Das ist eine Wiederholung. Was du vor ein paar Tagen gelernt hast, bleibt besser hängen, wenn du es mit etwas Abstand noch einmal anschaust.`);
+  } else if (b.kind === "exam_prep" && /altklausur rechnen$/i.test(b.title)) {
+    out.push(`Jetzt rechnest du eine Altklausur für ${label}. So kennst du das Format, bevor es ernst wird.`);
+  } else if (b.kind === "exam_prep") {
+    out.push(`${rules.learnDoneDays} Tage vor der Klausur kommt kein neuer Stoff mehr dazu. Ab jetzt wiederholst du ${label} und rechnest Altklausuren.`);
+  } else if (sr?.reviewOnly) {
+    out.push(`${code} kennst du schon, deshalb wiederholst du nur und Orbit plant die halbe Zeit pro Thema.`);
+  } else {
+    const topic = b.title.includes(":") ? b.title.slice(b.title.indexOf(":") + 1).trim() : b.title;
+    out.push(`Neuer Stoff für ${label}: „${topic}“.`);
+  }
+
+  // 2. Zeitleiste bis zur Klausur
+  if (examAt) {
+    const left = Math.round((startOfDay(examAt).getTime() - startOfDay(start).getTime()) / 86_400_000);
+    const examDay = startOfDay(examAt);
+    const focusFrom = rules.focusDays > 0 ? addDays(examDay, -rules.focusDays) : null;
+    facts.push({ label: "Klausur", value: `${dm(examAt)} ${hm(examAt)}` });
+    if (focusFrom && start >= focusFrom && start < examDay) {
+      out.push(`Die Klausur ist ${left === 1 ? "am nächsten Tag" : `in ${days(left)}`}. Die letzten ${rules.focusDays} Tage davor gehören nur ${code}, außer ein anderes Fach würde sonst nicht fertig.`);
+    } else if (rep?.learnDeadline && b.kind === "learn") {
+      const deadline = parseYmd(rep.learnDeadline);
+      out.push(`Die Klausur ist am ${dm(examAt)}, neuer Stoff soll bis ${dm(deadline)} durch sein. So bleiben ${rules.learnDoneDays} Tage zum Wiederholen.`);
+    } else {
+      out.push(`${label} schreibst du am ${dm(examAt)}, das ist ${left === 1 ? "einen Tag" : `${left} Tage`} nach diesem Block.`);
+    }
+  }
+
+  // 3. Wie viel ist noch offen, und warum gerade heute?
+  const prog = examProgress(db, now, [], rules.learnDoneDays).find((p) => p.subjectId === b.subject_id);
+  if (prog && prog.totalMinutes > 0) facts.push({ label: "Stoff durch", value: `${prog.percent} %` });
+  if (b.kind === "learn" && !b.pinned && prog && prog.remainingMinutes > 0 && rep?.learnDeadline) {
+    const until = parseYmd(rep.learnDeadline);
+    const learnDays = Math.max(1, Math.round((until.getTime() - startOfDay(now).getTime()) / 86_400_000));
+    const perDay = Math.round(prog.remainingMinutes / learnDays / 5) * 5;
+    facts.push({ label: "Noch offen", value: formatDuration(Math.round(prog.remainingMinutes)) });
+    out.push(
+      rules.spread
+        ? `Es sind noch ${formatDuration(Math.round(prog.remainingMinutes))} Stoff offen. Orbit verteilt das gleichmäßig auf die ${learnDays} Tage bis dahin, im Schnitt etwa ${formatDuration(Math.max(5, perDay))} am Tag. Liegt ${code} hinter diesem Schnitt, kommt es als Nächstes dran.`
+        : `Es sind noch ${formatDuration(Math.round(prog.remainingMinutes))} Stoff offen. Orbit plant so früh wie möglich, damit hinten Luft bleibt.`,
+    );
+  }
+  if (b.kind === "exam_prep" && prog && prog.remainingMinutes >= 30) {
+    out.push(`Laut deinen Themen sind ${prog.percent} % vom Stoff durch. Was noch offen ist, holst du in diesen Blöcken mit nach.`);
+  }
+  if (rep?.status === "rueckstand") {
+    const missing = Math.max(0, rep.neededMinutes - rep.plannedMinutes);
+    out.push(`Bis zur Klausur fehlen im Plan ${formatDuration(missing)}. Deshalb darf ${code} gerade über das normale Tageslimit.`);
+  } else if (rep?.status === "knapp") {
+    out.push(`Es wird knapp, deshalb bekommt ${code} gerade etwas mehr Zeit.`);
+  }
+
+  // 4. Mehr Blöcke vom selben Fach als sonst?
+  const own = listBlocks(db, startOfDay(start), addDays(startOfDay(start), 1)).filter((x) => x.subject_id === b.subject_id);
+  if (own.length > rules.maxSameSubjectPerDay) {
+    out.push(`An diesem Tag hast du ${own.length} Blöcke ${code}, mehr als die üblichen ${rules.maxSameSubjectPerDay}. Das erlaubt Orbit nur kurz vor der Klausur oder wenn ein Fach hinterher ist.`);
+  }
+
+  // 5. Zeitfenster
+  if (sr?.only?.length) {
+    const ranges = sr.only.map((r) => `${dm(parseYmd(r.from))}–${dm(parseYmd(r.to))}`).join(", ");
+    out.push(`${code} plant Orbit nur in diesen Zeiträumen: ${ranges}.`);
+  }
+  if (!b.pinned) {
+    out.push(`Die Uhrzeit ist eine freie Lücke in deinen Lernzeiten, mit ${rules.bufferMinutes} Minuten Abstand zu Terminen. Passt sie dir nicht, zieh den Block im Wochenplan woanders hin.`);
+  }
+  facts.unshift({ label: "Block", value: `${day === ymd(now) ? "heute" : dm(start)} ${hm(start)}–${hm(new Date(b.end_at))}` });
+  return { blockId: b.id, title: b.title, sentences: out, facts };
+}
