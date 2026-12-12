@@ -16,8 +16,8 @@
   "milestones": [
     { "subject": "PSE", "title": "Product-Vision-Entwurf", "due_date": "2026-11-23", "done": true },
     { "subject": "PSE", "title": "Product-Vision-Kolloquium", "due_date": "2026-11-30", "done": true },
-    { "subject": "PSE", "title": "Zwischenpräsentation", "note": "laut Notion im Januar 2027" },
-    { "subject": "PSE", "title": "Projektabschluss", "due_date": "2027-03-31", "note": "laut Notion Ende März, genaues Datum offen" }
+    { "subject": "PSE", "title": "Zwischenpräsentation", "due_date": "2027-01-29", "note": "Ende Januar, genaues Datum offen" },
+    { "subject": "PSE", "title": "Abschlusspräsentation", "due_date": "2027-03-31", "note": "Ende März, genaues Datum offen" }
   ],
   "settings": {
     "semester.start": "2026-10-19",

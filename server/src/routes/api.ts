@@ -580,10 +580,18 @@ export function apiRoutes(db: Db, opts: { accounts?: AccountsApi } = {}) {
   api.put("/subjects/:id/project", async (c) => {
     const sid = id(c.req.param("id"));
     if (!getSubject(db, sid)) throw new HttpError(404, "Fach nicht gefunden");
-    const b = await body(c, z.object({ start: ymdSchema.nullable().optional(), priorHours: z.number().min(0).max(2000).nullable().optional() }));
+    const b = await body(
+      c,
+      z.object({
+        start: ymdSchema.nullable().optional(),
+        priorHours: z.number().min(0).max(2000).nullable().optional(),
+        weeklyHours: z.number().min(0).max(40).nullable().optional(),
+      }),
+    );
     projects.setProjectSettings(db, sid, {
       ...(b.start !== undefined ? { start: b.start ?? undefined } : {}),
       ...(b.priorHours !== undefined ? { priorMinutes: b.priorHours === null ? undefined : Math.round(b.priorHours * 60) } : {}),
+      ...(b.weeklyHours !== undefined ? { weeklyHours: b.weeklyHours === null ? undefined : b.weeklyHours } : {}),
     });
     return c.json(projects.projectView(db, sid));
   });

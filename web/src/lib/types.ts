@@ -46,6 +46,8 @@ export interface ProjectView {
   byActivity: { activity: string; minutes: number }[];
   milestones: Milestone[];
   next: Milestone | null;
+  weeklyMinutes?: number;
+  weeklySet?: boolean;
 }
 
 export interface Exam {

@@ -172,6 +172,7 @@ export function ProjectTimeCard({ subjectId, color, code }: { subjectId: number;
 
       <div className="tiny muted" style={{ marginTop: 12 }}>
         {`${v.budgetMinutes && v.ects ? `Richtwert: ${String(v.ects).replace(".", ",")} ECTS × 30 h. ` : ""}Gezählt ab ${longDate(v.start)}${v.priorMinutes > 0 ? `, dazu ${h(v.priorMinutes)} vor Orbit` : ""}`.replace(/\.?$/, ".")}
+        {v.weeklyMinutes ? ` Im Lernplan: etwa ${h(v.weeklyMinutes)} Arbeitsblöcke pro Woche${v.weeklySet ? "" : " (Richtwert)"}.` : v.weeklySet ? " Keine Arbeitsblöcke im Lernplan." : ""}
       </div>
       {edit && <ProjectSettingsSheet subjectId={subjectId} view={v} onClose={() => setEdit(false)} />}
     </div>
@@ -181,8 +182,10 @@ export function ProjectTimeCard({ subjectId, color, code }: { subjectId: number;
 function ProjectSettingsSheet({ subjectId, view, onClose }: { subjectId: number; view: ProjectView; onClose: () => void }) {
   const [start, setStart] = useState(view.start);
   const [prior, setPrior] = useState(view.priorMinutes ? String(Math.round((view.priorMinutes / 60) * 10) / 10).replace(".", ",") : "");
+  const [weekly, setWeekly] = useState(view.weeklySet && view.weeklyMinutes !== undefined ? String(Math.round((view.weeklyMinutes / 60) * 10) / 10).replace(".", ",") : "");
   const priorValue = parseNumber(prior);
-  const invalid = Number.isNaN(priorValue) || (priorValue ?? 0) > 2000;
+  const weeklyValue = parseNumber(weekly);
+  const invalid = Number.isNaN(priorValue) || (priorValue ?? 0) > 2000 || Number.isNaN(weeklyValue) || (weeklyValue ?? 0) > 40;
   return (
     <Sheet open onClose={onClose} title="Projektzeit anpassen">
       <div className="stack" style={{ gap: 12 }}>
@@ -192,16 +195,22 @@ function ProjectSettingsSheet({ subjectId, view, onClose }: { subjectId: number;
         <Field label="Vor Orbit schon gearbeitet (Stunden)" hint="Zeit, die Orbit nicht erfasst hat, z. B. vor der Einrichtung.">
           <input className="input" inputMode="decimal" value={prior} onChange={(e) => setPrior(e.target.value)} placeholder="0" />
         </Field>
+        <Field
+          label="Arbeitsblöcke im Lernplan (Stunden pro Woche)"
+          hint={`Leer lassen: Orbit nimmt den Richtwert, gerade ${Math.round(((view.weeklyMinutes ?? 0) / 60) * 10) / 10} h. Vor Präsentationen 50 % mehr, in der Klausurphase die Hälfte, in Fokuswochen nichts. 0 = keine Blöcke.`}
+        >
+          <input className="input" inputMode="decimal" value={weekly} onChange={(e) => setWeekly(e.target.value)} placeholder="automatisch" />
+        </Field>
         {invalid && (
           <div className="small status-bad" role="alert">
-            Bitte eine Zahl bis 2000 eintragen.
+            Bitte Zahlen eintragen (bis 2000 Stunden vorher, bis 40 Stunden pro Woche).
           </div>
         )}
         <button
           className="btn primary block"
           disabled={invalid || !/^\d{4}-\d{2}-\d{2}$/.test(start)}
           onClick={async () => {
-            const r = await act(() => put(`/subjects/${subjectId}/project`, { start, priorHours: priorValue }), "Gespeichert");
+            const r = await act(() => put(`/subjects/${subjectId}/project`, { start, priorHours: priorValue, weeklyHours: weeklyValue }), "Gespeichert");
             if (r) onClose();
           }}
         >

@@ -109,6 +109,18 @@ export interface ProjectSettings {
   start?: string;
   /** Vor Orbit schon gearbeitete Minuten, zählen zum Stand dazu */
   priorMinutes?: number;
+  /** Arbeitsblöcke pro Woche im Lernplan (Stunden); ohne Angabe aus dem Richtwert, 2 bis 6 h */
+  weeklyHours?: number;
+}
+
+/** Wochenziel für Projekt-Arbeitsblöcke in Minuten */
+export function projectWeeklyMinutes(db: Db, subjectId: number, now = new Date()): number {
+  return projectView(db, subjectId, now)?.weeklyMinutes ?? 0;
+}
+
+function weeklyFrom(settings: ProjectSettings, perWeekNeeded: number | null): number {
+  if (settings.weeklyHours !== undefined && settings.weeklyHours !== null) return Math.max(0, Math.round(settings.weeklyHours * 60));
+  return perWeekNeeded === null ? 240 : Math.max(120, Math.min(360, perWeekNeeded));
 }
 
 export function getProjectSettings(db: Db, subjectId: number): ProjectSettings {
@@ -146,6 +158,9 @@ export interface ProjectView {
   byActivity: { activity: string; minutes: number }[];
   milestones: Milestone[];
   next: Milestone | null;
+  /** Wochenziel für Arbeitsblöcke im Lernplan (Minuten) und ob es von Hand gesetzt ist */
+  weeklyMinutes: number;
+  weeklySet: boolean;
 }
 
 export function projectView(db: Db, subjectId: number, now = new Date()): ProjectView | null {
@@ -214,5 +229,7 @@ export function projectView(db: Db, subjectId: number, now = new Date()): Projec
     byActivity,
     milestones,
     next: nextMilestone(db, subjectId, now),
+    weeklyMinutes: weeklyFrom(settings, perWeekNeededMinutes),
+    weeklySet: settings.weeklyHours !== undefined && settings.weeklyHours !== null,
   };
 }

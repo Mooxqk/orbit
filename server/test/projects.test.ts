@@ -41,18 +41,20 @@ describe("Projektfach PSE", () => {
     expect(pse().kind).toBe("project");
     expect(listSubjects(db).filter((s) => s.kind === "project").map((s) => s.code)).toEqual(["PSE"]);
     const ms = listMilestones(db, pse().id);
-    expect(ms.map((m) => m.title)).toEqual(["Product-Vision-Entwurf", "Product-Vision-Kolloquium", "Projektabschluss", "Zwischenpräsentation"]);
+    expect(ms.map((m) => m.title)).toEqual(["Product-Vision-Entwurf", "Product-Vision-Kolloquium", "Zwischenpräsentation", "Abschlusspräsentation"]);
+    expect(ms.map((m) => m.due_date).slice(2)).toEqual(["2027-01-29", "2027-03-31"]);
     expect(ms.filter((m) => m.done_at).length).toBe(2);
   });
 
   it("nimmt einen früher angelegten Meilenstein ohne Datum als nächsten", () => {
     const now = new Date("2026-12-11T10:00:00");
+    db.run("UPDATE milestones SET due_date = NULL WHERE title = 'Zwischenpräsentation'");
     expect(nextMilestone(db, pse().id, now)?.title).toBe("Zwischenpräsentation");
     const extra = addMilestone(db, pse().id, { title: "Später ohne Datum" });
     expect(nextMilestone(db, pse().id, now)?.title).toBe("Zwischenpräsentation");
     db.run("UPDATE milestones SET due_date = '2027-01-20' WHERE title = 'Zwischenpräsentation'");
     expect(nextMilestone(db, pse().id, now)?.title).toBe("Zwischenpräsentation");
-    expect(nextMilestone(db, pse().id, new Date("2027-01-21T10:00:00"))?.title).toBe("Projektabschluss");
+    expect(nextMilestone(db, pse().id, new Date("2027-01-21T10:00:00"))?.title).toBe("Abschlusspräsentation");
     db.run("DELETE FROM milestones WHERE id = ?", extra.id);
   });
 

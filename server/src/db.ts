@@ -226,6 +226,13 @@ const MIGRATIONS: string[] = [
   `,
   // 8: von Hand verschobene Lernblöcke bleiben beim Neuplanen liegen
   `ALTER TABLE study_blocks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;`,
+  // 9: PSE-Termine laut Max (12.12.): Zwischenpräsentation Ende Januar, Abschlusspräsentation Ende März
+  `
+  UPDATE milestones SET due_date = '2027-01-29', note = 'Ende Januar, genaues Datum offen'
+    WHERE title = 'Zwischenpräsentation' AND due_date IS NULL AND done_at IS NULL;
+  UPDATE milestones SET title = 'Abschlusspräsentation', note = 'Ende März, genaues Datum offen'
+    WHERE title = 'Projektabschluss' AND done_at IS NULL;
+  `,
 ];
 
 export class Db {

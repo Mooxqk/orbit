@@ -72,7 +72,7 @@ describe("Kalender geändert", () => {
     expect(r).toMatchObject({ changed: true, added: 1 });
     expect(blocksOn(db, "2027-01-12").some((b) => b.start_at === tue[0].start_at)).toBe(false);
     const text = calendarChangeText(db, r, at("2027-01-11", 8));
-    expect(text).toMatch(/^Ein neuer Termin ist dazugekommen, ich habe den Lernplan angepasst\. Jetzt: (heute|morgen) \d{1,2}:\d{2} WT/);
+    expect(text).toMatch(/^Ein neuer Termin ist dazugekommen, ich habe den Lernplan angepasst\. Jetzt: (heute|morgen) \d{1,2}:\d{2} (WT|PSE)/);
   });
 
   it("lässt den Plan beim erneuten Planen weitgehend, wo er war", async () => {

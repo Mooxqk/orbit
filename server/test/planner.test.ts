@@ -345,3 +345,41 @@ describe("Stoff zwei Wochen vorher durch, letzte Woche Fokus auf eine Klausur", 
     expect(tgiInWtWeek.length).toBeGreaterThan(0);
   });
 });
+
+describe("PSE-Arbeitsblöcke", () => {
+  const dec = new Date(2026, 11, 14, 7, 0);
+  const four = [
+    { id: 1, subjectId: 1, label: "WT", startsAt: new Date(2027, 1, 17, 17, 30), durationMin: 120, reviewDays: 2 },
+    { id: 2, subjectId: 2, label: "TGI", startsAt: new Date(2027, 2, 5, 8, 0), durationMin: 120, reviewDays: 2 },
+    { id: 3, subjectId: 3, label: "OS", startsAt: new Date(2027, 2, 17, 15, 0), durationMin: 120, reviewDays: 2 },
+    { id: 4, subjectId: 4, label: "TI", startsAt: new Date(2027, 2, 25, 8, 0), durationMin: 120, reviewDays: 2 },
+  ];
+  const stoff = [1, 2, 3, 4].flatMap((sid) => Array.from({ length: 12 }, (_, i) => ({ id: sid * 100 + i, subjectId: sid, title: `K${i + 1}`, remainingMinutes: 180, position: i })));
+  const pse = { subjectId: 9, label: "PSE", weeklyMinutes: 360, doneThisWeekMinutes: 0, milestones: [{ title: "Zwischenpräsentation", due: new Date(2027, 0, 29) }, { title: "Abschlusspräsentation", due: new Date(2027, 2, 31) }] };
+  const p = planStudy({ now: dec, rules: NEW_RULES, exams: four, topics: stoff, busy: [], projects: [pse] });
+  const projectBlocks = p.blocks.filter((b) => b.kind === "project");
+  const minutesBetween = (from: Date, to: Date) => projectBlocks.filter((b) => b.start >= from && b.start < to).reduce((s, b) => s + (b.end.getTime() - b.start.getTime()) / 60000, 0);
+
+  it("plant jede Woche ungefähr das Wochenziel", () => {
+    // Woche 4.–10.1.: normale Woche ohne Präsentation
+    const m = minutesBetween(new Date(2027, 0, 4), new Date(2027, 0, 11));
+    expect(m).toBeGreaterThanOrEqual(270);
+    expect(m).toBeLessThanOrEqual(450);
+    expect(p.unplaced).toEqual([]);
+  });
+
+  it("legt vor der Zwischenpräsentation mehr drauf und am Tag selbst nichts", () => {
+    const before = minutesBetween(new Date(2027, 0, 22), new Date(2027, 0, 29));
+    expect(before).toBeGreaterThan(minutesBetween(new Date(2027, 0, 4), new Date(2027, 0, 11)));
+    expect(projectBlocks.some((b) => ymd(b.start) === "2027-01-29")).toBe(false);
+    expect(projectBlocks.filter((b) => b.start >= new Date(2027, 0, 22) && b.start < new Date(2027, 0, 29)).every((b) => b.title === "PSE: Zwischenpräsentation vorbereiten")).toBe(true);
+  });
+
+  it("weicht den Fokuswochen aus und arbeitet nach der letzten Klausur bis zur Abschlusspräsentation", () => {
+    // Fokuswoche WT 10.–16.2.: kein PSE
+    expect(minutesBetween(new Date(2027, 1, 10), new Date(2027, 1, 17))).toBe(0);
+    // nach der TI-Klausur (25.3.) bis 30.3. wieder PSE
+    expect(minutesBetween(new Date(2027, 2, 26), new Date(2027, 2, 31))).toBeGreaterThan(0);
+    expect(projectBlocks.some((b) => b.start >= new Date(2027, 2, 31))).toBe(false);
+  });
+});

@@ -3,11 +3,12 @@ import type { Db } from "../db.js";
 import { addDays, Interval, MINUTE, parseYmd, startOfDay, ymd } from "../lib/time.js";
 import { dropFreeLectures, isSeatBooking } from "./lectures.js";
 import { campusDays, commuteMinutes, travelIntervals } from "./travel.js";
-import { BlockPart, DEFAULT_RULES, planStudy, PlannedBlock, PlannerExam, PlannerInput, PlannerReview, PlannerRules, PlannerTopic, PlanResult, REVIEW_ONLY_SHARE, spacedReviewDates } from "./planner.js";
+import { BlockPart, DEFAULT_RULES, planStudy, PlannedBlock, PlannerExam, PlannerInput, PlannerProject, PlannerReview, PlannerRules, PlannerTopic, PlanResult, REVIEW_ONLY_SHARE, spacedReviewDates } from "./planner.js";
 import { listSubjects, listTopics, upcomingExams } from "./subjects.js";
 import * as google from "./google.js";
 import * as time from "./timetracking.js";
 import { practiceFiles } from "./practice.js";
+import { listMilestones, projectWeeklyMinutes } from "./projects.js";
 
 export interface StudyBlock {
   id: number;
@@ -184,7 +185,44 @@ export function buildPlannerInput(db: Db, now: Date, busy: Interval[]): PlannerI
     )
     .map((b) => ({ subjectId: b.subject_id, start: new Date(b.start_at) }));
   const previous = futurePlanned(db, now).map((b) => ({ start: new Date(b.start_at), subjectId: b.subject_id, kind: b.kind }));
-  return { now, rules: getRules(db), exams: plannerExams, topics, reviews, busy: [...busy, ...fixed], taken, previous, daysOff: getDaysOff(db, now), extraDays: getExtraDays(db, now) };
+  return {
+    now,
+    rules: getRules(db),
+    exams: plannerExams,
+    topics,
+    reviews,
+    busy: [...busy, ...fixed],
+    taken,
+    previous,
+    daysOff: getDaysOff(db, now),
+    extraDays: getExtraDays(db, now),
+    projects: plannerProjects(db, now),
+  };
+}
+
+/** Projektfächer (PSE) mit offenen, datierten Meilensteinen und ihrem Wochenziel */
+export function plannerProjects(db: Db, now: Date): PlannerProject[] {
+  const today = ymd(now);
+  const weekStart = startOfDay(addDays(now, -((now.getDay() + 6) % 7)));
+  const out: PlannerProject[] = [];
+  for (const s of listSubjects(db).filter((x) => x.kind === "project")) {
+    const milestones = listMilestones(db, s.id)
+      .filter((m) => m.due_date && !m.done_at && m.due_date >= today)
+      .map((m) => ({ title: m.title, due: parseYmd(m.due_date!) }));
+    if (!milestones.length) continue;
+    const weeklyMinutes = projectWeeklyMinutes(db, s.id, now);
+    if (weeklyMinutes <= 0) continue;
+    const done = time
+      .listEntries(db, weekStart, now)
+      .filter((e) => e.subject_id === s.id)
+      .reduce((sum, e) => {
+        const a = Math.max(new Date(e.start_at).getTime(), weekStart.getTime());
+        const b = Math.min(e.end_at ? new Date(e.end_at).getTime() : now.getTime(), now.getTime());
+        return sum + Math.max(0, (b - a) / MINUTE);
+      }, 0);
+    out.push({ subjectId: s.id, label: s.code, weeklyMinutes, doneThisWeekMinutes: Math.round(done), milestones });
+  }
+  return out;
 }
 
 export interface DiffBlock {
@@ -301,7 +339,10 @@ async function previewWithBusy(db: Db, now: Date): Promise<PlanResult & { calend
 
 function planHorizon(db: Db, now: Date): Date {
   const exams = upcomingExams(db, now);
-  return exams.length ? new Date(exams[exams.length - 1].starts_at) : addDays(now, 1);
+  const last = exams.length ? new Date(exams[exams.length - 1].starts_at) : addDays(now, 1);
+  // Projektarbeit (PSE) geht bis zum letzten Meilenstein, auch nach der letzten Klausur
+  const ms = plannerProjects(db, now).flatMap((p) => p.milestones.map((m) => m.due.getTime()));
+  return new Date(Math.max(last.getTime(), ...ms));
 }
 
 /** Kommende Termine als „Beginn|Ende“, um Änderungen im Kalender zu bemerken */
@@ -569,7 +610,8 @@ export function syncBlockTime(db: Db, b: StudyBlock, status: StudyBlock["status"
   if (tracked > 0) return;
   // Vorab abgehakt (früher gelernt als geplant): die Zeit endet jetzt statt in der Zukunft
   const from = start > now ? new Date(now.getTime() - minutes * MINUTE) : start;
-  const activity = b.kind === "review" ? "Wiederholung" : b.kind === "exam_prep" ? (/ rechnen$/.test(b.title) ? "Altklausur" : "Wiederholung") : "Lernen";
+  const activity =
+    b.kind === "review" ? "Wiederholung" : b.kind === "exam_prep" ? (/ rechnen$/.test(b.title) ? "Altklausur" : "Wiederholung") : b.kind === "project" ? "Programmieren" : "Lernen";
   db.run(
     "INSERT INTO time_entries(subject_id, activity, topic_id, block_id, start_at, end_at, note, source) VALUES(?, ?, ?, ?, ?, ?, ?, 'plan')",
     b.subject_id,

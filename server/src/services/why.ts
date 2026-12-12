@@ -5,6 +5,7 @@ import { addDays, formatDuration, hm, parseYmd, startOfDay, ymd } from "../lib/t
 import { listSubjects, upcomingExams } from "./subjects.js";
 import { calendarBusy, examStatus, getBlock, getRules, listBlocks } from "./study.js";
 import { examProgress } from "./story.js";
+import { listMilestones, projectWeeklyMinutes } from "./projects.js";
 
 export interface BlockWhy {
   blockId: number;
@@ -33,6 +34,26 @@ export function explainBlock(db: Db, id: number, now = new Date()): BlockWhy | n
   const sr = rules.subjectRules?.[String(b.subject_id)];
   const out: string[] = [];
   const facts: BlockWhy["facts"] = [];
+
+  // Projektarbeit (PSE): eigene Erklärung
+  if (b.kind === "project") {
+    const weekly = projectWeeklyMinutes(db, b.subject_id, now);
+    const next = listMilestones(db, b.subject_id).filter((m) => m.due_date && !m.done_at && m.due_date >= day).sort((a, c) => a.due_date!.localeCompare(c.due_date!))[0];
+    if (b.pinned) out.push(`Diesen Block hast du selbst hierhin gezogen. Orbit lässt ihn beim Neuplanen da liegen.`);
+    out.push(`Für ${code} plant Orbit etwa ${formatDuration(weekly)} Arbeitsblöcke pro Woche, verteilt über die Woche. Das Wochenziel kannst du bei ${code} unter „Projektzeit anpassen“ ändern.`);
+    if (next) {
+      const due = parseYmd(next.due_date!);
+      facts.push({ label: next.title, value: dm(due) });
+      out.push(
+        /vorbereiten$/.test(b.title)
+          ? `In der Woche vor der ${next.title} (${dm(due)}) gibt es 50 % mehr Projektzeit, auch in Fokuswochen.`
+          : `Nächster Termin: ${next.title} am ${dm(due)}. In der Klausurphase ist es die Hälfte, in Fokuswochen gar nichts, damit die Klausuren vorgehen.`,
+      );
+    }
+    out.push(`Die Uhrzeit ist eine freie Lücke in deinen Lernzeiten, mit ${rules.bufferMinutes} Minuten Abstand zu Terminen.`);
+    facts.unshift({ label: "Block", value: `${day === ymd(now) ? "heute" : dm(start)} ${hm(start)}–${hm(new Date(b.end_at))}` }, { label: "Pro Woche", value: formatDuration(weekly) });
+    return { blockId: b.id, title: b.title, sentences: out, facts };
+  }
 
   // 1. Was für ein Block ist das?
   if (b.pinned) {

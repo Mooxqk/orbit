@@ -133,9 +133,27 @@ export interface PlannerInput {
   taken?: { subjectId: number; start: Date }[];
   /** Bisheriger Plan (offene, nicht angeheftete Blöcke): Fächer bleiben möglichst auf ihrem Platz */
   previous?: { start: Date; subjectId: number; kind: string }[];
+  /** Projektfächer (PSE): Arbeitsblöcke nach Wochenziel bis zum letzten Meilenstein */
+  projects?: PlannerProject[];
 }
 
-export type BlockKind = "learn" | "review" | "exam_prep";
+export interface PlannerProject {
+  subjectId: number;
+  label: string;
+  /** Wochenziel für Arbeitsblöcke in Minuten */
+  weeklyMinutes: number;
+  /** In dieser Woche schon erfasste Projektzeit (Timer, abgehakte Blöcke) */
+  doneThisWeekMinutes: number;
+  /** Meilensteine mit Datum, noch offen */
+  milestones: { title: string; due: Date }[];
+}
+
+/** Vor einem Meilenstein (Präsentation) so viele Tage mehr Projektzeit */
+export const PROJECT_PUSH_DAYS = 7;
+/** In der Klausurphase nur dieser Anteil des Wochenziels, damit die Klausuren vorgehen */
+export const PROJECT_EXAM_PHASE_SHARE = 0.5;
+
+export type BlockKind = "learn" | "review" | "exam_prep" | "project";
 
 export interface BlockPart {
   topicId: number | null;
@@ -279,7 +297,9 @@ export function planStudy(input: PlannerInput): PlanResult {
   if (exams.length === 0) return { blocks: [], exams: [], unplaced: [], capacityMinutes: 0 };
 
   const lastExam = exams[exams.length - 1];
-  const slots = buildSlots(input, lastExam.startsAt);
+  // Projektarbeit kann über die letzte Klausur hinausgehen (PSE-Abschlusspräsentation Ende März)
+  const lastMilestone = Math.max(0, ...(input.projects ?? []).flatMap((p) => p.milestones.map((m) => startOfDay(m.due).getTime())));
+  const slots = buildSlots(input, new Date(Math.max(lastExam.startsAt.getTime(), lastMilestone)));
   const capacityMinutes = slots.reduce((s, x) => s + minutesOf(x), 0);
 
   // Pro Fach: nächste Klausur, Lern-Deadline (Beginn der Wiederholungsphase) und Arbeitsvorrat
@@ -421,6 +441,42 @@ export function planStudy(input: PlannerInput): PlanResult {
     const share = idx.get(day) ?? (day > [...idx.keys()].pop()! ? 1 : 0);
     return (needed.get(sid) ?? 0) * share;
   };
+  // Projektfächer: Wochenziel gleichmäßig über die Woche, vor Präsentationen mehr, in der Klausurphase weniger,
+  // nicht in Fokuswochen (außer kurz vor einem Meilenstein) und nicht nach dem letzten Meilenstein.
+  const projects = input.projects ?? [];
+  const projPlanned = new Map<string, number>();
+  const weekKey = (day: string) => {
+    const d = new Date(`${day}T12:00:00`);
+    return ymd(addDays(d, -((d.getDay() + 6) % 7)));
+  };
+  const projectCandidate = (day: string, info: { bySubject: Map<number, number> }) => {
+    let best: { subjectId: number; title: string; urgency: number; key: string } | null = null;
+    for (const p of projects) {
+      const upcoming = p.milestones.filter((m) => ymd(m.due) >= day).sort((a, b) => a.due.getTime() - b.due.getTime());
+      if (!upcoming.length) continue;
+      const next = upcoming[0];
+      const daysTo = Math.round((startOfDay(next.due).getTime() - new Date(`${day}T00:00:00`).getTime()) / 86_400_000);
+      if (daysTo <= 0) continue; // am Präsentationstag selbst nichts
+      const push = daysTo <= PROJECT_PUSH_DAYS;
+      if (focusOf.has(day) && !push) continue;
+      if (!allowed(p.subjectId, day)) continue;
+      const today = info.bySubject.get(p.subjectId) ?? 0;
+      if (today >= (push ? 2 : 1)) continue;
+      const weekly = p.weeklyMinutes * (push ? 1.5 : 1) * (inPhase(day) && !push ? PROJECT_EXAM_PHASE_SHARE : 1);
+      const key = `${p.subjectId}:${weekKey(day)}`;
+      const thisWeek = weekKey(day) === weekKey(ymd(input.now));
+      const done = (projPlanned.get(key) ?? 0) + (thisWeek ? p.doneThisWeekMinutes : 0);
+      const dayIdx = (new Date(`${day}T12:00:00`).getDay() + 6) % 7;
+      const soFar = (weekly * (dayIdx + 1)) / 7;
+      const deficit = soFar - done;
+      if (deficit < rules.minBlockMinutes / 2) continue;
+      const urgency = 0.3 + deficit / Math.max(60, weekly);
+      const title = push ? `${p.label}: ${next.title} vorbereiten` : `${p.label}: Projektarbeit`;
+      if (!best || urgency > best.urgency) best = { subjectId: p.subjectId, title, urgency, key };
+    }
+    return best;
+  };
+
   // Kapazität vor dem Verteilen, für die Ampel in den Berichten
   const initialCapacity = new Map<number, number>();
   for (const sid of examBySubject.keys()) initialCapacity.set(sid, remainingCapacity(sid, 0));
@@ -497,10 +553,17 @@ export function planStudy(input: PlannerInput): PlanResult {
       prepPlanned.set(practice.subjectId, (prepPlanned.get(practice.subjectId) ?? 0) + len);
     };
 
-    // 3) Lernstoff nach Dringlichkeit
+    // 3) Lernstoff nach Dringlichkeit, Projektarbeit (PSE) nach Wochenziel
+    const proj = projectCandidate(slot.day, info);
+    const placeProject = () => {
+      const p = proj!;
+      const len = place({ subjectId: p.subjectId, topicId: null, kind: "project", title: p.title }, rules.blockMinutes);
+      projPlanned.set(p.key, (projPlanned.get(p.key) ?? 0) + len);
+    };
     const candidates = [...queues.entries()].filter(([sid, q]) => q.length > 0 && slot.end <= learnDeadline.get(sid)! && allowed(sid, slot.day));
     if (candidates.length === 0) {
-      tryPractice();
+      if (proj) placeProject();
+      else tryPractice();
       continue;
     }
     const scored = candidates.flatMap(([sid, q]) => {
@@ -522,12 +585,17 @@ export function planStudy(input: PlannerInput): PlanResult {
       return [{ sid, urgency }];
     });
     if (scored.length === 0) {
-      // Alle Fächer liegen im Soll: Lücke bleibt frei, außer für Altklausuren eines fertigen Fachs
-      tryPractice();
+      // Alle Fächer liegen im Soll: Lücke bleibt für Projektarbeit oder Altklausuren eines fertigen Fachs
+      if (proj) placeProject();
+      else tryPractice();
       continue;
     }
     scored.sort((a, b) => b.urgency - a.urgency || examBySubject.get(a.sid)!.startsAt.getTime() - examBySubject.get(b.sid)!.startsAt.getTime());
     const chosen = scored[0];
+    if (proj && proj.urgency > chosen.urgency) {
+      placeProject();
+      continue;
+    }
     if (chosen.urgency < -5 && scored.every((s) => s.urgency < -5)) continue; // alle Fächer heute schon ausgereizt
     const q = queues.get(chosen.sid)!;
     const e = examBySubject.get(chosen.sid)!;
