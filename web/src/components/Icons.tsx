@@ -267,3 +267,34 @@ export const IconMenu = (p: P) => (
     <rect x="13.5" y="13.5" width="7" height="7" rx="2" />
   </svg>
 );
+export const IconSpeaker = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
+    <path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" />
+  </svg>
+);
+export const IconAlarm = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="13" r="7.5" />
+    <path d="M12 9.5V13l2.5 1.5M4 4.5 6.5 2.5M20 4.5l-2.5-2M7 19.5 5.5 21.5M17 19.5l1.5 2" />
+  </svg>
+);
+export const IconFlame = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M12 21.5c-3.9 0-6.5-2.6-6.5-6.2 0-3.4 2.4-5.4 3.6-8.3.4 1.9 1.4 3 2.4 3.6.2-3.2 1.7-5.7 4-7.1-.4 2.6.6 4.5 1.9 6.3 1.1 1.6 1.6 3.3 1.6 5.5 0 3.6-3.1 6.2-7 6.2z" />
+    <path d="M12 21.5c-1.7 0-2.8-1.1-2.8-2.7 0-1.8 1.4-2.7 2.1-4.3.9 1 3.5 2.4 3.5 4.3 0 1.6-1.1 2.7-2.8 2.7z" />
+  </svg>
+);
+export const IconSparkle = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9-1.9 5.1-1.9-5.1-5.1-1.9 5.1-1.9z" />
+    <path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" />
+  </svg>
+);
+export const IconTarget = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="12" r="8.5" />
+    <circle cx="12" cy="12" r="4.5" />
+    <circle cx="12" cy="12" r="0.8" fill="currentColor" />
+  </svg>
+);

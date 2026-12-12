@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { NotifySettings, Settings } from "../../lib/types";
+import type { BriefingPrefs, NotifySettings, Settings } from "../../lib/types";
 import { act, errorText, post, put, toast } from "../../lib/api";
 import { useApi } from "../../lib/useApi";
 import { currentSubscription, disablePush, enablePush, isIos, isStandalone, pushSupported } from "../../lib/push";
@@ -90,7 +90,10 @@ export function Notifications() {
             {settings?.lastPush && <div className="small muted mt">Zuletzt: „{settings.lastPush.title}“ am {new Date(settings.lastPush.at).toLocaleString("de-DE")}</div>}
           </div>
         </div>
-        {settings ? <NotifyForm initial={settings.notify} quiet={settings.quiet} /> : <Spinner />}
+        <div className="grid">
+          {settings ? <NotifyForm initial={settings.notify} quiet={settings.quiet} /> : <Spinner />}
+          <BriefingPrefsCard />
+        </div>
       </div>
     </>
   );
@@ -181,6 +184,72 @@ function NotifyForm({ initial, quiet }: { initial: NotifySettings; quiet: Settin
         )}
         <div className="small muted">In der Ruhezeit schickt Orbit nichts, außer du löst es selbst aus.</div>
         <button className="btn primary block" onClick={() => void act(() => put("/settings", { notify: n, quiet: q }), "Gespeichert")}>
+          Speichern
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Persönliches fürs Briefing: Wecker-Tipp (Weg, Fertigmachen, Schlaf) und Geburtstag */
+function BriefingPrefsCard() {
+  const { data } = useApi<BriefingPrefs>("/briefing/prefs");
+  if (!data) return null;
+  return <BriefingPrefsForm key={JSON.stringify(data)} initial={data} />;
+}
+
+function BriefingPrefsForm({ initial }: { initial: BriefingPrefs }) {
+  const [p, setP] = useState(initial);
+  const [bday, setBday] = useState(() => {
+    if (!initial.birthday) return "";
+    const [m, d] = initial.birthday.split("-");
+    return `${Number(d)}.${Number(m)}.`;
+  });
+  const parseBday = (s: string): string | null | undefined => {
+    if (!s.trim()) return null;
+    const m = s.trim().match(/^(\d{1,2})\.\s*(\d{1,2})\.?$/);
+    if (!m) return undefined;
+    const d = Number(m[1]);
+    const mo = Number(m[2]);
+    if (d < 1 || d > 31 || mo < 1 || mo > 12) return undefined;
+    return `${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  };
+  const num = (k: "commuteMin" | "readyMin" | "sleepHours", v: string) => setP((x) => ({ ...x, [k]: Number(v.replace(",", ".")) || 0 }));
+  return (
+    <div className="card" id="briefing">
+      <div className="card-title">Briefing</div>
+      <div className="small muted" style={{ marginBottom: 12 }}>
+        Daraus rechnet das Abendbriefing deinen Wecker: erster Termin minus Weg minus Fertigmachen.
+      </div>
+      <div className="stack" style={{ gap: 12 }}>
+        <div className="field-row">
+          <Field label="Weg zur Uni (min)">
+            <input className="input" inputMode="numeric" value={p.commuteMin} onChange={(e) => num("commuteMin", e.target.value)} />
+          </Field>
+          <Field label="Fertigmachen (min)">
+            <input className="input" inputMode="numeric" value={p.readyMin} onChange={(e) => num("readyMin", e.target.value)} />
+          </Field>
+        </div>
+        <div className="field-row">
+          <Field label="Schlaf (Stunden)">
+            <input className="input" inputMode="decimal" value={String(p.sleepHours).replace(".", ",")} onChange={(e) => num("sleepHours", e.target.value)} />
+          </Field>
+          <Field label="Geburtstag (optional)" hint="z. B. 14.3.">
+            <input className="input" placeholder="TT.MM." value={bday} onChange={(e) => setBday(e.target.value)} />
+          </Field>
+        </div>
+        <button
+          className="btn primary block"
+          onClick={() => {
+            const birthday = parseBday(bday);
+            if (birthday === undefined) {
+              toast("Geburtstag bitte als Tag.Monat, z. B. 14.3.");
+              return;
+            }
+            const sleepHours = Math.min(12, Math.max(4, p.sleepHours || 7.5));
+            void act(() => put("/briefing/prefs", { commuteMin: Math.round(p.commuteMin), readyMin: Math.round(p.readyMin), sleepHours, birthday }), "Gespeichert");
+          }}
+        >
           Speichern
         </button>
       </div>

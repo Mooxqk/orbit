@@ -17,6 +17,7 @@ import {
   IconNote,
   IconSiri,
   IconSliders,
+  IconSpeaker,
   IconTasks,
   IconTime,
   IconToday,
@@ -64,6 +65,7 @@ export const GROUPS: NavGroup[] = [
   {
     title: "Alltag",
     items: [
+      { to: "/briefing", label: "Briefing", sub: "Dein Tag zum Lesen und Vorlesen", icon: IconSpeaker },
       MENSA,
       { to: "/mehr/wetter", label: "Wetter", sub: "Stündlich und 7 Tage", icon: IconCloud },
       { to: "/mehr/briefings", label: "Briefing-Archiv", short: "Briefings", sub: "Frühere Morgen- und Abendbriefings", icon: IconArchive },

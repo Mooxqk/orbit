@@ -28,7 +28,7 @@ const MensaSettings = lazy(() => import("./pages/settings/MensaSettings").then((
 const Shortcuts = lazy(() => import("./pages/settings/Shortcuts").then((m) => ({ default: m.Shortcuts })));
 const Ilias = lazy(() => import("./pages/settings/Ilias").then((m) => ({ default: m.Ilias })));
 const Briefings = lazy(() => import("./pages/settings/Briefings").then((m) => ({ default: m.Briefings })));
-const BriefingDetail = lazy(() => import("./pages/settings/Briefings").then((m) => ({ default: m.BriefingDetail })));
+const BriefingPage = lazy(() => import("./pages/BriefingPage").then((m) => ({ default: m.BriefingPage })));
 const WeatherPage = lazy(() => import("./pages/settings/WeatherPage").then((m) => ({ default: m.WeatherPage })));
 const NotionSettings = lazy(() => import("./pages/settings/NotionSettings").then((m) => ({ default: m.NotionSettings })));
 const AccountsPage = lazy(() => import("./pages/settings/Accounts").then((m) => ({ default: m.AccountsPage })));
@@ -66,7 +66,9 @@ const routes: [RegExp, (m: RegExpMatchArray) => ReactNode][] = [
   [/^\/mehr\/kurzbefehle$/, () => <Shortcuts />],
   [/^\/mehr\/ilias$/, () => <Ilias />],
   [/^\/mehr\/briefings$/, () => <Briefings />],
-  [/^\/mehr\/briefings\/(\d+)$/, (m) => <BriefingDetail id={Number(m[1])} />],
+  [/^\/mehr\/briefings\/(\d+)$/, (m) => <BriefingPage key={m[1]} id={Number(m[1])} />],
+  [/^\/briefing$/, () => <BriefingPage />],
+  [/^\/briefing\/(\d+)$/, (m) => <BriefingPage key={m[1]} id={Number(m[1])} />],
   [/^\/mehr\/wetter$/, () => <WeatherPage />],
   [/^\/mehr\/notion$/, () => <NotionSettings />],
   [/^\/mehr\/einrichtung$/, () => <SetupPage />],

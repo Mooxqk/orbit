@@ -104,7 +104,7 @@ describe("Briefing-Text", () => {
     expect(text).toContain("glatt");
     expect(text).toMatch(/3 h 40 min/);
     expect(text).toContain("Deine Serie steht bei 6 Tagen, so lang wie noch nie");
-    expect(text).toContain("Los geht's um 09:45 mit „TGI Übung“.");
+    expect(text).toContain("Los geht's um 9:45 mit „TGI Übung“.");
     expect(text).toContain("2 Lernblöcke mit zusammen 3 h (OS und TGI)");
     expect(text).toContain("Hähnchen-Curry");
     expect(text).toContain("Noch 27 Tage bis WT, 35 % vom Stoff sind durch");
@@ -143,7 +143,7 @@ describe("Briefing-Text", () => {
     expect(text).toContain("Heute 2 h 50 min gelernt und 2 von 3 Blöcken erledigt.");
     expect(text).toContain("Ein Block ist noch offen");
     expect(text).toContain("Tag 4 in Folge.");
-    expect(text).toContain("Stell dir den Wecker auf 06:45, los musst du um 07:30.");
+    expect(text).toContain("Stell dir den Wecker auf 6:45, los musst du um 7:30.");
     expect(text).toContain("um 23:15 ins Bett");
     expect(text).toContain("Morgen bleibt es trocken");
     expect(text).toContain("Schnitzel");

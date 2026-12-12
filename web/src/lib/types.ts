@@ -324,7 +324,71 @@ export interface Briefing {
   replanAt?: string | null;
   lectureFree?: { until: string; label?: string };
   hints?: { id: string; icon: "umbrella" | "frost" | "cold" | "heat" | "alarm" | "mensa" | "exam" | "task" | "free"; text: string; prio: number }[];
+  /** Briefing als Text im Assistenten-Ton, Satz für Satz (fehlt in älteren Briefings) */
+  story?: string[];
+  /** Hinweise, die schon im Text stehen */
+  storyHintIds?: string[];
+  recap?: BriefingRecap;
+  progress?: ExamProgress[];
+  focus?: { kind: "exam" | "task" | "milestone" | "practice" | "block" | "cards"; text: string; url: string; color?: string } | null;
+  wake?: WakeTip | null;
+  week?: WeekPreview | null;
+  specials?: { id: string; text: string; tone: "party" | "milestone" | "info" }[];
+  sun?: { rise: string; set: string } | null;
   warnings: string[];
+}
+
+export interface BriefingRecap {
+  day: "gestern" | "heute";
+  date: string;
+  minutes: number;
+  avgMinutes: number;
+  blocks: { done: number; partial: number; open: number; total: number };
+  streak: number;
+  bestStreak: number;
+  bySubject: { code: string; color: string; minutes: number }[];
+}
+
+export interface ExamProgress {
+  examId: number;
+  subjectId: number;
+  code: string;
+  color: string;
+  startsAt: string;
+  daysLeft: number;
+  percent: number;
+  totalMinutes: number;
+  remainingMinutes: number;
+  status: "fertig" | "im_plan" | "hinterher" | "ohne_themen";
+  behindMinutes?: number;
+  learnDoneBy?: string;
+}
+
+export interface WakeTip {
+  wake?: string;
+  bed?: string;
+  leave?: string;
+  first: { title: string; at: string; out: boolean };
+  late: boolean;
+}
+
+export interface WeekPreview {
+  label: "Diese Woche" | "Nächste Woche";
+  from: string;
+  to: string;
+  blocks: number;
+  minutes: number;
+  bySubject: { code: string; color: string; minutes: number }[];
+  deadlines: { title: string; date: string; code?: string }[];
+  exams: { code: string; color: string; startsAt: string }[];
+  daysOff: number;
+}
+
+export interface BriefingPrefs {
+  commuteMin: number;
+  readyMin: number;
+  sleepHours: number;
+  birthday: string | null;
 }
 
 export interface PlanResult {

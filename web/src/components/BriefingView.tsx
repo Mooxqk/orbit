@@ -20,6 +20,7 @@ import { StartCard } from "./StartCard";
 import { AwayCard } from "./AwayCard";
 import { RescueCard } from "./Rescue";
 import { ForgottenTimerCard } from "./ForgottenTimer";
+import { shownStory, Specials, StoryTeaser, TEASER_SENTENCES } from "./Story";
 
 type Item =
   | { type: "event"; start: Date; end: Date; title: string; meta?: string; color: string }
@@ -395,14 +396,24 @@ export function BriefingBody({ b, live }: { b: Briefing; live: boolean }) {
         {live && <ExamDoneCard b={b} />}
         {live && <NextCard b={b} />}
         <div className="card">
-          <p className="summary">{b.summary}</p>
+          {b.specials && b.specials.length > 0 && (
+            <div style={{ marginBottom: 12 }}>
+              <Specials specials={b.specials} />
+            </div>
+          )}
+          <StoryTeaser b={b} />
           {b.weather && (
             <div className="small muted mt">
               {b.weather.line}
               {b.weather.advice.length > 0 ? ` · ${b.weather.advice.join(" · ")}` : ""}
             </div>
           )}
-          {b.hints && b.hints.length > 0 && <Hints hints={b.hints} />}
+          {(() => {
+            // Hinweise, die schon im sichtbaren Anfang des Texts stehen, nicht doppelt zeigen
+            const shown = shownStory(b).slice(0, TEASER_SENTENCES);
+            const rest = (b.hints ?? []).filter((h) => !shown.includes(h.text));
+            return rest.length > 0 ? <Hints hints={rest} /> : null;
+          })()}
         </div>
         {live && b.kind === "evening" && <EveningCheck b={b} />}
         <div className="card">

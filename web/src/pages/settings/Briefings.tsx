@@ -1,7 +1,5 @@
-import type { Briefing } from "../../lib/types";
 import { useApi } from "../../lib/useApi";
 import { Link } from "../../lib/router";
-import { BriefingBody } from "../../components/BriefingView";
 import { Empty, PageHead, Spinner } from "../../components/ui";
 import { IconChevron } from "../../components/Icons";
 
@@ -27,7 +25,7 @@ export function Briefings() {
       ) : (
         <div className="card flat list">
           {data.map((b) => (
-            <Link key={b.id} to={`/mehr/briefings/${b.id}`} className="row tap">
+            <Link key={b.id} to={`/briefing/${b.id}`} className="row tap">
               <div className="grow">
                 <div className="title">
                   {b.dateLabel} · {b.kind === "evening" ? "Abend" : "Morgen"}
@@ -41,16 +39,6 @@ export function Briefings() {
           ))}
         </div>
       )}
-    </>
-  );
-}
-
-export function BriefingDetail({ id }: { id: number }) {
-  const { data } = useApi<Briefing>(`/briefings/${id}`);
-  return (
-    <>
-      <PageHead title={data ? (data.kind === "evening" ? "Abendbriefing" : "Morgenbriefing") : "Briefing"} sub={data?.dateLabel} backTo="/mehr/briefings" />
-      {!data ? <Spinner /> : <BriefingBody b={data} live={false} />}
     </>
   );
 }

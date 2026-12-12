@@ -202,7 +202,7 @@ export function pickFocus(f: FocusInput): Focus | null {
   const dueToday = f.tasks.filter((t) => t.bucket === "heute");
   if (dueToday.length) {
     const t = dueToday[0];
-    const time = t.due_at && !t.all_day ? ` bis ${hm(new Date(t.due_at))} Uhr` : " heute";
+    const time = t.due_at && !t.all_day ? ` bis ${hm(new Date(t.due_at))} Uhr` : "";
     return { kind: "task", text: `${quote(t.title)}${time} erledigen`, url: "/aufgaben" };
   }
   const ms = f.milestones.find((m) => m.daysLeft <= 1);
@@ -406,6 +406,10 @@ export interface StoryInput {
   examMinutes?: number;
 }
 
+/** Uhrzeit im Fließtext ohne führende Null: „9:45“ statt „09:45“ */
+const nz = (s: string) => s.replace(/^0(\d)/, "$1");
+const clk = (d: Date) => nz(hm(d));
+
 /** Fester Zufall pro Tag: gleiche Sätze beim Neuladen, morgen andere. */
 function seeded(seed: string) {
   let h = 2166136261;
@@ -447,12 +451,14 @@ export function writeStory(i: StoryInput): { sentences: string[]; hintIds: strin
   const out: string[] = [];
   const used: string[] = [];
   for (const sp of i.specials ?? []) out.push(sp.text);
-  const hintsTop = (i.hints ?? []).filter((h) => h.prio >= 70);
+  // Wichtige Hinweise, davon höchstens ein Schirm im Text (weitere stehen darunter in der Liste)
+  let umbrellas = 0;
+  const hintsTop = (i.hints ?? []).filter((h) => h.prio >= 70).filter((h) => h.icon !== "umbrella" || ++umbrellas <= 1);
 
   if (i.kind === "morning") {
     const examToday = i.exams.find((e) => e.daysLeft <= 0);
     if (examToday) {
-      out.push(`Heute ist die ${examToday.code}-Klausur um ${hm(new Date(examToday.startsAt))} Uhr${examToday.location ? ` (${examToday.location})` : ""}.`);
+      out.push(`Heute ist die ${examToday.code}-Klausur um ${clk(new Date(examToday.startsAt))} Uhr${examToday.location ? ` (${examToday.location})` : ""}.`);
       if (i.examMinutes && i.examMinutes >= 60) out.push(`Du hast insgesamt ${formatDuration(i.examMinutes)} dafür gelernt. Du bist vorbereitet.`);
       const rain = hintsTop.find((h) => h.icon === "umbrella");
       if (rain) {
@@ -471,7 +477,7 @@ export function writeStory(i: StoryInput): { sentences: string[]; hintIds: strin
         let line = fill(pick(`${s}r`, ["Gestern hast du {d} gelernt", "Gestern kamen {d} Lernzeit zusammen", "{d} gelernt gestern"]), { d: formatDuration(r.minutes) });
         if (r.avgMinutes >= 30 && r.minutes >= r.avgMinutes * 1.3) line += pick(`${s}ra`, [", deutlich mehr als sonst", ", mehr als dein Schnitt"]);
         else if (r.avgMinutes >= 30 && r.minutes < r.avgMinutes * 0.6) line += ", etwas weniger als sonst";
-        if (r.streak >= 3 && !STREAKS.includes(r.streak)) {
+        if (r.streak >= 3) {
           line += r.streak >= r.bestStreak && r.streak >= 5 ? `. Deine Serie steht bei ${r.streak} Tagen, so lang wie noch nie` : `. Deine Serie steht bei ${r.streak} Tagen`;
         }
         out.push(`${line}.`);
@@ -489,10 +495,12 @@ export function writeStory(i: StoryInput): { sentences: string[]; hintIds: strin
       out.push(i.dayOffReason ? `Heute ist lernfrei für ${i.dayOffReason}.` : pick(`${s}o`, ["Heute hast du dir frei genommen. Genieß es.", "Freier Tag heute. Lad die Akkus auf."]));
     } else if (first) {
       const full = timed.length + learn.length >= 5;
-      const startTxt = first.at > i.now ? `${full ? "Voller Tag: " : ""}Los geht's um ${hm(first.at)} mit ${quote(first.title)}.` : full ? "Voller Tag." : "";
+      const startTxt = first.at > i.now ? `${full ? "Voller Tag: " : ""}Los geht's um ${clk(first.at)} mit ${quote(first.title)}.` : full ? "Voller Tag." : "";
       const learnTxt = learn.length
-        ? `${timed.length ? "Dazu kommen" : "Auf dem Plan stehen"} ${plural(learn.length, "Lernblock", "Lernblöcke")}${learnMin >= 60 ? ` mit zusammen ${formatDuration(learnMin)}` : ""} (${codesOf(learn)}).`
-        : "";
+        ? `Insgesamt ${plural(learn.length, "Lernblock", "Lernblöcke")}${learnMin >= 60 ? ` mit zusammen ${formatDuration(learnMin)}` : ""} (${codesOf(learn)})${timed.length ? ` und ${plural(timed.length, "Termin", "Termine")}` : ""}.`
+        : timed.length > 1
+          ? `Heute ${plural(timed.length, "Termin", "Termine")}, keine Lernblöcke.`
+          : "";
       const line = `${startTxt} ${learnTxt}`.trim();
       if (line) out.push(line);
     } else {
@@ -533,8 +541,8 @@ export function writeStory(i: StoryInput): { sentences: string[]; hintIds: strin
   const examTomorrow = i.exams.find((e) => e.daysLeft === 1);
   const r = i.recap;
   if (examTomorrow) {
-    out.push(`Morgen ist die ${examTomorrow.code}-Klausur um ${hm(new Date(examTomorrow.startsAt))} Uhr${examTomorrow.location ? ` (${examTomorrow.location})` : ""}.`);
-    if (i.wake?.wake) out.push(`Stell dir den Wecker auf ${i.wake.wake}${i.wake.leave ? ` und geh spätestens um ${i.wake.leave} los` : ""}.`);
+    out.push(`Morgen ist die ${examTomorrow.code}-Klausur um ${clk(new Date(examTomorrow.startsAt))} Uhr${examTomorrow.location ? ` (${examTomorrow.location})` : ""}.`);
+    if (i.wake?.wake) out.push(`Stell dir den Wecker auf ${nz(i.wake.wake)}${i.wake.leave ? ` und geh spätestens um ${nz(i.wake.leave)} los` : ""}.`);
     out.push(pick(`${s}x`, ["Heute nichts Neues mehr lernen, lieber früh schlafen. Du bist vorbereitet.", "Leg die Unterlagen weg und schlaf gut. Du hast genug getan."]));
     return { sentences: out, hintIds: used };
   }
@@ -544,18 +552,26 @@ export function writeStory(i: StoryInput): { sentences: string[]; hintIds: strin
       out.push(fill(pick(`${s}a`, ["Alles geschafft: {n} von {n} Blöcken und {d} gelernt. Stark.", "{d} gelernt und alle {n} Blöcke erledigt. Sehr gut.", "Alle {n} Blöcke erledigt, {d} gelernt. So soll's sein."]), { n: r.blocks.total, d: formatDuration(r.minutes) }));
     } else if (r.blocks.total > 0) {
       const done = r.blocks.done + r.blocks.partial;
-      out.push(`Heute ${r.minutes >= 1 ? `${formatDuration(r.minutes)} gelernt und ` : ""}${done} von ${r.blocks.total} Blöcken erledigt.`);
-      if (r.blocks.open) out.push(r.blocks.open === 1 ? "Ein Block ist noch offen. Hak ihn im Abendcheck ab, dann plane ich richtig weiter." : `${r.blocks.open} Blöcke sind noch offen. Hak sie im Abendcheck ab, dann plane ich richtig weiter.`);
+      if (done === 0 && r.blocks.open === r.blocks.total) {
+        out.push(
+          r.blocks.total === 1
+            ? "Dein Lernblock von heute ist noch offen. Hak ihn im Abendcheck ab, dann plane ich richtig weiter."
+            : `Deine ${r.blocks.total} Lernblöcke von heute sind noch offen. Hak sie im Abendcheck ab, dann plane ich richtig weiter.`,
+        );
+      } else {
+        out.push(`Heute ${r.minutes >= 1 ? `${formatDuration(r.minutes)} gelernt und ` : ""}${done} von ${r.blocks.total} Blöcken erledigt.`);
+        if (r.blocks.open) out.push(r.blocks.open === 1 ? "Ein Block ist noch offen. Hak ihn im Abendcheck ab, dann plane ich richtig weiter." : `${r.blocks.open} Blöcke sind noch offen. Hak sie im Abendcheck ab, dann plane ich richtig weiter.`);
+      }
     } else if (r.minutes >= 15) out.push(`Heute ${formatDuration(r.minutes)} gelernt.`);
     if (r.minutes >= 15 && r.streak >= 3 && !STREAKS.includes(r.streak)) out.push(r.streak >= r.bestStreak && r.streak >= 5 ? `Tag ${r.streak} in Folge, neuer Rekord.` : `Tag ${r.streak} in Folge.`);
   }
   const w = i.wake;
-  if (w?.late) out.push(`Morgen kannst du ausschlafen, los geht's erst um ${hm(new Date(w.first.at))} mit ${quote(w.first.title)}.`);
+  if (w?.late) out.push(`Morgen kannst du ausschlafen, los geht's erst um ${clk(new Date(w.first.at))} mit ${quote(w.first.title)}.`);
   else if (w?.wake) {
     const early = Number(w.wake.slice(0, 2)) < 7;
     out.push(
-      `Morgen geht's um ${hm(new Date(w.first.at))} mit ${quote(w.first.title)} los. Stell dir den Wecker auf ${w.wake}${w.leave ? `, los musst du um ${w.leave}` : ""}.` +
-        (early && w.bed ? ` Für genug Schlaf heißt das: um ${w.bed} ins Bett.` : ""),
+      `Morgen geht's um ${clk(new Date(w.first.at))} mit ${quote(w.first.title)} los. Stell dir den Wecker auf ${nz(w.wake)}${w.leave ? `, los musst du um ${nz(w.leave)}` : ""}.` +
+        (early && w.bed ? ` Für genug Schlaf heißt das: um ${nz(w.bed)} ins Bett.` : ""),
     );
   } else if (i.tomorrow && !i.tomorrow.events.some((e) => !e.allDay) && !i.tomorrow.blocks.some((b) => b.status === "planned")) {
     out.push("Morgen ist nichts geplant.");
