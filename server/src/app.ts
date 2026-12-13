@@ -9,6 +9,12 @@ import type { SocialHub } from "./social.js";
 
 export function createApp(db: Db, webDist = config.webDist, opts: { accounts?: AccountsApi; social?: SocialHub } = {}) {
   const app = new Hono();
+  // App-Symbol, Favicon und Manifest holt iOS (Zum Home-Bildschirm) bzw. der Browser beim Installieren
+  // als „cross-site“-Anfrage. Mit Cross-Origin-Resource-Policy: same-origin kann das scheitern, dann zeigt iOS nur einen Buchstaben.
+  app.use("*", async (c, next) => {
+    await next(); // läuft nach secureHeaders (das weiter innen sitzt) und überschreibt nur hier
+    if (/^\/(icons\/|apple-touch-icon|favicon|manifest\.webmanifest)/.test(c.req.path)) c.res.headers.set("Cross-Origin-Resource-Policy", "cross-origin");
+  });
   app.use(
     "*",
     secureHeaders({
