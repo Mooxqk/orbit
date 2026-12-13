@@ -51,6 +51,8 @@ export interface SheetSummary {
   state: "safe" | "ok" | "tight" | "lost" | "unknown";
   next: { id: number; title: string; due_at: string } | null;
   notionGoal: boolean;
+  expectedEstimated?: boolean;
+  estimatedUntil?: string | null;
 }
 
 export interface SheetsData {

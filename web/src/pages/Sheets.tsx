@@ -4,7 +4,7 @@ import { useState } from "react";
 import { act, del, post, put, toast } from "../lib/api";
 import { useApi } from "../lib/useApi";
 import { useStore } from "../lib/store";
-import { addDays, fromLocalInput, relDay, startOfDay, toLocalInput, ymd } from "../lib/format";
+import { addDays, fromLocalInput, relDay, shortDate, startOfDay, toLocalInput, ymd } from "../lib/format";
 import {
   dayKey,
   dueText,
@@ -60,7 +60,9 @@ function SummaryCard({ s, onGoal }: { s: SheetSummary; onGoal: () => void }) {
     if (s.state === "safe") return "Ziel erreicht. Alles Weitere ist Bonus.";
     if (s.state === "lost") return `Es fehlen ${num(s.needed ?? 0)} Punkte, mit den übrigen Blättern geht das nicht mehr.`;
     if (s.perSheet != null)
-      return `Noch ${num(s.needed ?? 0)} Punkte in ${plural(s.open, "Blatt", "Blättern")}, also etwa ${num(s.perSheet)} pro Blatt${s.perSheetPct != null ? ` (${Math.round(s.perSheetPct * 100)} %)` : ""}.`;
+      return `Noch ${num(s.needed ?? 0)} Punkte in ${s.expectedEstimated ? "etwa " : ""}${plural(s.open, "Blatt", "Blättern")}, also etwa ${num(s.perSheet)} pro Blatt${s.perSheetPct != null ? ` (${Math.round(s.perSheetPct * 100)} %)` : ""}.${
+        s.expectedEstimated && s.perSheetPct != null && s.perSheetPct > 1 ? " Das geht nur, wenn mehr Blätter kommen, als Orbit schätzt." : ""
+      }`;
     return `Noch ${num(s.needed ?? 0)} Punkte.`;
   })();
   return (
@@ -89,7 +91,7 @@ function SummaryCard({ s, onGoal }: { s: SheetSummary; onGoal: () => void }) {
       <div className="tiny muted" style={{ marginTop: 6 }}>
         {[
           s.rate != null ? `bisher ${Math.round(s.rate * 100)} %` : null,
-          `${s.graded} von ${Math.max(s.sheets, s.expected ?? 0)} bewertet`,
+          `${s.graded} von ${s.expectedEstimated ? "etwa " : ""}${Math.max(s.sheets, s.expected ?? 0)} bewertet`,
           s.dropWorst > 0 ? `${s.dropped} von ${s.dropWorst} gestrichen` : null,
           s.bonus > 0 ? `+${num(s.bonus)} Bonus` : null,
           s.next ? `nächste Abgabe ${relDay(s.next.due_at)}` : null,
@@ -97,6 +99,14 @@ function SummaryCard({ s, onGoal }: { s: SheetSummary; onGoal: () => void }) {
           .filter(Boolean)
           .join(" · ")}
       </div>
+      {s.expectedEstimated && (
+        <div className="tiny muted" style={{ marginTop: 4 }}>
+          Geschätzt: etwa {s.expected} Blätter bis {shortDate(s.estimatedUntil!)}{" "}
+          <button className="link-btn" style={{ color: "var(--text2)" }} onClick={onGoal}>
+            Anpassen
+          </button>
+        </div>
+      )}
       <button className="btn small ghost schein-goal" onClick={onGoal}>
         Ziel {goalButtonText(s)}
         {s.notionGoal && s.mode !== "sheets" ? " · Notion" : ""}
@@ -169,7 +179,7 @@ function GoalSheet({ s, goalSource, onClose }: { s: SheetSummary; goalSource: st
         )}
         <div className="field-row">
           <Field label="Blätter im Semester" hint="Zählt auch Blätter, die noch nicht draußen sind.">
-            <input className="input" inputMode="numeric" value={expected} placeholder={String(s.sheets)} onChange={(e) => setExpected(e.target.value)} />
+            <input className="input" inputMode="numeric" value={expected} placeholder={s.expected != null ? `${s.expected} (geschätzt)` : String(s.sheets)} onChange={(e) => setExpected(e.target.value)} />
           </Field>
           {mode !== "sheets" && (
             <Field label="Streichblätter" hint="Die schlechtesten zählen nicht.">

@@ -4,7 +4,8 @@
 
 import type { Db } from "../db.js";
 import { addDays, ymd } from "../lib/time.js";
-import { listSubjects, type Subject } from "./subjects.js";
+import { listSubjects, upcomingExams, type Subject } from "./subjects.js";
+import { getLectureSettings, type DayRange } from "./lectures.js";
 import {
   dateToOrbit,
   findSubjectProp,
@@ -258,6 +259,63 @@ export interface SheetSummary {
   state: "safe" | "ok" | "tight" | "lost" | "unknown";
   next: { id: number; title: string; due_at: string } | null;
   notionGoal: boolean;
+  /** Anzahl der Blätter geschätzt (Rhythmus bis Vorlesungsende), weil keine eingetragen ist */
+  expectedEstimated: boolean;
+  /** bis wann die Schätzung Blätter erwartet (JJJJ-MM-TT) */
+  estimatedUntil: string | null;
+}
+
+export interface SheetEstimate {
+  /** so viele Blätter kommen voraussichtlich noch */
+  future: number;
+  until: string;
+}
+
+/** Ende der Vorlesungszeit am KIT, grob: Wintersemester Mitte Februar, Sommersemester Ende Juli. */
+export function lectureEndFor(now: Date): Date {
+  const m = now.getMonth();
+  if (m >= 3 && m <= 7) return new Date(now.getFullYear(), 6, 25, 23, 59);
+  return new Date(m >= 8 ? now.getFullYear() + 1 : now.getFullYear(), 1, 13, 23, 59);
+}
+
+/**
+ * Wie viele Blätter kommen noch? In Notion stehen meist nur die Blätter, die schon draußen sind. Ohne diese
+ * Schätzung hieße es nach drei Blättern „nicht mehr erreichbar“. Rhythmus aus den Abgaben (wöchentlich,
+ * zweiwöchentlich), weiter bis eine Woche vor der Klausur bzw. bis Vorlesungsende, ohne vorlesungsfreie Zeit.
+ */
+export function estimateFutureSheets(dues: string[], now: Date, examAt: Date | null, free: DayRange[]): SheetEstimate | null {
+  const days = [...new Set(dues.map((d) => ymd(new Date(d))))].sort();
+  let end = lectureEndFor(now);
+  if (examAt) {
+    const beforeExam = addDays(examAt, -7);
+    if (beforeExam < end) end = beforeExam;
+  }
+  if (end <= now) return { future: 0, until: ymd(end) };
+  // Reicht die Liste schon weit in die Zukunft (z. B. als Serie angelegt), ist sie wohl vollständig
+  if (days.length && new Date(`${days[days.length - 1]}T12:00:00`) > addDays(now, 14)) return null;
+  const gaps: number[] = [];
+  for (let i = 1; i < days.length; i++) {
+    const g = Math.round((new Date(days[i]).getTime() - new Date(days[i - 1]).getTime()) / 86_400_000);
+    // Lücken über die Ferien oder doppelte Wochen nicht als Rhythmus nehmen
+    if (g >= 5 && g <= 21) gaps.push(g);
+  }
+  gaps.sort((a, b) => a - b);
+  const median = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 7;
+  const step = median >= 11 ? 14 : 7;
+  const breaks: DayRange[] = [...free];
+  // Weihnachtspause, falls keine vorlesungsfreie Zeit eingetragen ist
+  for (const y of [now.getFullYear() - 1, now.getFullYear()]) if (!free.some((r) => r.from <= `${y}-12-27` && r.to >= `${y}-12-27`)) breaks.push({ from: `${y}-12-23`, to: `${y + 1}-01-06` });
+  const inBreak = (day: string) => breaks.some((r) => day >= r.from && day <= r.to);
+  let cur = days.length ? new Date(`${days[days.length - 1]}T12:00:00`) : new Date(now);
+  let future = 0;
+  for (let i = 0; i < 60; i++) {
+    cur = addDays(cur, step);
+    if (ymd(cur) > ymd(end)) break;
+    if (cur < now && days.length) continue;
+    if (inBreak(ymd(cur))) continue;
+    future++;
+  }
+  return { future, until: ymd(end) };
 }
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -267,12 +325,26 @@ export function summarize(db: Db, now = new Date()): SheetSummary[] {
   const ids = new Set(sheets.map((s) => s.subject_id).filter((x): x is number => x != null));
   for (const g of db.all<{ subject_id: number }>("SELECT subject_id FROM sheet_goals")) ids.add(g.subject_id);
   const subjects = listSubjects(db, true).filter((s) => ids.has(s.id));
-  return subjects.map((sub) => summarizeSubject(sub, sheets.filter((s) => s.subject_id === sub.id), getGoal(db, sub.id), now));
+  const exams = upcomingExams(db, now);
+  const free = getLectureSettings(db).free;
+  return subjects.map((sub) => {
+    const own = sheets.filter((s) => s.subject_id === sub.id);
+    const exam = exams.find((e) => e.subject_id === sub.id);
+    const dues = own.filter((s) => (s.kind ?? "normal") === "normal" && s.due_at).map((s) => s.due_at!);
+    const est = dues.length ? estimateFutureSheets(dues, now, exam ? new Date(exam.starts_at) : null, free) : null;
+    return summarizeSubject(sub, own, getGoal(db, sub.id), now, est);
+  });
 }
 
 const ratio = (s: Sheet) => (s.points == null ? 0 : s.max_points ? s.points / s.max_points : 1);
 
-export function summarizeSubject(sub: Pick<Subject, "id" | "code" | "name" | "color">, all: Sheet[], goal: SheetGoal | undefined, now = new Date()): SheetSummary {
+export function summarizeSubject(
+  sub: Pick<Subject, "id" | "code" | "name" | "color">,
+  all: Sheet[],
+  goal: SheetGoal | undefined,
+  now = new Date(),
+  estimate: SheetEstimate | null = null,
+): SheetSummary {
   const list = all.filter((s) => (s.kind ?? "normal") !== "excluded");
   const bonusSheets = list.filter((s) => s.kind === "bonus");
   const normal = list.filter((s) => s.kind !== "bonus");
@@ -282,7 +354,9 @@ export function summarizeSubject(sub: Pick<Subject, "id" | "code" | "name" | "co
   const pending = normal.filter((s) => s.points == null && s.status !== "skipped");
   const withMax = normal.filter((s) => s.max_points != null && s.max_points > 0);
   const avgMax = withMax.length ? withMax.reduce((a, s) => a + s.max_points!, 0) / withMax.length : null;
-  const expected = goal?.expected_sheets ?? null;
+  // Anzahl im Semester: eingetragen, sonst geschätzt (Rhythmus bis Vorlesungsende)
+  const estimated = goal?.expected_sheets == null && estimate != null;
+  const expected = goal?.expected_sheets ?? (estimate ? normal.length + estimate.future : null);
   const future = expected != null ? Math.max(0, expected - normal.length) : 0;
   const mode = goalKind(goal);
   // Streichblätter: die schlechtesten entschiedenen Blätter fallen raus, übrige Streichungen gelten für kommende
@@ -319,6 +393,8 @@ export function summarizeSubject(sub: Pick<Subject, "id" | "code" | "name" | "co
     bonus: round1(bonus),
     next: next ? { id: next.id, title: next.title, due_at: next.due_at! } : null,
     notionGoal: Boolean(goal?.notion_id),
+    expectedEstimated: estimated,
+    estimatedUntil: estimated ? estimate!.until : null,
   };
 
   if (mode === "sheets") {
@@ -327,7 +403,7 @@ export function summarizeSubject(sub: Pick<Subject, "id" | "code" | "name" | "co
     const passed = decided.filter((s) => s.points != null && ratio(s) >= passPct / 100 - 1e-9).length;
     const needed = required != null ? Math.max(0, required - passed) : null;
     let state: SheetSummary["state"] = "unknown";
-    if (needed != null) state = needed === 0 ? "safe" : needed > openAll ? "lost" : needed / openAll > 0.75 ? "tight" : "ok";
+    if (needed != null) state = needed === 0 ? "safe" : needed > openAll ? (estimated ? "tight" : "lost") : needed / openAll > 0.75 ? "tight" : "ok";
     return {
       ...base,
       open: openAll,
@@ -349,7 +425,8 @@ export function summarizeSubject(sub: Pick<Subject, "id" | "code" | "name" | "co
   let state: SheetSummary["state"] = "unknown";
   if (needed != null) {
     if (needed <= 0) state = "safe";
-    else if (open === 0 || (remainingPossible != null && needed > remainingPossible + 1e-9)) state = "lost";
+    // Mit geschätzter Blattzahl nie „verloren“: es können mehr Blätter kommen als gedacht
+    else if (open === 0 || (remainingPossible != null && needed > remainingPossible + 1e-9)) state = estimated ? "tight" : "lost";
     else if (perSheetPct != null && perSheetPct > 0.75) state = "tight";
     else state = "ok";
   }
