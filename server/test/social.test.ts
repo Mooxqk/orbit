@@ -156,6 +156,33 @@ describe("Freunde", () => {
     expect((await call(lena, "GET", "/api/social")).json.meetups).toEqual([]);
   });
 
+  it("Treffen ändern, eigenes Emoji, Orte und Vorlagen merken", async () => {
+    const made = await call(max, "POST", "/api/social/meetups", { kind: "lernen", emoji: "🧠", place: "Infobau", start: tomorrowAt(15).toISOString(), end: tomorrowAt(16, 30).toISOString(), invite: [ids.lena] });
+    expect(made.json).toMatchObject({ emoji: "🧠", place: "Infobau" });
+    await call(lena, "POST", `/api/social/meetups/${made.json.id}/respond`, { response: "yes" });
+    // Lena darf nicht ändern, Max schon; neue Zeit behält die Dauer
+    expect((await call(lena, "PUT", `/api/social/meetups/${made.json.id}`, { place: "Bib" })).status).toBe(403);
+    const moved = await call(max, "PUT", `/api/social/meetups/${made.json.id}`, { start: tomorrowAt(17).toISOString(), place: "KIT-Bibliothek", note: "Altklausur 2024" });
+    expect(moved.status).toBe(200);
+    expect(moved.json).toMatchObject({ place: "KIT-Bibliothek", note: "Altklausur 2024", emoji: "🧠" });
+    expect(new Date(moved.json.end).getTime()).toBe(tomorrowAt(18, 30).getTime());
+    expect(moved.json.people.find((p: { name: string }) => p.name === "Lena").response).toBe("yes");
+    expect((await call(max, "PUT", `/api/social/meetups/${made.json.id}`, { end: tomorrowAt(16).toISOString() })).status).toBe(400);
+    // nachträglich einladen: nur Freunde
+    expect((await call(max, "PUT", `/api/social/meetups/${made.json.id}`, { invite: ["gibt-es-nicht"] })).status).toBe(400);
+    const more = await call(max, "PUT", `/api/social/meetups/${made.json.id}`, { invite: [ids.tom] });
+    expect(more.json.people.map((x: { name: string; response: string | null }) => `${x.name}:${x.response}`)).toEqual(["Max:yes", "Lena:yes", "Tom:null"]);
+    const o = (await call(max, "GET", "/api/social")).json;
+    expect(o.places).toEqual(expect.arrayContaining(["KIT-Bibliothek"]));
+    expect(o.prefs.meetupDefaults.lernen).toEqual({ minutes: 90, place: "Infobau" });
+    // eigene Status-Vorlagen, null stellt die eingebauten wieder her
+    const p = await call(max, "PUT", "/api/social/prefs", { presets: [{ emoji: "🏓", text: "Tischtennis" }, { emoji: null, text: "Am Pendeln" }] });
+    expect(p.json.presets).toHaveLength(2);
+    expect((await call(max, "PUT", "/api/social/prefs", { presets: [{ emoji: null, text: "" }] })).status).toBe(400);
+    expect((await call(max, "PUT", "/api/social/prefs", { presets: null })).json.presets).toBeNull();
+    await call(max, "DELETE", `/api/social/meetups/${made.json.id}`);
+  });
+
   it("Gruppen: PSE-Team mit Notiz, Gruppentreffen lädt alle ein", async () => {
     const g = await call(max, "POST", "/api/social/groups", { name: "PSE-Team", emoji: "👥", members: [ids.lena, ids.tom] });
     expect(g.status).toBe(201);

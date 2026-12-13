@@ -27,14 +27,34 @@ export const MEETUP_KINDS: Record<MeetupKind, { emoji: string; label: string; mi
   sonst: { emoji: "✨", label: "Treffen", minutes: 60 },
 };
 
+export interface StatusPreset {
+  emoji: string | null;
+  text: string;
+}
+
 export interface SocialPrefs {
   /** Laufender Timer erscheint bei Freunden als „lernt gerade …“ */
   shareTimer: boolean;
   /** Zugesagte Treffen hält der Lernplan frei und sie stehen im Tagesablauf */
   meetupsInPlan: boolean;
+  /** eigene Status-Vorlagen (null: die eingebauten) */
+  presets: StatusPreset[] | null;
+  /** zuletzt gewählte Dauer und Ort pro Art (Vorschlag fürs nächste Treffen) */
+  meetupDefaults: Partial<Record<MeetupKind, { minutes: number; place: string | null }>>;
 }
 
-export const DEFAULT_SOCIAL_PREFS: SocialPrefs = { shareTimer: true, meetupsInPlan: true };
+export const DEFAULT_SOCIAL_PREFS: SocialPrefs = { shareTimer: true, meetupsInPlan: true, presets: null, meetupDefaults: {} };
+
+export interface MeetupPatch {
+  title?: string | null;
+  emoji?: string | null;
+  place?: string | null;
+  start?: string;
+  end?: string | null;
+  note?: string | null;
+  /** zusätzlich einladen */
+  invite?: string[];
+}
 
 export interface FriendStatus {
   emoji: string | null;
@@ -70,6 +90,7 @@ interface MeetupRow {
   starts_at: string;
   ends_at: string;
   note: string | null;
+  emoji: string | null;
   group_id: number | null;
   cancelled: number;
 }
@@ -302,7 +323,7 @@ export class SocialHub {
   /* ------------------------------------------------------------ Treffen */
 
   createMeetup(
-    m: { kind: MeetupKind; title?: string | null; place?: string | null; start: string; end?: string | null; note?: string | null; invite?: string[]; groupId?: number | null },
+    m: { kind: MeetupKind; title?: string | null; emoji?: string | null; place?: string | null; start: string; end?: string | null; note?: string | null; invite?: string[]; groupId?: number | null },
     now = new Date(),
   ): MeetupView {
     const me = this.me();
@@ -324,12 +345,14 @@ export class SocialHub {
     }
     if (!invite.length) throw new SocialError("Wen willst du einladen?");
     const title = (m.title?.trim() || MEETUP_KINDS[kind].label).slice(0, 60);
+    const place = m.place?.trim().slice(0, 80) || null;
     const id = this.main.run(
-      "INSERT INTO meetups (creator, kind, title, place, starts_at, ends_at, note, group_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO meetups (creator, kind, title, emoji, place, starts_at, ends_at, note, group_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       me,
       kind,
       title,
-      m.place?.trim().slice(0, 80) || null,
+      m.emoji?.trim().slice(0, 16) || null,
+      place,
       start.toISOString(),
       end.toISOString(),
       m.note?.trim().slice(0, 300) || null,
@@ -338,16 +361,73 @@ export class SocialHub {
     ).lastInsertRowid;
     for (const x of invite) this.main.run("INSERT INTO meetup_invites (meetup_id, account) VALUES (?, ?)", id, x);
     const view = this.meetup(id, now)!;
-    const who = this.account(me).name;
-    for (const x of invite) {
-      this.notify(x, {
-        title: `${MEETUP_KINDS[kind].emoji} ${title} ${whenText(start, now)}?`,
-        body: `${who} fragt${view.group ? ` in „${view.group.name}“` : ""}${view.place ? `: ${view.place}` : ""}. Tippe zum Zu- oder Absagen.`,
-        url: "/freunde",
-        tag: `meetup-${id}`,
-      });
+    this.inviteNotify(view, invite, now);
+    // Dauer und Ort merken: nächstes Mal derselbe Vorschlag
+    const t = this.tenant(me);
+    if (t) {
+      const prefs = this.prefs(me);
+      t.db.setSetting("social.prefs", { ...prefs, meetupDefaults: { ...prefs.meetupDefaults, [kind]: { minutes: Math.round((end.getTime() - start.getTime()) / 60_000), place } } });
     }
     this.changed([me]);
+    return view;
+  }
+
+  private inviteNotify(view: MeetupView, to: string[], now: Date) {
+    const who = view.creator.name;
+    for (const x of to) {
+      this.notify(x, {
+        title: `${view.emoji} ${view.title} ${whenText(new Date(view.start), now)}?`,
+        body: `${who} fragt${view.group ? ` in „${view.group.name}“` : ""}${view.place ? `: ${view.place}` : ""}. Tippe zum Zu- oder Absagen.`,
+        url: "/freunde",
+        tag: `meetup-${view.id}`,
+      });
+    }
+  }
+
+  /** Treffen nachträglich ändern (nur wer eingeladen hat). Wer nicht abgesagt hat, bekommt eine Mitteilung, wenn sich Zeit oder Ort ändern. */
+  updateMeetup(meetupId: number, patch: MeetupPatch, now = new Date()): MeetupView {
+    const me = this.me();
+    const row = this.main.get<MeetupRow>("SELECT * FROM meetups WHERE id = ?", meetupId);
+    if (!row || row.cancelled) throw new SocialError("Dieses Treffen gibt es nicht mehr.", 404);
+    if (row.creator !== me) throw new SocialError("Ändern kann nur, wer eingeladen hat.", 403);
+    const start = patch.start !== undefined ? new Date(patch.start) : new Date(row.starts_at);
+    if (Number.isNaN(start.getTime())) throw new SocialError("Wann soll das Treffen sein?");
+    const oldDur = new Date(row.ends_at).getTime() - new Date(row.starts_at).getTime();
+    const end = patch.end ? new Date(patch.end) : patch.start !== undefined ? new Date(start.getTime() + oldDur) : new Date(row.ends_at);
+    if (!(end > start)) throw new SocialError("Das Ende muss nach dem Anfang liegen.");
+    if (patch.start !== undefined && start.getTime() !== new Date(row.starts_at).getTime() && start.getTime() < now.getTime() - 15 * 60_000) throw new SocialError("Das Treffen liegt in der Vergangenheit.");
+    const kindInfo = MEETUP_KINDS[row.kind] ?? MEETUP_KINDS.sonst;
+    const next = {
+      title: patch.title !== undefined ? (patch.title?.trim() || kindInfo.label).slice(0, 60) : row.title,
+      emoji: patch.emoji !== undefined ? patch.emoji?.trim().slice(0, 16) || null : row.emoji,
+      place: patch.place !== undefined ? patch.place?.trim().slice(0, 80) || null : row.place,
+      note: patch.note !== undefined ? patch.note?.trim().slice(0, 300) || null : row.note,
+    };
+    this.main.run(
+      "UPDATE meetups SET title = ?, emoji = ?, place = ?, note = ?, starts_at = ?, ends_at = ? WHERE id = ?",
+      next.title,
+      next.emoji,
+      next.place,
+      next.note,
+      start.toISOString(),
+      end.toISOString(),
+      meetupId,
+    );
+    const invited = this.main.all<{ account: string; response: string | null }>("SELECT account, response FROM meetup_invites WHERE meetup_id = ?", meetupId);
+    const add = [...new Set(patch.invite ?? [])].filter((x) => x !== me && !invited.some((i) => i.account === x));
+    const bad = add.filter((x) => !this.areFriends(me, x) && !(row.group_id && this.main.get("SELECT 1 FROM friend_group_members WHERE group_id = ? AND account = ?", row.group_id, x)));
+    if (bad.length) throw new SocialError("Einladen kannst du nur Freunde.");
+    for (const x of add) this.main.run("INSERT INTO meetup_invites (meetup_id, account) VALUES (?, ?)", meetupId, x);
+    const view = this.meetup(meetupId, now)!;
+    const moved = start.toISOString() !== row.starts_at || end.toISOString() !== row.ends_at || next.place !== row.place;
+    if (moved) {
+      const what = [start.toISOString() !== row.starts_at || end.toISOString() !== row.ends_at ? `jetzt ${whenText(start, now)}` : null, next.place !== row.place ? (next.place ? `in ${next.place}` : "ohne Ort") : null].filter(Boolean).join(", ");
+      for (const i of invited.filter((x) => x.response !== "no")) {
+        this.notify(i.account, { title: "Treffen geändert", body: `${view.emoji} ${view.title}: ${what}.`, url: "/freunde", tag: `meetup-${meetupId}` });
+      }
+    }
+    this.inviteNotify(view, add, now);
+    this.changed([me, ...invited.filter((i) => i.response === "yes").map((i) => i.account)]);
     return view;
   }
 
@@ -360,7 +440,7 @@ export class SocialHub {
     const start = new Date(row.starts_at);
     this.notify(row.creator, {
       title: response === "yes" ? `${this.account(me).name} ist dabei` : `${this.account(me).name} kann nicht`,
-      body: `${MEETUP_KINDS[row.kind]?.emoji ?? "✨"} ${row.title} ${whenText(start, now)}`,
+      body: `${row.emoji || (MEETUP_KINDS[row.kind]?.emoji ?? "✨")} ${row.title} ${whenText(start, now)}`,
       url: "/freunde",
       tag: `meetup-${meetupId}-${me}`,
     });
@@ -374,7 +454,7 @@ export class SocialHub {
     if (row.creator !== this.me()) throw new SocialError("Absagen kann nur, wer eingeladen hat.", 403);
     this.main.run("UPDATE meetups SET cancelled = 1 WHERE id = ?", meetupId);
     const yes = this.main.all<{ account: string }>("SELECT account FROM meetup_invites WHERE meetup_id = ? AND response = 'yes'", meetupId).map((r) => r.account);
-    for (const x of yes) this.notify(x, { title: "Treffen abgesagt", body: `${MEETUP_KINDS[row.kind]?.emoji ?? "✨"} ${row.title} ${whenText(new Date(row.starts_at), now)} fällt aus.`, url: "/freunde", tag: `meetup-${meetupId}` });
+    for (const x of yes) this.notify(x, { title: "Treffen abgesagt", body: `${row.emoji || (MEETUP_KINDS[row.kind]?.emoji ?? "✨")} ${row.title} ${whenText(new Date(row.starts_at), now)} fällt aus.`, url: "/freunde", tag: `meetup-${meetupId}` });
     this.changed([row.creator, ...yes]);
     return true;
   }
@@ -385,13 +465,13 @@ export class SocialHub {
   }
 
   private view(row: MeetupRow, _now: Date, me = this.me()): MeetupView {
-    const invites = this.main.all<{ account: string; response: "yes" | "no" | null }>("SELECT account, response FROM meetup_invites WHERE meetup_id = ?", row.id);
+    const invites = this.main.all<{ account: string; response: "yes" | "no" | null }>("SELECT account, response FROM meetup_invites WHERE meetup_id = ? ORDER BY rowid", row.id);
     const group = row.group_id ? this.main.get<{ id: number; name: string }>("SELECT id, name FROM friend_groups WHERE id = ?", row.group_id) ?? null : null;
     const kind = MEETUP_KINDS[row.kind] ? row.kind : "sonst";
     return {
       id: row.id,
       kind,
-      emoji: MEETUP_KINDS[kind].emoji,
+      emoji: row.emoji || MEETUP_KINDS[kind].emoji,
       title: row.title,
       place: row.place,
       start: row.starts_at,
@@ -459,7 +539,21 @@ export class SocialHub {
         .map((t) => ({ id: t.id, name: t.name })),
       groups: this.groupsOf(),
       meetups: this.meetups(now, new Date(now.getTime() + 14 * 86_400_000)),
+      places: this.recentPlaces(me),
     };
+  }
+
+  /** Orte der letzten eigenen und angenommenen Treffen, neueste zuerst (Vorschläge im Formular) */
+  recentPlaces(id = this.me()): string[] {
+    return this.main
+      .all<{ place: string }>(
+        `SELECT m.place, MAX(m.starts_at) AS last FROM meetups m LEFT JOIN meetup_invites i ON i.meetup_id = m.id
+         WHERE m.place IS NOT NULL AND (m.creator = ? OR (i.account = ? AND i.response = 'yes'))
+         GROUP BY m.place ORDER BY last DESC LIMIT 8`,
+        id,
+        id,
+      )
+      .map((r) => r.place);
   }
 }
 

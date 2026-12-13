@@ -1,7 +1,7 @@
 // Bausteine für Freunde: Avatar und ein Treffen mit Zu- und Absage (Freunde-Seite und Heute).
 import { act, del, post } from "../lib/api";
 import { avatarColor, meetupWhen, type FriendStatus, type Meetup, type Person } from "../lib/social";
-import { IconCheck, IconTrash, IconX } from "./Icons";
+import { IconCheck, IconEdit, IconTrash, IconX } from "./Icons";
 
 export function Avatar({ person, status, size = 36 }: { person: Person; status?: FriendStatus; size?: number }) {
   const dot = status?.source === "live" ? "live" : status?.source === "set" ? "set" : null;
@@ -26,7 +26,7 @@ function People({ m }: { m: Meetup }) {
   );
 }
 
-export function MeetupItem({ m, compact = false }: { m: Meetup; compact?: boolean }) {
+export function MeetupItem({ m, compact = false, onEdit }: { m: Meetup; compact?: boolean; onEdit?: () => void }) {
   const respond = (response: "yes" | "no") => void act(() => post(`/social/meetups/${m.id}/respond`, { response }), response === "yes" ? "Zugesagt" : "Abgesagt");
   const cancel = () => {
     if (!confirm(`„${m.title}“ absagen? Alle, die zugesagt haben, bekommen eine Mitteilung.`)) return;
@@ -63,6 +63,11 @@ export function MeetupItem({ m, compact = false }: { m: Meetup; compact?: boolea
               {!compact && " Kann nicht"}
             </button>
           </>
+        )}
+        {m.mine && !compact && onEdit && (
+          <button className="btn small ghost" onClick={onEdit} aria-label="Treffen ändern">
+            <IconEdit /> Ändern
+          </button>
         )}
         {m.mine && !compact && (
           <button className="btn small ghost" onClick={cancel} aria-label="Treffen absagen">

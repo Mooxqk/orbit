@@ -41,15 +41,36 @@ export interface Group {
   members: Person[];
 }
 
+export interface StatusPreset {
+  emoji: string | null;
+  text: string;
+}
+
+export interface SocialPrefs {
+  shareTimer: boolean;
+  meetupsInPlan: boolean;
+  presets: StatusPreset[] | null;
+  meetupDefaults: Partial<Record<MeetupKind, { minutes: number; place: string | null }>>;
+}
+
 export interface SocialOverview {
   me: Person & { status: FriendStatus };
-  prefs: { shareTimer: boolean; meetupsInPlan: boolean };
+  prefs: SocialPrefs;
   friends: (Person & { status: FriendStatus })[];
   incoming: (Person & { at: string })[];
   outgoing: (Person & { at: string })[];
   others: Person[];
   groups: Group[];
   meetups: Meetup[];
+  /** zuletzt genutzte Orte */
+  places?: string[];
+}
+
+/** Dauer und Ort, die Orbit für eine Art vorschlägt: zuletzt gewählt, sonst die Vorgabe */
+export function kindDefaults(kind: MeetupKind, prefs?: SocialPrefs) {
+  const base = KINDS.find((k) => k.value === kind)!;
+  const last = prefs?.meetupDefaults?.[kind];
+  return { minutes: last?.minutes ?? base.minutes, place: last ? (last.place ?? "") : base.place };
 }
 
 export const KINDS: { value: MeetupKind; emoji: string; label: string; minutes: number; place: string }[] = [
@@ -61,7 +82,7 @@ export const KINDS: { value: MeetupKind; emoji: string; label: string; minutes: 
 
 export const PLACES = ["Mensa am Adenauerring", "Cafeteria am Adenauerring", "KIT-Bibliothek", "Fachschaft", "Infobau", "Discord", "Zoom"];
 
-export const STATUS_PRESETS: { emoji: string; text: string }[] = [
+export const STATUS_PRESETS: StatusPreset[] = [
   { emoji: "🍽️", text: "Lust auf Mensa" },
   { emoji: "📚", text: "In der Bib" },
   { emoji: "🏠", text: "Lerne zuhause" },
@@ -70,17 +91,27 @@ export const STATUS_PRESETS: { emoji: string; text: string }[] = [
   { emoji: "🎧", text: "Bitte nicht stören" },
 ];
 
-export type StatusDuration = "1h" | "3h" | "evening" | "open";
+export type StatusDuration = "1h" | "3h" | "evening" | "until" | "open";
 
 export const DURATIONS: { value: StatusDuration; label: string }[] = [
   { value: "1h", label: "1 Std." },
   { value: "3h", label: "3 Std." },
-  { value: "evening", label: "Bis abends" },
+  { value: "evening", label: "Heute" },
+  { value: "until", label: "Bis …" },
   { value: "open", label: "Ohne Ende" },
 ];
 
-export function untilFor(d: StatusDuration, now = new Date()): string | null {
+/** Ende des Status; bei „Bis …“ die Uhrzeit (HH:MM), liegt sie schon hinter uns, dann morgen */
+export function untilFor(d: StatusDuration, now = new Date(), time = ""): string | null {
   if (d === "open") return null;
+  if (d === "until") {
+    const [h, m] = time.split(":").map(Number);
+    if (!Number.isFinite(h)) return null;
+    const x = new Date(now);
+    x.setHours(h, m || 0, 0, 0);
+    if (x <= now) x.setDate(x.getDate() + 1);
+    return x.toISOString();
+  }
   if (d === "evening") {
     const x = new Date(now);
     x.setHours(23, 59, 0, 0);

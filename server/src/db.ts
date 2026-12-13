@@ -314,6 +314,16 @@ const MIGRATIONS: string[] = [
     updated_at TEXT NOT NULL
   );
   `,
+  // 12: mehr Freiheit: Zielarten (Punkte, Prozent, bestandene Blätter), Streichblätter, Bonusblätter, eigenes Emoji für Treffen
+  `
+  ALTER TABLE sheet_goals ADD COLUMN goal_kind TEXT;
+  ALTER TABLE sheet_goals ADD COLUMN pass_pct REAL;
+  ALTER TABLE sheet_goals ADD COLUMN required_sheets INTEGER;
+  ALTER TABLE sheet_goals ADD COLUMN drop_worst INTEGER;
+  ALTER TABLE sheets ADD COLUMN kind TEXT NOT NULL DEFAULT 'normal';
+  ALTER TABLE sheets ADD COLUMN note TEXT;
+  ALTER TABLE meetups ADD COLUMN emoji TEXT;
+  `,
 ];
 
 export class Db {

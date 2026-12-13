@@ -30,6 +30,11 @@ import { getSubject } from "./subjects.js";
 type Json = any;
 
 export type SheetStatus = "open" | "working" | "submitted" | "graded" | "skipped";
+/** normal; bonus: Punkte zählen, Maximal nicht; excluded: zählt gar nicht (z. B. Blatt 0) */
+export type SheetKind = "normal" | "bonus" | "excluded";
+export const SHEET_KINDS: SheetKind[] = ["normal", "bonus", "excluded"];
+/** points: Punkte insgesamt; pct: Anteil aller Punkte; sheets: so viele Blätter mit mindestens pass_pct */
+export type GoalKind = "points" | "pct" | "sheets";
 export const SHEET_STATUSES: SheetStatus[] = ["open", "working", "submitted", "graded", "skipped"];
 
 export interface Sheet {
@@ -42,6 +47,8 @@ export interface Sheet {
   points: number | null;
   max_points: number | null;
   status: SheetStatus;
+  kind: SheetKind;
+  note: string | null;
   notion_id: string | null;
   notion_url: string | null;
   notion_edited_at: string | null;
@@ -51,12 +58,21 @@ export interface Sheet {
 
 export interface SheetGoal {
   subject_id: number;
+  goal_kind: GoalKind | null;
   target_points: number | null;
   target_pct: number | null;
+  /** Modus „sheets“: so viele Blätter … */
+  required_sheets: number | null;
+  /** … mit mindestens so viel Prozent */
+  pass_pct: number | null;
+  /** Streichblätter: die schlechtesten N zählen nicht */
+  drop_worst: number | null;
   expected_sheets: number | null;
   notion_id: string | null;
   updated_at: string;
 }
+
+export type GoalPatch = Partial<Pick<SheetGoal, "goal_kind" | "target_points" | "target_pct" | "required_sheets" | "pass_pct" | "drop_worst" | "expected_sheets" | "notion_id">>;
 
 export interface SheetInput {
   subject_id?: number | null;
@@ -67,6 +83,8 @@ export interface SheetInput {
   points?: number | null;
   max_points?: number | null;
   status?: SheetStatus;
+  kind?: SheetKind;
+  note?: string | null;
 }
 
 /** Nummer aus „TGI - Übungsblatt 7“, „Blatt 07“, „Übung 3“ */
@@ -96,7 +114,7 @@ export function createSheet(db: Db, input: SheetInput, now = new Date()): Sheet 
   const number = input.number ?? (input.title ? sheetNumber(input.title) : null);
   const title = input.title?.trim() || (number ? `Blatt ${number}` : "Übungsblatt");
   const id = db.run(
-    "INSERT INTO sheets (subject_id, number, title, due_at, due_all_day, points, max_points, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO sheets (subject_id, number, title, due_at, due_all_day, points, max_points, status, kind, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     input.subject_id ?? null,
     number,
     title.slice(0, 120),
@@ -105,6 +123,8 @@ export function createSheet(db: Db, input: SheetInput, now = new Date()): Sheet 
     input.points ?? null,
     input.max_points ?? null,
     impliedStatus(input) ?? "open",
+    input.kind ?? "normal",
+    input.note?.trim().slice(0, 500) || null,
     now.toISOString(),
     now.toISOString(),
   ).lastInsertRowid;
@@ -124,9 +144,11 @@ export function updateSheet(db: Db, id: number, patch: SheetInput, now = new Dat
     points: patch.points !== undefined ? patch.points : cur.points,
     max_points: patch.max_points !== undefined ? patch.max_points : cur.max_points,
     status: status ?? cur.status,
+    kind: patch.kind ?? cur.kind,
+    note: patch.note !== undefined ? patch.note?.trim().slice(0, 500) || null : cur.note,
   };
   db.run(
-    "UPDATE sheets SET subject_id = ?, number = ?, title = ?, due_at = ?, due_all_day = ?, points = ?, max_points = ?, status = ?, updated_at = ? WHERE id = ?",
+    "UPDATE sheets SET subject_id = ?, number = ?, title = ?, due_at = ?, due_all_day = ?, points = ?, max_points = ?, status = ?, kind = ?, note = ?, updated_at = ? WHERE id = ?",
     next.subject_id,
     next.number,
     next.title,
@@ -135,6 +157,8 @@ export function updateSheet(db: Db, id: number, patch: SheetInput, now = new Dat
     next.points,
     next.max_points,
     next.status,
+    next.kind,
+    next.note,
     now.toISOString(),
     id,
   );
@@ -173,24 +197,29 @@ export function getGoal(db: Db, subjectId: number): SheetGoal | undefined {
   return db.get<SheetGoal>("SELECT * FROM sheet_goals WHERE subject_id = ?", subjectId);
 }
 
-export function setGoal(db: Db, subjectId: number, patch: { target_points?: number | null; target_pct?: number | null; expected_sheets?: number | null; notion_id?: string | null }, now = new Date()): SheetGoal {
+const GOAL_FIELDS = ["goal_kind", "target_points", "target_pct", "required_sheets", "pass_pct", "drop_worst", "expected_sheets", "notion_id"] as const;
+
+export function setGoal(db: Db, subjectId: number, patch: GoalPatch, now = new Date()): SheetGoal {
   const cur = getGoal(db, subjectId);
-  const next = {
-    target_points: patch.target_points !== undefined ? patch.target_points : (cur?.target_points ?? null),
-    target_pct: patch.target_pct !== undefined ? patch.target_pct : (cur?.target_pct ?? null),
-    expected_sheets: patch.expected_sheets !== undefined ? patch.expected_sheets : (cur?.expected_sheets ?? null),
-    notion_id: patch.notion_id !== undefined ? patch.notion_id : (cur?.notion_id ?? null),
-  };
+  const next = Object.fromEntries(GOAL_FIELDS.map((k) => [k, patch[k] !== undefined ? patch[k] : (cur?.[k] ?? null)])) as Record<(typeof GOAL_FIELDS)[number], unknown>;
   db.run(
-    "INSERT INTO sheet_goals (subject_id, target_points, target_pct, expected_sheets, notion_id, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(subject_id) DO UPDATE SET target_points = excluded.target_points, target_pct = excluded.target_pct, expected_sheets = excluded.expected_sheets, notion_id = excluded.notion_id, updated_at = excluded.updated_at",
+    `INSERT INTO sheet_goals (subject_id, ${GOAL_FIELDS.join(", ")}, updated_at) VALUES (?, ${GOAL_FIELDS.map(() => "?").join(", ")}, ?)
+     ON CONFLICT(subject_id) DO UPDATE SET ${GOAL_FIELDS.map((k) => `${k} = excluded.${k}`).join(", ")}, updated_at = excluded.updated_at`,
     subjectId,
-    next.target_points,
-    next.target_pct,
-    next.expected_sheets,
-    next.notion_id,
+    ...GOAL_FIELDS.map((k) => next[k] as string | number | null),
     now.toISOString(),
   );
   return getGoal(db, subjectId)!;
+}
+
+/** Welche Zielart gilt? Ohne ausdrückliche Wahl: was eingetragen ist */
+export function goalKind(g: SheetGoal | undefined): GoalKind | null {
+  if (!g) return null;
+  if (g.goal_kind) return g.goal_kind;
+  if (g.target_points != null) return "points";
+  if (g.target_pct != null) return "pct";
+  if (g.required_sheets != null) return "sheets";
+  return null;
 }
 
 /* ------------------------------------------------------------ Überblick pro Fach */
@@ -200,12 +229,13 @@ export interface SheetSummary {
   code: string;
   name: string;
   color: string;
+  mode: GoalKind | null;
   sheets: number;
   graded: number;
-  /** Blätter ohne Punkte, die noch kommen (bekannte plus erwartete) */
+  /** Blätter ohne Punkte, die noch zählen (bekannte plus erwartete, abzüglich übriger Streichblätter) */
   open: number;
   collected: number;
-  /** maximal mögliche Punkte der bewerteten Blätter */
+  /** maximal mögliche Punkte der gewerteten Blätter */
   possibleSoFar: number;
   /** Quote bisher (0–1) */
   rate: number | null;
@@ -218,6 +248,13 @@ export interface SheetSummary {
   needed: number | null;
   perSheet: number | null;
   perSheetPct: number | null;
+  /** Modus „sheets“ */
+  passed: number | null;
+  requiredSheets: number | null;
+  passPct: number | null;
+  dropWorst: number;
+  dropped: number;
+  bonus: number;
   state: "safe" | "ok" | "tight" | "lost" | "unknown";
   next: { id: number; title: string; due_at: string } | null;
   notionGoal: boolean;
@@ -233,54 +270,100 @@ export function summarize(db: Db, now = new Date()): SheetSummary[] {
   return subjects.map((sub) => summarizeSubject(sub, sheets.filter((s) => s.subject_id === sub.id), getGoal(db, sub.id), now));
 }
 
-export function summarizeSubject(sub: Pick<Subject, "id" | "code" | "name" | "color">, list: Sheet[], goal: SheetGoal | undefined, now = new Date()): SheetSummary {
-  const graded = list.filter((s) => s.points != null);
-  const skipped = list.filter((s) => s.points == null && s.status === "skipped");
-  const pending = list.filter((s) => s.points == null && s.status !== "skipped");
-  const collected = graded.reduce((a, s) => a + (s.points ?? 0), 0);
-  const possibleSoFar = [...graded, ...skipped].reduce((a, s) => a + (s.max_points ?? 0), 0);
-  const withMax = list.filter((s) => s.max_points != null && s.max_points > 0);
+const ratio = (s: Sheet) => (s.points == null ? 0 : s.max_points ? s.points / s.max_points : 1);
+
+export function summarizeSubject(sub: Pick<Subject, "id" | "code" | "name" | "color">, all: Sheet[], goal: SheetGoal | undefined, now = new Date()): SheetSummary {
+  const list = all.filter((s) => (s.kind ?? "normal") !== "excluded");
+  const bonusSheets = list.filter((s) => s.kind === "bonus");
+  const normal = list.filter((s) => s.kind !== "bonus");
+  const bonus = bonusSheets.reduce((a, s) => a + (s.points ?? 0), 0);
+  // entschieden: bewertet oder ausgelassen (zählt mit 0)
+  const decided = normal.filter((s) => s.points != null || s.status === "skipped");
+  const pending = normal.filter((s) => s.points == null && s.status !== "skipped");
+  const withMax = normal.filter((s) => s.max_points != null && s.max_points > 0);
   const avgMax = withMax.length ? withMax.reduce((a, s) => a + s.max_points!, 0) / withMax.length : null;
   const expected = goal?.expected_sheets ?? null;
-  const future = expected != null ? Math.max(0, expected - list.length) : 0;
-  const totalPossible = avgMax != null ? withMax.reduce((a, s) => a + s.max_points!, 0) + (list.length - withMax.length + future) * avgMax : null;
-  const target = goal?.target_points ?? (goal?.target_pct != null && totalPossible != null ? (goal.target_pct / 100) * totalPossible : null);
-  const open = pending.length + future;
-  const remainingPossible = avgMax != null ? pending.reduce((a, s) => a + (s.max_points ?? avgMax), 0) + future * avgMax : null;
+  const future = expected != null ? Math.max(0, expected - normal.length) : 0;
+  const mode = goalKind(goal);
+  // Streichblätter: die schlechtesten entschiedenen Blätter fallen raus, übrige Streichungen gelten für kommende
+  const dropWorst = mode === "sheets" ? 0 : Math.max(0, goal?.drop_worst ?? 0);
+  const dropped = [...decided].sort((a, b) => ratio(a) - ratio(b)).slice(0, Math.min(dropWorst, decided.length));
+  const droppedIds = new Set(dropped.map((s) => s.id));
+  const counted = decided.filter((s) => !droppedIds.has(s.id));
+  const restDrops = dropWorst - dropped.length;
+  const collected = counted.reduce((a, s) => a + (s.points ?? 0), 0) + bonus;
+  const possibleSoFar = counted.reduce((a, s) => a + (s.max_points ?? 0), 0);
+  const openAll = pending.length + future;
+  const open = Math.max(0, openAll - restDrops);
+  const fullTotal = avgMax != null ? withMax.reduce((a, s) => a + s.max_points!, 0) + (normal.length - withMax.length + future) * avgMax : null;
+  const totalPossible = fullTotal != null && avgMax != null ? Math.max(0, fullTotal - dropWorst * avgMax) : null;
+  const remainingPossible = avgMax != null ? Math.max(0, pending.reduce((a, s) => a + (s.max_points ?? avgMax), 0) + future * avgMax - restDrops * avgMax) : null;
+  const next = pending.filter((s) => s.due_at && new Date(s.due_at) >= startOfToday(now)).sort((a, b) => a.due_at!.localeCompare(b.due_at!))[0];
+  const base = {
+    subjectId: sub.id,
+    code: sub.code,
+    name: sub.name,
+    color: sub.color,
+    mode,
+    sheets: normal.length,
+    graded: decided.filter((s) => s.points != null).length,
+    collected: round1(collected),
+    possibleSoFar: round1(possibleSoFar),
+    rate: possibleSoFar > 0 ? (collected - bonus) / possibleSoFar : null,
+    avgMax: avgMax != null ? round1(avgMax) : null,
+    totalPossible: totalPossible != null ? round1(totalPossible) : null,
+    targetPct: goal?.target_pct ?? null,
+    expected,
+    dropWorst,
+    dropped: dropped.length,
+    bonus: round1(bonus),
+    next: next ? { id: next.id, title: next.title, due_at: next.due_at! } : null,
+    notionGoal: Boolean(goal?.notion_id),
+  };
+
+  if (mode === "sheets") {
+    const passPct = goal?.pass_pct ?? 50;
+    const required = goal?.required_sheets ?? null;
+    const passed = decided.filter((s) => s.points != null && ratio(s) >= passPct / 100 - 1e-9).length;
+    const needed = required != null ? Math.max(0, required - passed) : null;
+    let state: SheetSummary["state"] = "unknown";
+    if (needed != null) state = needed === 0 ? "safe" : needed > openAll ? "lost" : needed / openAll > 0.75 ? "tight" : "ok";
+    return {
+      ...base,
+      open: openAll,
+      target: required,
+      needed,
+      perSheet: avgMax != null ? round1((passPct / 100) * avgMax) : null,
+      perSheetPct: passPct / 100,
+      passed,
+      requiredSheets: required,
+      passPct,
+      state,
+    };
+  }
+
+  const target = mode === "points" ? (goal?.target_points ?? null) : mode === "pct" && goal?.target_pct != null && totalPossible != null ? (goal.target_pct / 100) * totalPossible : null;
   const needed = target != null ? Math.max(0, target - collected) : null;
   const perSheet = needed != null && open > 0 ? needed / open : null;
   const perSheetPct = perSheet != null && avgMax ? perSheet / avgMax : null;
   let state: SheetSummary["state"] = "unknown";
   if (needed != null) {
     if (needed <= 0) state = "safe";
-    else if (remainingPossible != null && needed > remainingPossible + 1e-9) state = "lost";
-    else if (open === 0) state = "lost";
+    else if (open === 0 || (remainingPossible != null && needed > remainingPossible + 1e-9)) state = "lost";
     else if (perSheetPct != null && perSheetPct > 0.75) state = "tight";
     else state = "ok";
   }
-  const next = pending.filter((s) => s.due_at && new Date(s.due_at) >= startOfToday(now)).sort((a, b) => a.due_at!.localeCompare(b.due_at!))[0];
   return {
-    subjectId: sub.id,
-    code: sub.code,
-    name: sub.name,
-    color: sub.color,
-    sheets: list.length,
-    graded: graded.length,
+    ...base,
     open,
-    collected: round1(collected),
-    possibleSoFar: round1(possibleSoFar),
-    rate: possibleSoFar > 0 ? collected / possibleSoFar : null,
-    avgMax: avgMax != null ? round1(avgMax) : null,
-    totalPossible: totalPossible != null ? round1(totalPossible) : null,
     target: target != null ? round1(target) : null,
-    targetPct: goal?.target_pct ?? null,
-    expected,
     needed: needed != null ? round1(needed) : null,
     perSheet: perSheet != null ? round1(perSheet) : null,
     perSheetPct,
+    passed: null,
+    requiredSheets: null,
+    passPct: null,
     state,
-    next: next ? { id: next.id, title: next.title, due_at: next.due_at! } : null,
-    notionGoal: Boolean(goal?.notion_id),
   };
 }
 
@@ -307,7 +390,10 @@ export interface SheetsMapping {
   statusType: string | null;
   statusOptions: Partial<Record<SheetStatus, string>>;
   relation: string | null;
-  goals: { sourceId: string; sourceName: string; title: string; target: string | null } | null;
+  /** kind: Zahl in Notion sind Punkte (Standard) oder Prozent */
+  goals: { sourceId: string; sourceName: string; title: string; target: string | null; kind?: "points" | "pct" } | null;
+  /** Ziele bewusst in Orbit (nicht automatisch über die Verknüpfung suchen) */
+  goalsOff?: boolean;
   /** In Orbit angelegte Blätter auch in Notion anlegen */
   pushNew: boolean;
   props: PropInfo[];
@@ -385,7 +471,21 @@ export function suggestSheetsMapping(src: SourceInfo, subjects: Subject[]): Omit
 function goalsMappingFor(src: SourceInfo): SheetsMapping["goals"] {
   const numbers = src.properties.filter((p) => p.type === "number");
   const target = numbers.find((p) => /ziel|benötigt|benoetigt|nötig|bestehen|required|mindest/i.test(p.name)) ?? null;
-  return { sourceId: src.id, sourceName: src.title, title: src.properties.find((p) => p.type === "title")?.name ?? "Name", target: target?.name ?? null };
+  return { sourceId: src.id, sourceName: src.title, title: src.properties.find((p) => p.type === "title")?.name ?? "Name", target: target?.name ?? null, kind: target && /prozent|%|quote|anteil/i.test(target.name) ? "pct" : "points" };
+}
+
+export const GOALS_HIDDEN =
+  "Orbit sieht die Schein-Datenbank nicht. Öffne sie in Notion, dann ••• › Verbindungen › Orbit hinzufügen. Beim nächsten Abgleich holt Orbit die Ziele.";
+
+/** Ziel-Datenbank über die Verknüpfung (z. B. „Schein“) finden; null, wenn Orbit keinen Zugriff hat */
+async function goalsViaRelation(m: Pick<SheetsMapping, "relation" | "props">): Promise<SheetsMapping["goals"]> {
+  const rel = m.relation ? m.props.find((p) => p.name === m.relation) : null;
+  if (!rel?.target) return null;
+  try {
+    return goalsMappingFor(await getSource(rel.target));
+  } catch {
+    return null;
+  }
 }
 
 /** Sucht die Datenbank mit Übungsblättern (zuerst die Aufgaben-Datenbank aus den Notion-Einstellungen) */
@@ -405,18 +505,93 @@ export async function detectSheetsMapping(db: Db): Promise<SheetsMapping | null>
   for (const src of candidates) {
     const m = suggestSheetsMapping(src, subjects);
     if (!m) continue;
-    let goals: SheetsMapping["goals"] = null;
-    const rel = m.relation ? src.properties.find((p) => p.name === m.relation) : null;
-    if (rel?.target) {
-      try {
-        goals = goalsMappingFor(await getSource(rel.target));
-      } catch {
-        // Orbit hat keinen Zugriff auf die Schein-Datenbank: Ziele bleiben in Orbit
-      }
-    }
-    return { ...m, goals };
+    // Ohne Zugriff auf die Schein-Datenbank bleiben die Ziele erst mal in Orbit (der Abgleich versucht es später wieder)
+    return { ...m, goals: await goalsViaRelation(m) };
   }
   return null;
+}
+
+export interface MappingInput {
+  sourceId: string;
+  typeProp: string;
+  typeValue: string;
+  subject?: string | null;
+  due?: string | null;
+  points?: string | null;
+  max?: string | null;
+  status?: string | null;
+  statusOptions?: Partial<Record<SheetStatus, string | null>>;
+  relation?: string | null;
+  /** null: Ziele bewusst in Orbit; weglassen: automatisch über die Verknüpfung */
+  goals?: { sourceId: string; target: string | null; kind?: "points" | "pct" } | null;
+  pushNew?: boolean;
+}
+
+export class MappingError extends Error {}
+
+const NUMBERISH = ["number", "formula", "rollup"];
+
+/** Zuordnung von Hand: Datenbank und Felder selbst wählen. Prüft, ob es die Felder gibt und ob sie passen. */
+export async function saveSheetsMapping(db: Db, input: MappingInput): Promise<SheetsMapping> {
+  const src = await getSource(input.sourceId);
+  const prop = (name: string | null | undefined, types: string[], label: string): PropInfo | null => {
+    if (!name) return null;
+    const p = src.properties.find((x) => x.name === name);
+    if (!p) throw new MappingError(`„${name}“ gibt es in ${src.title} nicht.`);
+    if (!types.includes(p.type)) throw new MappingError(`„${name}“ passt nicht als ${label}.`);
+    return p;
+  };
+  const type = prop(input.typeProp, ["select", "multi_select", "status"], "Typ")!;
+  if (!(type.options ?? []).includes(input.typeValue)) throw new MappingError(`„${input.typeValue}“ ist keine Option von ${type.name}.`);
+  const status = prop(input.status, ["status", "select"], "Stand");
+  const relation = prop(input.relation, ["relation"], "Verknüpfung zum Schein");
+  prop(input.subject, ["select", "multi_select", "rich_text"], "Fach");
+  prop(input.due, ["date"], "Abgabe");
+  prop(input.points, ["number"], "Punkte");
+  prop(input.max, ["number"], "Maximal");
+  const auto = statusOptionsFor(status?.options ?? []);
+  const statusOptions: Partial<Record<SheetStatus, string>> = {};
+  for (const k of SHEET_STATUSES) {
+    const v = input.statusOptions?.[k];
+    if (v === null) continue;
+    const chosen = v ?? auto[k];
+    if (chosen && (status?.options ?? []).includes(chosen)) statusOptions[k] = chosen;
+  }
+  let goals: SheetsMapping["goals"] = null;
+  if (input.goals?.sourceId) {
+    const g = await getSource(input.goals.sourceId);
+    const t = input.goals.target ? g.properties.find((x) => x.name === input.goals!.target) : null;
+    if (input.goals.target && (!t || !NUMBERISH.includes(t.type))) throw new MappingError(`„${input.goals.target}“ ist in ${g.title} keine Zahl.`);
+    goals = { sourceId: g.id, sourceName: g.title, title: g.properties.find((x) => x.type === "title")?.name ?? "Name", target: t?.name ?? null, kind: input.goals.kind ?? "points" };
+  } else if (input.goals === undefined) goals = await goalsViaRelation({ relation: relation?.name ?? null, props: src.properties });
+  const prev = sheetsMapping(db);
+  const m: SheetsMapping = {
+    sourceId: src.id,
+    sourceName: src.title,
+    title: src.properties.find((x) => x.type === "title")?.name ?? "Name",
+    typeProp: type.name,
+    typeType: type.type,
+    typeValue: input.typeValue,
+    subject: input.subject ?? null,
+    due: input.due ?? null,
+    points: input.points ?? null,
+    max: input.max ?? null,
+    status: status?.name ?? null,
+    statusType: status?.type ?? null,
+    statusOptions,
+    relation: relation?.name ?? null,
+    goals,
+    goalsOff: input.goals === null,
+    pushNew: input.pushNew ?? prev?.pushNew ?? true,
+    props: src.properties,
+  };
+  db.setSetting("notion.sheets", m);
+  return m;
+}
+
+/** Datenbanken, die Orbit in Notion sieht (für die Auswahl von Hand) */
+export async function notionSourcesForSheets(): Promise<{ id: string; title: string; properties: { name: string; type: string; options?: string[] }[] }[]> {
+  return (await listSources()).map((s) => ({ id: s.id, title: s.title, properties: s.properties.map((p) => ({ name: p.name, type: p.type, ...(p.options ? { options: p.options } : {}) })) }));
 }
 
 function readNumber(p: Json): number | null {
@@ -435,8 +610,19 @@ export interface SheetsSyncResult {
 }
 
 export async function syncSheets(db: Db, now = new Date()): Promise<SheetsSyncResult | null> {
-  const m = sheetsMapping(db);
+  let m = sheetsMapping(db);
   if (!m || !notionConfigured()) return null;
+  // Schein-Datenbank inzwischen freigegeben? Dann kommen die Ziele ab jetzt aus Notion.
+  if (!m.goals && m.relation && !m.goalsOff) {
+    const goals = await goalsViaRelation(m);
+    if (goals) {
+      m = { ...m, goals };
+      db.setSetting("notion.sheets", m);
+      db.setSetting("notion.sheetsGoalsError", null);
+    } else if (m.props.find((p) => p.name === m!.relation)?.target) {
+      db.setSetting("notion.sheetsGoalsError", { at: now.toISOString(), message: GOALS_HIDDEN });
+    }
+  }
   const filter =
     m.typeType === "multi_select"
       ? { property: m.typeProp, multi_select: { contains: m.typeValue } }
@@ -501,11 +687,21 @@ export async function syncSheets(db: Db, now = new Date()): Promise<SheetsSyncRe
         const subject = relationSubject.get(g.id) ?? subjectFor(db, [readTitle(g, m.goals.title)]);
         if (!subject) continue;
         const target = m.goals.target ? readNumber(g.properties?.[m.goals.target]) : null;
-        setGoal(db, subject, { notion_id: g.id, ...(target != null ? { target_points: target } : {}) }, now);
+        const patch: GoalPatch = { notion_id: g.id };
+        if (target != null) {
+          if (m.goals.kind === "pct") patch.target_pct = target;
+          else patch.target_points = target;
+          // Ziel aus Notion gilt, solange du in Orbit keine andere Zielart gewählt hast
+          const cur = getGoal(db, subject);
+          if (!cur?.goal_kind) patch.goal_kind = m.goals.kind === "pct" ? "pct" : "points";
+        }
+        setGoal(db, subject, patch, now);
         res.goals++;
       }
+      db.setSetting("notion.sheetsGoalsError", null);
     } catch (e) {
-      db.setSetting("notion.sheetsGoalsError", { at: now.toISOString(), message: (e as Error).message });
+      const msg = (e as Error).message;
+      db.setSetting("notion.sheetsGoalsError", { at: now.toISOString(), message: /404|not.?found|could not find|object_not_found/i.test(msg) ? GOALS_HIDDEN : msg });
     }
   }
   db.setSetting("notion.sheetsLastSync", { at: now.toISOString(), ...res });
@@ -552,7 +748,7 @@ export async function pushGoal(db: Db, subjectId: number): Promise<boolean> {
   const m = sheetsMapping(db);
   const g = getGoal(db, subjectId);
   if (!m?.goals?.target || !g?.notion_id || !notionConfigured()) return false;
-  await notion("PATCH", `/pages/${g.notion_id}`, { properties: { [m.goals.target]: { number: g.target_points } } });
+  await notion("PATCH", `/pages/${g.notion_id}`, { properties: { [m.goals.target]: { number: m.goals.kind === "pct" ? g.target_pct : g.target_points } } });
   return true;
 }
 

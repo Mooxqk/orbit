@@ -19,7 +19,12 @@ import {
   summarize,
   syncSheets,
   updateSheet,
+  saveSheetsMapping,
+  notionSourcesForSheets,
+  MappingError,
+  SHEET_KINDS,
   SHEET_STATUSES,
+  type SheetKind,
   type SheetStatus,
 } from "../services/sheets.js";
 
@@ -40,6 +45,8 @@ const fields = {
   points: z.number().min(0).max(10000).nullable().optional(),
   max_points: z.number().positive().max(10000).nullable().optional(),
   status: status.optional(),
+  kind: z.enum(SHEET_KINDS as [SheetKind, ...SheetKind[]]).optional(),
+  note: z.string().max(500).nullable().optional(),
 };
 
 function checkSubject(db: Db, sid: number | null | undefined) {
@@ -66,9 +73,25 @@ export function sheetRoutes(db: Db) {
       notion: {
         available: notionConfigured(),
         mapping: m
-          ? { sourceName: m.sourceName, typeProp: m.typeProp, typeValue: m.typeValue, points: m.points, max: m.max, due: m.due, status: m.status, goals: m.goals ? { sourceName: m.goals.sourceName, target: m.goals.target } : null, pushNew: m.pushNew }
+          ? {
+              sourceId: m.sourceId,
+              sourceName: m.sourceName,
+              typeProp: m.typeProp,
+              typeValue: m.typeValue,
+              subject: m.subject,
+              points: m.points,
+              max: m.max,
+              due: m.due,
+              status: m.status,
+              statusOptions: m.statusOptions,
+              relation: m.relation,
+              goals: m.goals ? { sourceId: m.goals.sourceId, sourceName: m.goals.sourceName, target: m.goals.target, kind: m.goals.kind ?? "points" } : null,
+              goalsOff: Boolean(m.goalsOff),
+              pushNew: m.pushNew,
+            }
           : null,
         lastSync: db.getSetting("notion.sheetsLastSync", null),
+        goalsError: db.getSetting<{ at: string; message: string } | null>("notion.sheetsGoalsError", null),
       },
     });
   });
@@ -118,13 +141,17 @@ export function sheetRoutes(db: Db) {
     const b = await body(
       c,
       z.object({
+        goal_kind: z.enum(["points", "pct", "sheets"]).nullable().optional(),
         target_points: z.number().min(0).max(100000).nullable().optional(),
         target_pct: z.number().min(0).max(100).nullable().optional(),
+        required_sheets: z.number().int().min(0).max(60).nullable().optional(),
+        pass_pct: z.number().min(0).max(100).nullable().optional(),
+        drop_worst: z.number().int().min(0).max(20).nullable().optional(),
         expected_sheets: z.number().int().min(0).max(60).nullable().optional(),
       }),
     );
     const g = setGoal(db, sid, b);
-    const notionError = b.target_points !== undefined ? await pushSafe(db, () => pushGoal(db, sid)) : null;
+    const notionError = b.target_points !== undefined || b.target_pct !== undefined ? await pushSafe(db, () => pushGoal(db, sid)) : null;
     return c.json({ ...g, notionError });
   });
 
@@ -136,6 +163,39 @@ export function sheetRoutes(db: Db) {
     db.setSetting("notion.sheets", m);
     const sync = await syncSheets(db);
     return c.json({ mapping: { sourceName: m.sourceName, typeValue: m.typeValue, goals: m.goals?.sourceName ?? null }, sync });
+  });
+  r.get("/notion/sources", async (c) => {
+    if (!notionConfigured()) throw new HttpError(400, "Notion ist nicht verbunden.");
+    return c.json(await notionSourcesForSheets());
+  });
+  r.put("/notion/mapping", async (c) => {
+    if (!notionConfigured()) throw new HttpError(400, "Notion ist nicht verbunden.");
+    const opt = z.string().max(200).nullable().optional();
+    const b = await body(
+      c,
+      z.object({
+        sourceId: z.string().min(1).max(100),
+        typeProp: z.string().min(1).max(200),
+        typeValue: z.string().min(1).max(200),
+        subject: opt,
+        due: opt,
+        points: opt,
+        max: opt,
+        status: opt,
+        statusOptions: z.record(z.string(), z.string().max(200).nullable()).optional(),
+        relation: opt,
+        goals: z.object({ sourceId: z.string().min(1).max(100), target: opt.transform((v) => v ?? null), kind: z.enum(["points", "pct"]).optional() }).nullable().optional(),
+        pushNew: z.boolean().optional(),
+      }),
+    );
+    try {
+      await saveSheetsMapping(db, b as Parameters<typeof saveSheetsMapping>[1]);
+    } catch (e) {
+      if (e instanceof MappingError) throw new HttpError(400, e.message);
+      throw e;
+    }
+    db.setSetting("notion.sheetsGoalsError", null);
+    return c.json(await syncSheets(db));
   });
   r.post("/notion/sync", async (c) => {
     if (!sheetsMapping(db)) throw new HttpError(400, "Übungsblätter sind nicht mit Notion verbunden.");

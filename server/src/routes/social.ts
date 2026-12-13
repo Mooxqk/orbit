@@ -36,7 +36,18 @@ export function socialRoutes(hub: SocialHub) {
   });
   r.delete("/status", (c) => c.json(hub.clearStatus()));
   r.put("/prefs", async (c) => {
-    const b = await body(c, z.object({ shareTimer: z.boolean().optional(), meetupsInPlan: z.boolean().optional() }));
+    const b = await body(
+      c,
+      z.object({
+        shareTimer: z.boolean().optional(),
+        meetupsInPlan: z.boolean().optional(),
+        presets: z
+          .array(z.object({ emoji: z.string().trim().max(16).nullable(), text: z.string().trim().min(1).max(80) }))
+          .max(16)
+          .nullable()
+          .optional(),
+      }),
+    );
     return c.json(wrap(() => hub.setPrefs(b)));
   });
 
@@ -47,6 +58,7 @@ export function socialRoutes(hub: SocialHub) {
       z.object({
         kind: z.enum(["mensa", "lernen", "gruppe", "sonst"]),
         title: z.string().max(100).nullish(),
+        emoji: z.string().max(16).nullish(),
         place: z.string().max(120).nullish(),
         start: isoDate,
         end: isoDate.nullish(),
@@ -56,6 +68,21 @@ export function socialRoutes(hub: SocialHub) {
       }),
     );
     return c.json(wrap(() => hub.createMeetup(b)), 201);
+  });
+  r.put("/meetups/:id", async (c) => {
+    const b = await body(
+      c,
+      z.object({
+        title: z.string().max(100).nullish(),
+        emoji: z.string().max(16).nullish(),
+        place: z.string().max(120).nullish(),
+        start: isoDate.optional(),
+        end: isoDate.nullish(),
+        note: z.string().max(500).nullish(),
+        invite: z.array(id).max(50).optional(),
+      }),
+    );
+    return c.json(wrap(() => hub.updateMeetup(Number(c.req.param("id")), b)));
   });
   r.post("/meetups/:id/respond", async (c) => {
     const b = await body(c, z.object({ response: z.enum(["yes", "no"]) }));
