@@ -14,9 +14,12 @@ npm install
 npm test            # Server-Tests (Vitest, TZ=Europe/Berlin ist im Skript gesetzt)
 npm run typecheck   # Server und Web
 npm run dev         # Server :8080, Web :5173
+npm test -w server -- test/planner.test.ts --reporter=dot   # nur eine Testdatei, kurze Ausgabe
 ```
 
-Tests immer über die npm-Skripte starten, nicht `npx vitest` direkt: ohne `TZ=Europe/Berlin` schlagen zeitabhängige Tests fehl.
+Tests immer über die npm-Skripte starten, nicht `npx vitest` direkt: ohne `TZ=Europe/Berlin` schlagen zeitabhängige Tests fehl. Beim Arbeiten nur die betroffenen Testdateien laufen lassen; vor jedem Commit `npm test` und `npm run typecheck`.
+
+Große Dateien (`server/src/routes/api.ts`, `web/src/pages/Sheets.tsx`, je rund 1.000 Zeilen und mehr) erst mit grep durchsuchen und dann nur den passenden Ausschnitt lesen. `package-lock.json`, `web/beispiel/demo-data.json` und `docs/screenshots/` sind für Claude gesperrt (`.claude/settings.json`).
 
 ## Datenbank
 

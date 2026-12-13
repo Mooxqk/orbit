@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/session-start.sh"
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "Read(./package-lock.json)",
+      "Read(./web/beispiel/demo-data.json)",
+      "Read(./docs/screenshots/**)",
+      "Read(./.env)",
+      "Read(./pferd/login.txt)",
+      "Read(./pferd/pferd.cfg)",
+      "Edit(./.env)",
+      "Edit(./pferd/login.txt)",
+      "Edit(./pferd/pferd.cfg)"
+    ]
+  }
+}
