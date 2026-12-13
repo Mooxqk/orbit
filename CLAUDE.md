@@ -1,0 +1,48 @@
+# Orbit – Hinweise für Claude
+
+Persönlicher Studienassistent (PWA) für Max, Student am KIT. Server Node 22 + TypeScript (Hono, `node:sqlite`, web-push, croner), Web React 19 + Vite. Aufbau und Demo-Befehle stehen in `docs/ENTWICKELN.md`, die Nutzeranleitung in `README.md`.
+
+## Sprache
+
+- Max schreibt Deutsch. Oberflächentexte, Fehlermeldungen (auch API-Fehler wie 409), Commit-Nachrichten und Doku auf Deutsch.
+- Texte ausschreiben: „37 Tage“ statt „37 T“, „Server“ statt „Pi“. Aufzählungen mit `andList` („a, b und c“).
+
+## Befehle (im Hauptordner)
+
+```sh
+npm install
+npm test            # Server-Tests (Vitest, TZ=Europe/Berlin ist im Skript gesetzt)
+npm run typecheck   # Server und Web
+npm run dev         # Server :8080, Web :5173
+```
+
+Tests immer über die npm-Skripte starten, nicht `npx vitest` direkt: ohne `TZ=Europe/Berlin` schlagen zeitabhängige Tests fehl.
+
+## Datenbank
+
+- Migrationen sind die Liste `MIGRATIONS` in `server/src/db.ts`, Stand über `PRAGMA user_version`. Neue Migration nur hinten anhängen, mit Kommentar `// N: …`; bestehende nie ändern. Vor jeder Migration läuft automatisch eine Sicherung.
+- Mehrere Konten (`server/src/accounts.ts`, `multi.ts`): jedes Konto hat eine eigene DB-Datei. Was Freunde sehen sollen (Freunde, Treffen, Profile), liegt in der Hauptdatenbank (`social.ts`, `profile.ts`).
+- Nur das Hauptkonto ist Admin (legt Freundes-Konten an). Freundes-Konten haben kein Notion.
+
+## Fallstricke
+
+- Notion-API-Version ist fest `2025-09-03` (`services/notion.ts`).
+- Mensa: Die echte Seite hat mehrere Linien mit gleichem Namen ([pizza]werk, Cafeteria). Nach Name gruppieren, sonst doppelte React-Keys. Nachtisch und Beilagen sind nie der Tipp; der Linienname zählt nur beim [kœri]werk.
+- CSS-Klasse `.tip` ist der Diagramm-Tooltip (position absolute), nicht für anderes verwenden.
+- Symbole, Manifest und Favicon brauchen `Cross-Origin-Resource-Policy: cross-origin`, sonst zeigt iOS kein Home-Bildschirm-Symbol.
+- `.dockerignore` schließt nur `/demo` und `/server/demo` aus, nicht `web/src/demo` (wird für den Build gebraucht).
+- Google-Abgleich: `applyPlan` und `syncBlocksToGoogle` laufen nacheinander, nie parallel (sonst doppelte Kalendereinträge).
+- Hauptkonto-Name/-Passwort: Werte aus der App gelten, solange `ORBIT_NAME`/`ORBIT_PASSWORD` in der `.env` unverändert bleiben. Eine geänderte `.env` gewinnt (Notfallweg bei vergessenem Passwort).
+- Navigation am Handy und Desktop kommt aus `web/src/components/nav.ts`.
+
+## Demo und Klicktests
+
+- Demo-Daten nur in einen Ordner mit „demo“ im Namen (`ORBIT_DEMO_DIR`), nie in die echte DB. `ORBIT_DEMO_EVENTS` ersetzt Google, `npm run mock:notion -w server` ist die Notion-Attrappe (Port 8091, Token `demo-token`).
+- Vor dem Neustart der Attrappe alte Prozesse mit `pkill -f mock-notion` beenden, sonst läuft der alte Stand weiter.
+- Wenn `docs/screenshots/` oder die Beispielansicht (`web/beispiel/`) betroffen ist, mitziehen.
+
+## Betrieb
+
+- Läuft per Docker Compose auf einer Azure-VM (Caddy für HTTPS). Update auf dem Server: `cd ~/orbit-git && git pull && docker compose up -d --build` (oder `scripts/update.sh`, sichert vorher).
+- Nach einem Push muss Max selbst updaten. In der Antwort an ihn sagen, dass ein Update nötig ist.
+- Keine Geheimnisse committen (`.env`, `pferd/login.txt`, `pferd/pferd.cfg`, `data/`).
