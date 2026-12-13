@@ -1,0 +1,143 @@
+import { getLectureSettings, lectureWeekdays } from "../services/lectures.js";
+import { Hono } from "hono";
+import { z } from "zod";
+import type { Db } from "../db.js";
+import { config } from "../config.js";
+import { addDays, startOfDay, ymd } from "../lib/time.js";
+import { canteenInfo, filterDay, getMensaDays, getMensaPrefs, isUniDay, MensaPrefs, recommendDays, refreshMensa, scoreDay } from "../services/mensa.js";
+import { describeCode, getWeather, summarizeWeather } from "../services/weather.js";
+import * as google from "../services/google.js";
+import { eventsFor } from "../services/briefing.js";
+import { addCountdown, deleteCountdown, listCountdowns } from "../services/countdowns.js";
+import { addHabit, deleteHabit, listHabits, setHabitDone, updateHabit } from "../services/habits.js";
+import { getLibraryPrefs, seatDays, setBooked, setLibraryPrefs } from "../services/library.js";
+import { body } from "../lib/http.js";
+import { ymdSchema } from "./shared.js";
+
+export function alltagRoutes(db: Db) {
+  const api = new Hono();
+
+  // Bib-Platz (anny)
+  api.get("/library", async (c) => {
+    const now = new Date();
+    const prefs = getLibraryPrefs(db);
+    if (!prefs.enabled) return c.json({ prefs, days: [] });
+    const events = (await Promise.all([0, 1, 2, 3, 4, 5, 6].map((i) => eventsFor(db, addDays(now, i), [])))).flat();
+    return c.json({ prefs, days: seatDays(db, now, events, 7) });
+  });
+  api.put("/library/prefs", async (c) => {
+    const patch = await body(
+      c,
+      z.object({
+        enabled: z.boolean().optional(),
+        days: z.array(z.number().int().min(0).max(6)).max(7).optional(),
+        url: z.string().url().startsWith("https://").max(500).optional(),
+        daysAhead: z.number().int().min(0).max(14).optional(),
+        remindAt: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
+        checkinMin: z.number().int().min(0).max(120).nullable().optional(),
+        mergeGapMin: z.number().int().min(0).max(240).optional(),
+      }),
+    );
+    return c.json(setLibraryPrefs(db, patch));
+  });
+  api.post("/library/booked", async (c) => {
+    const b = await body(c, z.object({ start: z.string().datetime({ offset: true }), end: z.string().datetime({ offset: true }), booked: z.boolean() }));
+    return c.json(setBooked(db, new Date(b.start), new Date(b.end), b.booked));
+  });
+
+  // Mensa
+  api.get("/mensa", async (c) => {
+    const res = await getMensaDays(db);
+    const prefs = getMensaPrefs(db);
+    const canteen = db.getSetting<string>("mensa.canteen", "adenauerring");
+    const today = ymd(new Date());
+    const open = res.days.filter((d) => d.date >= today).sort((a, b) => a.date.localeCompare(b.date));
+    const recs = recommendDays(open, prefs);
+    const days = open.map((d) => {
+      const scored = scoreDay(d, prefs);
+      const r = recs.get(d.date);
+      return { ...d, filtered: filterDay(d, prefs), recommendation: r?.recommendation ?? null, note: r?.note ?? null, favorites: scored.filter((s) => s.favorite).map((s) => s.title), uniDay: isUniDay(d.date, prefs) };
+    });
+    return c.json({ canteen, canteenName: canteenInfo(canteen).name, prefs, days, fetchedAt: res.fetchedAt, error: res.error });
+  });
+  api.post("/mensa/refresh", async (c) => {
+    const days = await refreshMensa(db);
+    return c.json({ ok: true, days: days.length });
+  });
+  // Vorschlag für die Uni-Tage aus dem Uni-Kalender: zwei Wochen zurück und zwei nach vorn, ohne vorlesungsfreie Zeit
+  api.get("/mensa/uni-days", async (c) => {
+    const now = new Date();
+    try {
+      const events = await google.listEvents(db, addDays(startOfDay(now), -14), addDays(startOfDay(now), 15));
+      const days = lectureWeekdays(getLectureSettings(db), events);
+      return c.json({ suggestion: days.length ? days : null });
+    } catch {
+      return c.json({ suggestion: null });
+    }
+  });
+  api.put("/mensa/prefs", async (c) => {
+    const p = await body(
+      c,
+      z.object({
+        favorites: z.array(z.string()).optional(),
+        hiddenLines: z.array(z.string()).optional(),
+        avoidTags: z.array(z.enum(["vegan", "vegetarisch", "schwein", "rind", "gefluegel", "fisch", "regional"])).optional(),
+        canteen: z.string().optional(),
+        uniDays: z.array(z.number().int().min(0).max(6)).max(7).optional(),
+      }),
+    );
+    const cur = getMensaPrefs(db);
+    const next: MensaPrefs = {
+      favorites: p.favorites ?? cur.favorites,
+      hiddenLines: p.hiddenLines ?? cur.hiddenLines,
+      avoidTags: p.avoidTags ?? cur.avoidTags,
+      uniDays: p.uniDays ? [...new Set(p.uniDays)].sort() : cur.uniDays,
+    };
+    db.setSetting("mensa.prefs", next);
+    if (p.canteen) db.setSetting("mensa.canteen", p.canteen);
+    return c.json(next);
+  });
+
+  // Wetter
+  api.get("/weather", async (c) => {
+    const res = await getWeather(db);
+    const today = ymd(new Date());
+    return c.json({
+      ...res,
+      location: config.location.name,
+      summary: res.weather ? summarizeWeather(res.weather, today, new Date().getHours()) : null,
+      currentText: res.weather ? describeCode(res.weather.current.code) : null,
+    });
+  });
+
+  // Eigene Countdowns
+  api.get("/countdowns", (c) => c.json(listCountdowns(db)));
+  api.post("/countdowns", async (c) => {
+    const b = await body(c, z.object({ title: z.string().trim().min(1).max(60), date: ymdSchema, emoji: z.string().max(8).nullable().optional() }));
+    return c.json(addCountdown(db, b));
+  });
+  api.delete("/countdowns/:id", (c) => c.json({ ok: deleteCountdown(db, c.req.param("id")) }));
+
+  // Gewohnheiten
+  api.get("/habits", (c) => c.json(listHabits(db)));
+  api.post("/habits", async (c) => {
+    const b = await body(c, z.object({ title: z.string().trim().min(1).max(40), emoji: z.string().max(8).nullable().optional(), perWeek: z.number().int().min(1).max(7) }));
+    return c.json(addHabit(db, b));
+  });
+  api.put("/habits/:id", async (c) => {
+    const b = await body(c, z.object({ title: z.string().trim().min(1).max(40).optional(), emoji: z.string().max(8).nullable().optional(), perWeek: z.number().int().min(1).max(7).optional() }));
+    const h = updateHabit(db, c.req.param("id"), b);
+    return h ? c.json(h) : c.json({ error: "Nicht gefunden" }, 404);
+  });
+  api.delete("/habits/:id", (c) => c.json({ ok: deleteHabit(db, c.req.param("id")) }));
+  api.put("/habits/:id/done", async (c) => {
+    const b = await body(c, z.object({ done: z.boolean(), date: ymdSchema.optional() }));
+    const today = ymd(new Date());
+    // Nachtragen geht für die letzten 7 Tage, nicht für die Zukunft
+    if (b.date && (b.date > today || b.date < ymd(addDays(new Date(), -6)))) return c.json({ error: "Nur die letzten 7 Tage lassen sich abhaken." }, 400);
+    const h = setHabitDone(db, c.req.param("id"), b.date ?? today, b.done);
+    return h ? c.json(h) : c.json({ error: "Nicht gefunden" }, 404);
+  });
+
+  return api;
+}

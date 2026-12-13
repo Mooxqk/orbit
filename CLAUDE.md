@@ -19,7 +19,9 @@ npm test -w server -- test/planner.test.ts --reporter=dot   # nur eine Testdatei
 
 Tests immer über die npm-Skripte starten, nicht `npx vitest` direkt: ohne `TZ=Europe/Berlin` schlagen zeitabhängige Tests fehl. Beim Arbeiten nur die betroffenen Testdateien laufen lassen; vor jedem Commit `npm test` und `npm run typecheck`.
 
-Große Dateien (`server/src/routes/api.ts`, `web/src/pages/Sheets.tsx`, je rund 1.000 Zeilen und mehr) erst mit grep durchsuchen und dann nur den passenden Ausschnitt lesen. `package-lock.json`, `web/beispiel/demo-data.json` und `docs/screenshots/` sind für Claude gesperrt (`.claude/settings.json`).
+Routen liegen in `server/src/routes/`: `api.ts` enthält nur Fehlerbehandlung, die öffentlichen Routen (health, auth, google/callback, feed) und die Anmeldeprüfung, danach hängt es die Gruppen ein. Neue geschützte Routen gehören in die passende Gruppe, nie vor die Anmeldeprüfung in `api.ts`: `briefing` (Heute, Briefing, Wochenrückblick, Widget), `alltag` (Bib-Platz, Mensa, Wetter, Countdowns, Gewohnheiten), `subjects` (Fächer, Klausuren, Themen, Meilensteine, Projekt), `studies` (Module, ECTS), `plan` (Lernplan, Blöcke, Vorlesungsfreie Zeit), `tasks`, `time` (Zeiterfassung), `calendar` (Google, Kalender-Abo), `settings` (Einstellungen, Tokens, Push, Sicherung, Suche, Einrichtung), `ilias`, `shortcuts` (Siri), `accounts-routes` (Freundes-Konten); gemeinsame Helfer in `shared.ts`.
+
+Große Dateien (`web/src/pages/Sheets.tsx`, `server/src/services/study.ts`, rund 700 Zeilen und mehr) erst mit grep durchsuchen und dann nur den passenden Ausschnitt lesen. `package-lock.json`, `web/beispiel/demo-data.json` und `docs/screenshots/` sind für Claude gesperrt (`.claude/settings.json`).
 
 ## Datenbank
 
