@@ -312,3 +312,9 @@ export const IconSheet = (p: P) => (
     <path d="M8.5 14.5l2 2 4-4.5" />
   </svg>
 );
+export const IconCamera = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.7l1.3-2h5l1.3 2h1.7A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z" />
+    <circle cx="12" cy="12.5" r="3.4" />
+  </svg>
+);

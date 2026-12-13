@@ -4,6 +4,7 @@ import { hardHome } from "../lib/router";
 import { PageHead } from "../components/ui";
 import { IconCalendar, IconChevron, IconLogout } from "../components/Icons";
 import { SETTINGS, visible } from "../components/nav";
+import { ProfileLink } from "../components/ProfileLink";
 
 /** Einstellungen. Die übrigen Bereiche (Noten, Karten, Wetter …) stehen in der Seitenleiste bzw. im Menü am Handy. */
 export function More() {
@@ -12,6 +13,9 @@ export function More() {
   return (
     <>
       <PageHead title="Einstellungen" gear={false} />
+      <div className="card flat list" style={{ marginBottom: 14 }}>
+        <ProfileLink />
+      </div>
       <div className="card flat list">
         {items.map((i) => (
           <Link key={i.to} to={i.to} className="row tap">

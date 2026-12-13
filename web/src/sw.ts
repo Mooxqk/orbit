@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import { precacheAndRoute, cleanupOutdatedCaches, createHandlerBoundToURL } from "workbox-precaching";
 import { registerRoute, NavigationRoute } from "workbox-routing";
-import { NetworkFirst } from "workbox-strategies";
+import { CacheFirst, NetworkFirst } from "workbox-strategies";
 import { ExpirationPlugin } from "workbox-expiration";
 import { clientsClaim } from "workbox-core";
 
@@ -14,6 +14,16 @@ precacheAndRoute(self.__WB_MANIFEST);
 
 // App-Shell für alle Seiten (offline startbar)
 registerRoute(new NavigationRoute(createHandlerBoundToURL("/index.html"), { denylist: [/^\/api\//] }));
+
+// Profilbilder: die Adresse ändert sich mit jedem neuen Bild, also reicht der Cache
+registerRoute(
+  ({ url, request }) => url.pathname.startsWith("/api/profile/avatar/") && url.searchParams.has("v") && request.method === "GET",
+  new CacheFirst({
+    cacheName: "orbit-avatars",
+    // ohne eigenes Plugin speichert Workbox nur Antworten mit Status 200
+    plugins: [new ExpirationPlugin({ maxEntries: 60, maxAgeSeconds: 90 * 24 * 3600 })],
+  }),
+);
 
 // Lesende API-Aufrufe: erst Netz, sonst letzter Stand (offline lesbar)
 registerRoute(

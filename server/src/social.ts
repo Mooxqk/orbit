@@ -8,10 +8,14 @@ import { currentAccount, MAIN_ID } from "./accounts.js";
 import { runningEntry } from "./services/timetracking.js";
 import { lastSeen } from "./services/presence.js";
 import type { PushPayload } from "./services/push.js";
+import { ProfileStore } from "./profile.js";
 
 export interface SocialAccount {
   id: string;
   name: string;
+  /** Adresse des Profilbilds (null: Anfangsbuchstabe) und gewählte Farbe */
+  avatar?: string | null;
+  color?: string | null;
 }
 
 export interface SocialTenant extends SocialAccount {
@@ -116,6 +120,8 @@ export function whenText(start: Date, now = new Date()): string {
 }
 
 export class SocialHub {
+  readonly profiles: ProfileStore;
+
   constructor(
     private readonly main: Db,
     private readonly opts: {
@@ -126,7 +132,9 @@ export class SocialHub {
       /** Termine eines Kontos haben sich geändert (Lernplan prüfen) */
       changed?: (accountId: string) => void;
     },
-  ) {}
+  ) {
+    this.profiles = new ProfileStore(main);
+  }
 
   /** Wer fragt gerade? */
   me(): string {
@@ -139,7 +147,7 @@ export class SocialHub {
 
   private account(id: string): SocialAccount {
     const t = this.tenant(id);
-    return { id, name: t?.name ?? "Unbekannt" };
+    return { id, name: t?.name ?? "Unbekannt", ...this.profiles.public(id) };
   }
 
   private notify(id: string, payload: PushPayload) {
@@ -504,6 +512,7 @@ export class SocialHub {
 
   /** Konto gelöscht: Freundschaften, Status, Einladungen und Mitgliedschaften weg, eigene Treffen abgesagt */
   forgetAccount(id: string) {
+    this.profiles.forget(id);
     this.main.run("DELETE FROM friendships WHERE a = ? OR b = ?", id, id);
     this.main.run("DELETE FROM social_status WHERE account = ?", id);
     this.main.run("DELETE FROM meetup_invites WHERE account = ?", id);
@@ -536,7 +545,7 @@ export class SocialHub {
       others: this.opts
         .tenants()
         .filter((t) => t.id !== me && !known.has(t.id))
-        .map((t) => ({ id: t.id, name: t.name })),
+        .map((t) => this.account(t.id)),
       groups: this.groupsOf(),
       meetups: this.meetups(now, new Date(now.getTime() + 14 * 86_400_000)),
       places: this.recentPlaces(me),

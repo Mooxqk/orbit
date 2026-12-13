@@ -9,8 +9,9 @@ import { openPalette } from "./Palette";
 import { DEMO, demoLabel } from "../demo/boot";
 import { activeTo, GROUPS, MENSA, SETTINGS, TABS, visible } from "./nav";
 import { Sheet } from "./ui";
+import { ProfileLink } from "./ProfileLink";
 
-const SIDEBAR_TOS = [...TABS, MENSA, ...GROUPS.flatMap((g) => g.items), { to: "/mehr" }].map((i) => i.to);
+const SIDEBAR_TOS = [...TABS, MENSA, ...GROUPS.flatMap((g) => g.items), { to: "/mehr" }, { to: "/mehr/profil" }].map((i) => i.to);
 
 export function Shell({ children }: { children: ReactNode }) {
   const { path } = useLocation();
@@ -53,6 +54,7 @@ export function Shell({ children }: { children: ReactNode }) {
             </div>
           ))}
         </div>
+        <ProfileLink compact active={side === "/mehr/profil"} />
         <Link to="/mehr" className={side === "/mehr" ? "active" : ""}>
           <IconGear />
           Einstellungen
@@ -116,6 +118,7 @@ function MenuSheet({ open, onClose, path }: { open: boolean; onClose: () => void
       <section className="menu-group">
         <div className="menu-title">Einstellungen</div>
         <div className="card flat list">
+          <ProfileLink onClick={onClose} />
           {visible(SETTINGS)
             .slice(0, 5)
             .map((i) => (

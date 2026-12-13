@@ -6,8 +6,9 @@ import { serveWeb } from "./static.js";
 import { config } from "./config.js";
 import type { AccountsApi } from "./multi.js";
 import type { SocialHub } from "./social.js";
+import type { ProfileOpts } from "./routes/profile.js";
 
-export function createApp(db: Db, webDist = config.webDist, opts: { accounts?: AccountsApi; social?: SocialHub } = {}) {
+export function createApp(db: Db, webDist = config.webDist, opts: { accounts?: AccountsApi; social?: SocialHub; profile?: ProfileOpts } = {}) {
   const app = new Hono();
   // App-Symbol, Favicon und Manifest holt iOS (Zum Home-Bildschirm) bzw. der Browser beim Installieren
   // als „cross-site“-Anfrage. Mit Cross-Origin-Resource-Policy: same-origin kann das scheitern, dann zeigt iOS nur einen Buchstaben.

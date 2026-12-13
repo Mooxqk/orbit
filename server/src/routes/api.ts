@@ -39,6 +39,7 @@ import { currentAccount, listAccounts } from "../accounts.js";
 import type { AccountsApi } from "../multi.js";
 import type { SocialHub } from "../social.js";
 import { socialRoutes } from "./social.js";
+import { profileRoutes, type ProfileOpts } from "./profile.js";
 import { addPartSubject } from "../services/parts.js";
 import { practiceSummary } from "../services/practice.js";
 import { templateView } from "../services/templates.js";
@@ -69,7 +70,7 @@ function range(c: { req: { query: (k: string) => string | undefined } }, defFrom
 
 const isoDate = z.string().refine((s) => !isNaN(new Date(s).getTime()), "kein gültiges Datum");
 
-export function apiRoutes(db: Db, opts: { accounts?: AccountsApi; social?: SocialHub } = {}) {
+export function apiRoutes(db: Db, opts: { accounts?: AccountsApi; social?: SocialHub; profile?: ProfileOpts } = {}) {
   const api = new Hono();
 
   api.onError((err, c) => {
@@ -171,6 +172,8 @@ export function apiRoutes(db: Db, opts: { accounts?: AccountsApi; social?: Socia
 
   // Freunde: Status, Treffen, Gruppen zwischen den Konten dieses Servers
   if (opts.social) api.route("/social", socialRoutes(opts.social));
+  // Profil: Name, Bild, Farbe, Passwort
+  if (opts.profile) api.route("/profile", profileRoutes(db, opts.profile));
 
   // Konten für Freunde (nur im Hauptkonto)
   if (opts.accounts) {

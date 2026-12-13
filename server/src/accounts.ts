@@ -34,11 +34,18 @@ export function runAs<T>(ctx: AccountContext, fn: () => T): T {
   return als.run(ctx, fn);
 }
 
+/** Name des Hauptkontos aus der .env (ORBIT_NAME), so wie er beim Start war */
+let envName: string | null = null;
+export function envUserName(): string {
+  return envName ?? config.userName;
+}
+
 /** Konfiguration, die vom Konto abhängt: für Freunde kein Notion, kein ILIAS, eigener Name. */
 let installed = false;
 export function installAccountConfig() {
   if (installed) return;
   installed = true;
+  envName = config.userName;
   const base = { userName: config.userName, password: config.password, iliasDir: config.iliasDir, notionToken: config.notion.token };
   const friend = () => currentAccount()?.owner === false;
   Object.defineProperty(config, "userName", {

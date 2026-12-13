@@ -324,6 +324,17 @@ const MIGRATIONS: string[] = [
   ALTER TABLE sheets ADD COLUMN note TEXT;
   ALTER TABLE meetups ADD COLUMN emoji TEXT;
   `,
+  // 13: Profil: Bild und Farbe pro Konto (in der Hauptdatenbank, damit Freunde sie sehen)
+  `
+  CREATE TABLE IF NOT EXISTS profiles (
+    account TEXT PRIMARY KEY,
+    color TEXT,
+    avatar_mime TEXT,
+    avatar BLOB,
+    avatar_at TEXT,
+    updated_at TEXT NOT NULL
+  );
+  `,
 ];
 
 export class Db {

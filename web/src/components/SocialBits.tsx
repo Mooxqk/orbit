@@ -6,8 +6,8 @@ import { IconCheck, IconEdit, IconTrash, IconX } from "./Icons";
 export function Avatar({ person, status, size = 36 }: { person: Person; status?: FriendStatus; size?: number }) {
   const dot = status?.source === "live" ? "live" : status?.source === "set" ? "set" : null;
   return (
-    <span className="avatar" style={{ width: size, height: size, background: avatarColor(person.id), fontSize: size * 0.42 }} aria-hidden>
-      {person.name.trim().charAt(0).toUpperCase() || "?"}
+    <span className="avatar" style={{ width: size, height: size, background: person.color ?? avatarColor(person.id), fontSize: size * 0.42 }} aria-hidden>
+      {person.avatar ? <img className="avatar-img" src={person.avatar} alt="" loading="lazy" decoding="async" /> : person.name.trim().charAt(0).toUpperCase() || "?"}
       {dot && <span className={`avatar-dot ${dot}`} />}
     </span>
   );
@@ -19,6 +19,7 @@ function People({ m }: { m: Meetup }) {
     <div className="people">
       {m.people.map((p) => (
         <span key={p.id} className={`person-chip ${p.response ?? "open"}`} title={p.response === "yes" ? "dabei" : p.response === "no" ? "kann nicht" : "noch keine Antwort"}>
+          <Avatar person={p} size={18} />
           {p.response === "yes" ? "✓" : p.response === "no" ? "✗" : "?"} {p.name}
         </span>
       ))}

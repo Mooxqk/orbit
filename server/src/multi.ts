@@ -6,7 +6,7 @@ import { config } from "./config.js";
 import { Db } from "./db.js";
 import { hashPassword, hashToken, loginAllowed, loginFailed } from "./auth.js";
 import { checkFeedSecret } from "./services/ics.js";
-import { AccountContext, AccountInfo, accountDbPath, createAccount, listAccounts, MAIN_ID, normName, removeAccount, runAs } from "./accounts.js";
+import { AccountContext, AccountInfo, accountDbPath, createAccount, envUserName, listAccounts, MAIN_ID, normName, removeAccount, runAs } from "./accounts.js";
 import { setSocialHub, SocialHub } from "./social.js";
 import { sendPush } from "./services/push.js";
 import { replanIfCalendarChanged } from "./services/study.js";
@@ -96,6 +96,9 @@ export class MultiOrbit {
         return true;
       },
     };
+    // In der App geänderter Name gilt, bis ORBIT_NAME in der .env geändert wird
+    const saved = main.getSetting<{ name: string; env: string } | null>("profile.name", null);
+    if (saved && saved.env === envUserName()) config.userName = saved.name;
     this.add({ id: MAIN_ID, name: config.userName, owner: true }, main, api);
     for (const a of listAccounts(main)) {
       const file = accountDbPath(mainDbPath, a.id);
@@ -108,9 +111,30 @@ export class MultiOrbit {
   }
 
   private add(ctx: AccountContext, db: Db, accounts?: AccountsApi) {
-    const app = runAs(ctx, () => createApp(db, this.opts.webDist, { social: this.social, ...(accounts ? { accounts } : {}) }));
+    const profile = { id: ctx.id, owner: ctx.owner, profiles: this.social.profiles, rename: (name: string) => this.rename(ctx.id, name) };
+    const app = runAs(ctx, () => createApp(db, this.opts.webDist, { social: this.social, profile, ...(accounts ? { accounts } : {}) }));
     const jobs = this.opts.startJobs ? runAs(ctx, () => this.opts.startJobs!(db)) : [];
     this.tenants.set(ctx.id, { ctx, db, app, jobs });
+  }
+
+  /** Anzeigenamen ändern: auch der Name zum Anmelden (Freunde) bzw. die Anrede im Briefing (Hauptkonto) */
+  rename(id: string, name: string): string {
+    const t = this.tenants.get(id);
+    if (!t) throw new Error("Konto nicht gefunden");
+    const clean = name.trim().replace(/\s+/g, " ");
+    if (!clean || clean.length > 40) throw new Error("Der Name braucht 1 bis 40 Zeichen.");
+    if ([...this.tenants.values()].some((x) => x.ctx.id !== id && normName(x.ctx.name) === normName(clean))) throw new Error(`„${clean}“ heißt hier schon jemand.`);
+    if (t.ctx.owner) {
+      config.userName = clean;
+      this.main.setSetting("profile.name", { name: clean, env: envUserName() });
+    } else {
+      this.main.setSetting(
+        "accounts",
+        listAccounts(this.main).map((a) => (a.id === id ? { ...a, name: clean } : a)),
+      );
+    }
+    t.ctx.name = clean;
+    return clean;
   }
 
   private get mainTenant(): Tenant {

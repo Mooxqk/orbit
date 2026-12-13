@@ -30,15 +30,34 @@ export function verifyPassword(pw: string, stored: string): boolean {
   return crypto.timingSafeEqual(expected, actual);
 }
 
-/** Übernimmt ORBIT_PASSWORD beim Start, wenn es sich geändert hat oder noch keins gespeichert ist. */
+/**
+ * Übernimmt ORBIT_PASSWORD beim Start, wenn es sich geändert hat oder noch keins gespeichert ist.
+ * Hat Max das Passwort in der App geändert, gilt das, bis er ORBIT_PASSWORD in der .env ändert
+ * (so kommt er auch wieder rein, wenn er das neue Passwort vergisst).
+ */
 export function syncPasswordFromEnv(db: Db) {
   const stored = db.getSetting<string | null>("auth.passwordHash", null);
   if (config.password) {
+    const fromApp = db.getSetting<string | null>("auth.envAtAppChange", null);
+    if (fromApp && stored && verifyPassword(config.password, fromApp)) return;
     if (!stored || !verifyPassword(config.password, stored)) {
       db.setSetting("auth.passwordHash", hashPassword(config.password));
       db.run("DELETE FROM sessions");
     }
+    if (fromApp) db.deleteSetting("auth.envAtAppChange");
   }
+}
+
+/** Neues Passwort aus der App: alle anderen Geräte abmelden, dieses bleibt angemeldet. */
+export function changePassword(db: Db, c: Context, current: string, next: string, owner: boolean) {
+  const stored = db.getSetting<string | null>("auth.passwordHash", null);
+  if (!stored || !verifyPassword(current, stored)) return false;
+  db.setSetting("auth.passwordHash", hashPassword(next));
+  // Hauptkonto: merken, welches .env-Passwort damals galt, damit der nächste Start es nicht zurücksetzt
+  if (owner && config.password) db.setSetting("auth.envAtAppChange", hashPassword(config.password));
+  const token = getCookie(c, COOKIE);
+  db.run("DELETE FROM sessions WHERE token_hash != ?", token ? hashToken(token) : "");
+  return true;
 }
 
 export function passwordConfigured(db: Db): boolean {

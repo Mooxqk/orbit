@@ -62,7 +62,9 @@ function StatusCard({ o }: { o: SocialOverview }) {
         </button>
       </div>
       <div className="hstack" style={{ flexWrap: "nowrap", gap: 12 }}>
-        <Avatar person={o.me} status={s} size={44} />
+        <Link to="/mehr/profil" className="me-link" aria-label="Profil und Profilbild bearbeiten">
+          <Avatar person={o.me} status={s} size={44} />
+        </Link>
         <div className="grow" style={{ minWidth: 0 }}>
           <div style={{ fontWeight: 600 }}>{current ? `${s.emoji ? `${s.emoji} ` : ""}${statusLine(s)}` : "Kein Status"}</div>
           <div className="small muted">
@@ -352,8 +354,13 @@ function GroupCard({ g, me, onEdit, onMeet }: { g: Group; me: string; onEdit: ()
           </button>
         </div>
       </div>
-      <div className="small muted" style={{ marginTop: 2 }}>
-        {g.members.map((m) => (m.id === me ? "du" : m.name)).join(", ")}
+      <div className="hstack small muted" style={{ marginTop: 4, gap: 8, flexWrap: "nowrap" }}>
+        <span className="avatar-stack" aria-hidden>
+          {g.members.slice(0, 5).map((m) => (
+            <Avatar key={m.id} person={m} size={22} />
+          ))}
+        </span>
+        <span>{g.members.map((m) => (m.id === me ? "du" : m.name)).join(", ")}</span>
       </div>
       <textarea
         className="input group-note"

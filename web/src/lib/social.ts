@@ -6,6 +6,9 @@ export type MeetupKind = "mensa" | "lernen" | "gruppe" | "sonst";
 export interface Person {
   id: string;
   name: string;
+  /** Adresse des Profilbilds; ohne Bild ein Kreis mit Anfangsbuchstabe */
+  avatar?: string | null;
+  color?: string | null;
 }
 
 export interface FriendStatus {
