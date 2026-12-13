@@ -335,6 +335,10 @@ const MIGRATIONS: string[] = [
     updated_at TEXT NOT NULL
   );
   `,
+  // 14: Lernblöcke: tatsächlich gelernte Minuten (teilweise erledigt), damit der Rest genau neu geplant wird
+  `
+  ALTER TABLE study_blocks ADD COLUMN done_minutes INTEGER;
+  `,
 ];
 
 export class Db {

@@ -7,6 +7,7 @@ import { addDays, hm, shortDate, startOfDay, ymd } from "../lib/format";
 import { Spinner } from "./ui";
 import { WhySheet } from "./WhySheet";
 import { IconBack, IconChevron } from "./Icons";
+import { markBlock } from "../lib/blocks";
 
 const HOUR_PX = 44;
 const SNAP_MIN = 15;
@@ -302,11 +303,17 @@ export function WeekGrid() {
               <div className="tiny muted">
                 {shortDate(sel.start_at)}, {hm(sel.start_at)}–{hm(sel.end_at)}
                 {sel.pinned ? " · von dir verschoben, bleibt beim Neuplanen" : ""}
+                {sel.status === "partial" ? ` · teilweise${sel.done_minutes ? ` (${sel.done_minutes} min)` : ""}, Rest kommt in den Plan` : ""}
               </div>
             </div>
             <button className="btn ghost small" onClick={() => setWhy(sel.id)}>
               Warum?
             </button>
+            {sel.status === "partial" && (
+              <button className="btn ghost small" onClick={() => void markBlock(sel.id, "done", "Als fertig abgehakt, der Rest fällt weg")}>
+                Doch fertig
+              </button>
+            )}
             {sel.pinned ? (
               <button
                 className="btn ghost small"

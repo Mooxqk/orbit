@@ -68,7 +68,8 @@ export function explainBlock(db: Db, id: number, now = new Date()): BlockWhy | n
     out.push(`${code} kennst du schon, deshalb wiederholst du nur und Orbit plant die halbe Zeit pro Thema.`);
   } else {
     const topic = b.title.includes(":") ? b.title.slice(b.title.indexOf(":") + 1).trim() : b.title;
-    out.push(`Neuer Stoff für ${label}: „${topic}“.`);
+    if (/\(Rest\)/.test(topic)) out.push(`Das ist der Rest von „${topic.replace(/ \(Rest\).*$/, "")}“. Den Block dazu hast du nur teilweise geschafft, deshalb kommt er in den nächsten Tagen zuerst dran.`);
+    else out.push(`Neuer Stoff für ${label}: „${topic}“.`);
   }
 
   // 2. Zeitleiste bis zur Klausur

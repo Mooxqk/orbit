@@ -11,6 +11,7 @@ import { Tasks } from "./pages/Tasks";
 import { Palette } from "./components/Palette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { PracticeSheetHost } from "./components/PracticeSheet";
+import { BlockDoneSheetHost } from "./components/BlockDoneSheet";
 import { LongTimerSheetHost } from "./components/LongTimerSheet";
 
 // Seiten werden erst beim Öffnen geladen (die App startet schneller); offline liegen sie im Cache.
@@ -230,6 +231,7 @@ export function App() {
       </Shell>
       <Palette />
       <PracticeSheetHost />
+      <BlockDoneSheetHost />
       <LongTimerSheetHost />
       <Toaster />
     </StoreProvider>

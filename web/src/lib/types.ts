@@ -145,6 +145,8 @@ export interface StudyBlock {
   gcal_event_id?: string | null;
   /** 1 = von Hand verschoben, bleibt beim Neuplanen liegen */
   pinned?: number;
+  /** Bei „teilweise“: so viele Minuten wirklich gelernt */
+  done_minutes?: number | null;
 }
 
 export interface Task {

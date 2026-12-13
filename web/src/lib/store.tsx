@@ -5,7 +5,7 @@ import type { Subject, TimeEntry } from "./types";
 import { NO_SUBJECT_COLOR, dur } from "./format";
 import { themed } from "./palette";
 import { openPracticeSheet } from "./practice";
-import { finishedText } from "./blocks";
+import { finishedText, openBlockDoneSheet, type BlockDoneRequest } from "./blocks";
 import { LONG_TIMER_MINUTES, openLongTimerSheet } from "./longTimer";
 
 interface StartOpts {
@@ -124,7 +124,7 @@ export function StoreProvider({ name, children }: { name: string; children: Reac
       },
       stopTimer: async () => {
         try {
-          const r = await post<{ stopped: TimeEntry | null; discarded?: boolean; finishedTopics?: string[] }>("/time/stop");
+          const r = await post<{ stopped: TimeEntry | null; discarded?: boolean; finishedTopics?: string[]; settled?: BlockDoneRequest & { status: "done" | "partial" } }>("/time/stop");
           setRunning(null);
           if (r.discarded) toast("Unter einer Minute, nicht gespeichert");
           else if (r.stopped?.end_at) {
@@ -133,6 +133,8 @@ export function StoreProvider({ name, children }: { name: string; children: Reac
             if (mins >= LONG_TIMER_MINUTES) openLongTimerSheet(r.stopped);
             else {
               toast(`Gespeichert: ${dur(mins)}.${finishedText(r.finishedTopics)}`);
+              // Block nur teilweise geschafft: nachfragen, ob er früher fertig war
+              if (r.settled?.status === "partial" && r.stopped.activity !== "Altklausur") openBlockDoneSheet(r.settled);
               // Nach einer gerechneten Altklausur gleich nach den Punkten fragen
               if (r.stopped.activity === "Altklausur" && r.stopped.subject_id && mins >= 30) {
                 openPracticeSheet({ subjectId: r.stopped.subject_id, blockId: r.stopped.block_id ?? undefined, minutes: mins });

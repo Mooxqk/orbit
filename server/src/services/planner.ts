@@ -107,6 +107,8 @@ export interface PlannerTopic {
   title: string;
   remainingMinutes: number;
   position: number;
+  /** Rest aus einem teilweise erledigten Block: kommt in den nächsten Tagen zuerst dran */
+  carryMinutes?: number;
 }
 
 export interface PlannerReview {
@@ -288,7 +290,12 @@ interface WorkItem {
   subjectId: number;
   title: string;
   minutes: number;
+  /** so viele Minuten davon sind Rest eines angefangenen Blocks */
+  carry: number;
 }
+
+/** So viel dringender ist ein Fach, solange es Rest aus einem angefangenen Block hat */
+export const CARRY_BOOST = 0.6;
 
 /** Erstellt den Plan. */
 export function planStudy(input: PlannerInput): PlanResult {
@@ -351,11 +358,17 @@ export function planStudy(input: PlannerInput): PlanResult {
   const queues = new Map<number, WorkItem[]>();
   // Reste bis 10 Minuten gelten als erledigt (Schätzungen sind nie so genau)
   // „Nur wiederholen“: die Themen bleiben im Plan, die kürzere Zeit rechnet buildPlannerInput schon ein
-  const sortedTopics = [...input.topics].filter((t) => t.remainingMinutes > 10 && examBySubject.has(t.subjectId)).sort((a, b) => a.position - b.position);
+  // Angefangene Themen (Rest eines teilweise erledigten Blocks) zuerst, sonst in der Reihenfolge der Themenliste
+  const sortedTopics = [...input.topics]
+    .filter((t) => t.remainingMinutes > 10 && examBySubject.has(t.subjectId))
+    .sort((a, b) => Number((b.carryMinutes ?? 0) > 0) - Number((a.carryMinutes ?? 0) > 0) || a.position - b.position);
+  const carryLeft = new Map<number, number>();
   for (const t of sortedTopics) {
     const q = queues.get(t.subjectId) ?? [];
-    q.push({ topicId: t.id, subjectId: t.subjectId, title: t.title, minutes: t.remainingMinutes });
+    const carry = Math.min(t.remainingMinutes, t.carryMinutes ?? 0);
+    q.push({ topicId: t.id, subjectId: t.subjectId, title: t.title, minutes: t.remainingMinutes, carry });
     queues.set(t.subjectId, q);
+    if (carry > 0) carryLeft.set(t.subjectId, (carryLeft.get(t.subjectId) ?? 0) + carry);
   }
   const needed = new Map<number, number>();
   for (const [sid, q] of queues)
@@ -575,9 +588,12 @@ export function planStudy(input: PlannerInput): PlanResult {
       // Gestreckt: vorgearbeitet genug, solange das Fach nicht knapp wird. Am ersten Plantag ist jedes Fach
       // dran (Soll > 0), damit häufiges Neuplanen nach verpassten Blöcken nichts immer weiter nach hinten schiebt.
       const sticky = previousAt.get(slot.start.getTime()) === sid;
+      const carrying = (carryLeft.get(sid) ?? 0) > 10;
       const ahead = (planned.get(sid) ?? 0) - paceTarget(sid, slot.day);
-      if (rules.spread && urgency <= SPREAD_MAX_LOAD && ahead >= (sticky ? rules.blockMinutes : 0)) return [];
+      if (rules.spread && !carrying && urgency <= SPREAD_MAX_LOAD && ahead >= (sticky ? rules.blockMinutes : 0)) return [];
       if (sticky) urgency += 0.15;
+      // Rest eines angefangenen Blocks gleich in den nächsten Tagen fertig machen
+      if (carrying) urgency += CARRY_BOOST;
       const today = info.bySubject.get(sid) ?? 0;
       // Abwechslung, außer ein Fach liegt in der Klausurphase im Rückstand: dann geht es vor
       if (today >= sameCap(slot.day) && !(inPhase(slot.day) && urgency > 1)) urgency -= 10;
@@ -607,9 +623,16 @@ export function planStudy(input: PlannerInput): PlanResult {
     const len = Math.min(slotMin, Math.max(rules.minBlockMinutes, target));
     const parts: (BlockPart & { title: string })[] = [];
     let left = len;
+    let isRest = false;
     while (left >= 15 && q.length > 0) {
       const item = q[0];
       const take = Math.min(item.minutes, left);
+      if (item.carry > 0) {
+        const used = Math.min(item.carry, take);
+        item.carry -= used;
+        carryLeft.set(chosen.sid, Math.max(0, (carryLeft.get(chosen.sid) ?? 0) - used));
+        if (parts.length === 0) isRest = true;
+      }
       const last = parts[parts.length - 1];
       if (last && last.topicId === item.topicId) last.minutes += take;
       else parts.push({ topicId: item.topicId, minutes: take, title: item.title });
@@ -617,7 +640,8 @@ export function planStudy(input: PlannerInput): PlanResult {
       left -= take;
       if (item.minutes <= 10) q.shift();
     }
-    const title = parts.length === 1 ? parts[0].title : parts.length === 2 ? `${parts[0].title} + ${parts[1].title}` : `${parts[0].title} + ${parts.length - 1} weitere`;
+    const first = isRest ? `${parts[0].title} (Rest)` : parts[0].title;
+    const title = parts.length === 1 ? first : parts.length === 2 ? `${first} + ${parts[1].title}` : `${first} + ${parts.length - 1} weitere`;
     place(
       {
         subjectId: chosen.sid,

@@ -25,7 +25,17 @@ export interface StudyBlock {
   parts: string | null;
   /** 1 = von Hand verschoben, bleibt beim Neuplanen liegen */
   pinned?: number;
+  /** Bei „teilweise“: so viele Minuten wurden wirklich gelernt (Timer oder Angabe); leer = halbe Blocklänge */
+  done_minutes?: number | null;
   created_at: string;
+}
+
+/** Angerechneter Anteil eines Blocks: erledigt ganz, teilweise nach gelernten Minuten (sonst die Hälfte). */
+export function creditShare(status: string, blockMinutes: number, doneMinutes: number | null | undefined): number {
+  if (status === "done") return 1;
+  if (status !== "partial") return 0;
+  if (doneMinutes == null || blockMinutes <= 0) return 0.5;
+  return Math.min(1, Math.max(0, doneMinutes / blockMinutes));
 }
 
 /** Faktor auf die Zeitschätzungen (Lernregel „Zeitschätzung“) */
@@ -55,13 +65,13 @@ export function getBlock(db: Db, id: number): StudyBlock | undefined {
 /** Bereits geleistete Minuten je Thema (erledigte Blöcke voll, teilweise erledigte halb).
  * Blöcke über mehrere Themen werden nach ihrem geplanten Anteil aufgeteilt. */
 export function doneMinutesByTopic(db: Db): Map<string, number> {
-  const rows = db.all<{ subject_id: number; topic_id: number | null; status: string; parts: string | null; minutes: number }>(
-    `SELECT subject_id, topic_id, status, parts, (julianday(end_at) - julianday(start_at)) * 1440 AS minutes
+  const rows = db.all<{ subject_id: number; topic_id: number | null; status: string; parts: string | null; minutes: number; done_minutes: number | null }>(
+    `SELECT subject_id, topic_id, status, parts, done_minutes, (julianday(end_at) - julianday(start_at)) * 1440 AS minutes
      FROM study_blocks WHERE kind = 'learn' AND status IN ('done', 'partial')`,
   );
   const m = new Map<string, number>();
   for (const r of rows) {
-    const factor = r.status === "done" ? 1 : 0.5;
+    const factor = creditShare(r.status, r.minutes, r.done_minutes);
     let parts = parseParts(r.parts);
     if (parts.length === 0) parts = [{ topicId: r.topic_id, minutes: r.minutes }];
     const sum = parts.reduce((s, p) => s + p.minutes, 0) || 1;
@@ -119,6 +129,54 @@ export async function calendarBusy(db: Db, from: Date, to: Date): Promise<{ busy
   }
 }
 
+/**
+ * Reste teilweise erledigter Lernblöcke der letzten 14 Tage, je Thema in Minuten. Der Planer legt sie
+ * auf die nächsten Tage (statt irgendwann), damit der angefangene Stoff nicht liegen bleibt.
+ */
+export function carryMinutesByTopic(db: Db, now: Date): Map<string, number> {
+  const rows = db.all<{ subject_id: number; topic_id: number | null; parts: string | null; minutes: number; done_minutes: number | null; end_at: string }>(
+    `SELECT subject_id, topic_id, parts, done_minutes, end_at, (julianday(end_at) - julianday(start_at)) * 1440 AS minutes
+     FROM study_blocks WHERE kind = 'learn' AND status = 'partial' AND end_at <= ? AND end_at > ?`,
+    now.toISOString(),
+    addDays(now, -14).toISOString(),
+  );
+  const m = new Map<string, number>();
+  const since = new Map<string, string>();
+  for (const r of rows) {
+    const rest = r.minutes * (1 - creditShare("partial", r.minutes, r.done_minutes));
+    if (rest <= 0) continue;
+    for (const [key, share] of topicShares(r)) {
+      m.set(key, (m.get(key) ?? 0) + share * rest);
+      if (!since.has(key) || r.end_at < since.get(key)!) since.set(key, r.end_at);
+    }
+  }
+  if (m.size === 0) return m;
+  // Was danach schon am Thema gelernt wurde, macht den Rest kleiner
+  const later = db.all<{ subject_id: number; topic_id: number | null; parts: string | null; minutes: number; done_minutes: number | null; status: string; start_at: string; end_at: string }>(
+    `SELECT subject_id, topic_id, parts, done_minutes, status, start_at, end_at, (julianday(end_at) - julianday(start_at)) * 1440 AS minutes
+     FROM study_blocks WHERE kind = 'learn' AND status IN ('done', 'partial') AND start_at >= ?`,
+    [...since.values()].sort()[0],
+  );
+  for (const r of later) {
+    const credit = r.minutes * creditShare(r.status, r.minutes, r.done_minutes);
+    for (const [key, share] of topicShares(r)) {
+      const from = since.get(key);
+      if (!from || r.start_at < from || !m.has(key)) continue;
+      m.set(key, m.get(key)! - share * credit);
+    }
+  }
+  for (const [k, v] of m) if (v <= 10) m.delete(k);
+  return m;
+}
+
+/** Anteile eines Blocks je Thema (Schlüssel Fach:Thema), nach geplanten Minuten. */
+function topicShares(r: { subject_id: number; topic_id: number | null; parts: string | null; minutes: number }): [string, number][] {
+  let parts = parseParts(r.parts);
+  if (parts.length === 0) parts = [{ topicId: r.topic_id, minutes: r.minutes }];
+  const sum = parts.reduce((s, p) => s + p.minutes, 0) || 1;
+  return parts.map((p) => [`${r.subject_id}:${p.topicId ?? "x"}`, p.minutes / sum]);
+}
+
 export function buildPlannerInput(db: Db, now: Date, busy: Interval[]): PlannerInput {
   const exams = upcomingExams(db, now);
   const subjects = new Map(listSubjects(db, true).map((s) => [s.id, s]));
@@ -131,6 +189,7 @@ export function buildPlannerInput(db: Db, now: Date, busy: Interval[]): PlannerI
     reviewDays: e.review_days,
   }));
   const done = doneMinutesByTopic(db);
+  const carry = carryMinutesByTopic(db, now);
   // Von Hand verschobene Lernblöcke bleiben liegen: ihr Stoff ist schon verplant
   for (const [k, v] of pinnedMinutesByTopic(db, now)) done.set(k, (done.get(k) ?? 0) + v);
   const factorOf = new Map<number, number>();
@@ -141,13 +200,17 @@ export function buildPlannerInput(db: Db, now: Date, busy: Interval[]): PlannerI
     const own = allTopics.filter((t) => t.subject_id === e.subject_id);
     if (own.length === 0 && e.effort_hours) {
       const already = done.get(`${e.subject_id}:x`) ?? 0;
-      topics.push({ id: null, subjectId: e.subject_id, title: "Stoff durcharbeiten", remainingMinutes: Math.max(0, Math.round(e.effort_hours * 60 * factor(e.subject_id) - already)), position: 0 });
+      const remaining = Math.max(0, Math.round(e.effort_hours * 60 * factor(e.subject_id) - already));
+      const c = Math.round(Math.min(remaining, carry.get(`${e.subject_id}:x`) ?? 0));
+      topics.push({ id: null, subjectId: e.subject_id, title: "Stoff durcharbeiten", remainingMinutes: remaining, position: 0, ...(c > 10 ? { carryMinutes: c } : {}) });
     }
   }
   for (const t of allTopics) {
     if (t.done_at) continue;
     const already = done.get(`${t.subject_id}:${t.id}`) ?? 0;
-    topics.push({ id: t.id, subjectId: t.subject_id, title: t.title, remainingMinutes: Math.max(0, Math.round(t.est_minutes * factor(t.subject_id) - already)), position: t.position });
+    const remaining = Math.max(0, Math.round(t.est_minutes * factor(t.subject_id) - already));
+    const c = Math.round(Math.min(remaining, carry.get(`${t.subject_id}:${t.id}`) ?? 0));
+    topics.push({ id: t.id, subjectId: t.subject_id, title: t.title, remainingMinutes: remaining, position: t.position, ...(c > 10 ? { carryMinutes: c } : {}) });
   }
   const reviews: PlannerReview[] = [];
   const cutoff = addDays(startOfDay(now), -2);
@@ -603,7 +666,8 @@ export function syncBlockTime(db: Db, b: StudyBlock, status: StudyBlock["status"
   if (status !== "done" && status !== "partial") return;
   const start = new Date(b.start_at);
   const end = new Date(b.end_at);
-  const minutes = Math.round(((end.getTime() - start.getTime()) / MINUTE) * (status === "partial" ? 0.5 : 1));
+  const blockMin = (end.getTime() - start.getTime()) / MINUTE;
+  const minutes = Math.round(blockMin * creditShare(status, blockMin, b.done_minutes));
   if (minutes <= 0) return;
   const tracked = db.get<{ c: number }>(
     "SELECT COUNT(*) AS c FROM time_entries WHERE block_id = ? OR (subject_id = ? AND start_at < ? AND COALESCE(end_at, ?) > ?)",
@@ -630,12 +694,27 @@ export function syncBlockTime(db: Db, b: StudyBlock, status: StudyBlock["status"
   );
 }
 
-export async function setBlockStatus(db: Db, id: number, status: StudyBlock["status"], now = new Date()): Promise<(StudyBlock & { finishedTopics: string[] }) | undefined> {
-  const b = getBlock(db, id);
-  if (!b) return undefined;
-  db.run("UPDATE study_blocks SET status = ? WHERE id = ?", status, id);
-  if (status !== b.status) syncBlockTime(db, b, status, now);
-  const finishedTopics = status !== b.status ? finishCoveredTopics(db, { ...b, status }) : [];
+export async function setBlockStatus(
+  db: Db,
+  id: number,
+  status: StudyBlock["status"],
+  now = new Date(),
+  opts: { minutes?: number | null } = {},
+): Promise<(StudyBlock & { finishedTopics: string[] }) | undefined> {
+  const old = getBlock(db, id);
+  if (!old) return undefined;
+  // Gelernte Minuten gibt es nur bei „teilweise“; ohne Angabe bleibt ein früherer Wert stehen
+  const blockMin = (new Date(old.end_at).getTime() - new Date(old.start_at).getTime()) / MINUTE;
+  let doneMinutes: number | null = null;
+  if (status === "partial") {
+    const given = opts.minutes !== undefined ? opts.minutes : old.status === "partial" ? (old.done_minutes ?? null) : null;
+    doneMinutes = given == null ? null : Math.max(1, Math.min(Math.round(blockMin) - 1, Math.round(given)));
+  }
+  db.run("UPDATE study_blocks SET status = ?, done_minutes = ? WHERE id = ?", status, doneMinutes, id);
+  const b = { ...old, done_minutes: doneMinutes };
+  const changed = status !== old.status || doneMinutes !== (old.done_minutes ?? null);
+  if (changed) syncBlockTime(db, b, status, now);
+  const finishedTopics = changed ? finishCoveredTopics(db, { ...b, status }) : [];
   if (b.gcal_event_id && google.googleStatus(db).connected) {
     try {
       const calId = await google.ensureOrbitCalendar(db);
@@ -659,9 +738,9 @@ export async function setBlockStatus(db: Db, id: number, status: StudyBlock["sta
  * Status aus der App setzen. War der Block schon als verpasst gewertet und ist doch erledigt,
  * wird gleich neu geplant, damit das Thema nicht ein zweites Mal im Plan auftaucht.
  */
-export async function updateBlockStatus(db: Db, id: number, status: StudyBlock["status"], now = new Date()) {
+export async function updateBlockStatus(db: Db, id: number, status: StudyBlock["status"], now = new Date(), minutes?: number | null) {
   const prev = getBlock(db, id);
-  const b = await setBlockStatus(db, id, status, now);
+  const b = await setBlockStatus(db, id, status, now, minutes !== undefined ? { minutes } : {});
   if (!prev || !b) return undefined;
   let replanned = false;
   const recovered = prev.status === "missed" && (status === "done" || status === "partial");
@@ -758,14 +837,30 @@ export function markMissed(db: Db, now = new Date()): number {
   return db.run("UPDATE study_blocks SET status = 'missed' WHERE status = 'planned' AND end_at < ?", new Date(now.getTime() - 30 * MINUTE).toISOString()).changes;
 }
 
-/** Bewertet einen gestoppten Timer gegen den zugehörigen Block. */
-export async function settleBlockFromTimer(db: Db, blockId: number, trackedMinutes: number): Promise<string[]> {
+export interface SettledBlock {
+  id: number;
+  title: string;
+  status: "done" | "partial";
+  /** insgesamt am Block gelernt (bei einem fortgesetzten Block alle Timer zusammen) */
+  trackedMinutes: number;
+  plannedMinutes: number;
+}
+
+/**
+ * Bewertet einen gestoppten Timer gegen den zugehörigen Block. Ab 75 % gilt er als erledigt, ab 25 % als
+ * teilweise (mit den echten Minuten, damit der Rest genau neu geplant wird). Wird ein teilweise erledigter
+ * Block später weitergemacht, zählen beide Timer zusammen. Ist der Block teilweise, fragt die App nach,
+ * ob der Stoff trotzdem durch ist („früher fertig“).
+ */
+export async function settleBlockFromTimer(db: Db, blockId: number, trackedMinutes: number): Promise<{ finishedTopics: string[]; settled?: SettledBlock }> {
   const b = getBlock(db, blockId);
-  if (!b || b.status !== "planned") return [];
+  if (!b || (b.status !== "planned" && b.status !== "partial")) return { finishedTopics: [] };
   const planned = (new Date(b.end_at).getTime() - new Date(b.start_at).getTime()) / MINUTE;
-  if (trackedMinutes >= planned * 0.75) return (await setBlockStatus(db, blockId, "done"))?.finishedTopics ?? [];
-  if (trackedMinutes >= planned * 0.25) return (await setBlockStatus(db, blockId, "partial"))?.finishedTopics ?? [];
-  return [];
+  const total = trackedMinutes + (b.status === "partial" ? (b.done_minutes ?? planned / 2) : 0);
+  const info = (status: "done" | "partial"): SettledBlock => ({ id: b.id, title: b.title, status, trackedMinutes: Math.round(total), plannedMinutes: Math.round(planned) });
+  if (total >= planned * 0.75) return { finishedTopics: (await setBlockStatus(db, blockId, "done"))?.finishedTopics ?? [], settled: info("done") };
+  if (total >= planned * 0.25) return { finishedTopics: (await setBlockStatus(db, blockId, "partial", new Date(), { minutes: total }))?.finishedTopics ?? [], settled: info("partial") };
+  return { finishedTopics: [] };
 }
 
 /** Ampel pro Klausur aus dem letzten Plan und dem aktuellen Stand. */

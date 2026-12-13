@@ -167,7 +167,7 @@ function CheckRow({
                 void markBlock(
                   block.id,
                   "partial",
-                  "Teilweise erledigt, zählt zur Hälfte",
+                  "Teilweise erledigt. Den Rest plant Orbit heute Nacht für die nächsten Tage ein.",
                 )
               }
             >

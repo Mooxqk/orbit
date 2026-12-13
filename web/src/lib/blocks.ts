@@ -32,3 +32,15 @@ export async function markBlock(id: number, status: "done" | "partial" | "missed
 export function markBlockDone(id: number, label = "Erledigt") {
   return markBlock(id, "done", label);
 }
+
+export interface BlockDoneRequest {
+  id: number;
+  title: string;
+  trackedMinutes: number;
+  plannedMinutes: number;
+}
+
+/** Nach einem zu früh gestoppten Timer fragen, ob der Stoff trotzdem durch ist. */
+export function openBlockDoneSheet(req: BlockDoneRequest) {
+  window.dispatchEvent(new CustomEvent("orbit:block-done", { detail: req }));
+}

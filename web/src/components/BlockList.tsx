@@ -1,6 +1,6 @@
 import type { StudyBlock } from "../lib/types";
 import { act, post } from "../lib/api";
-import { markBlockDone } from "../lib/blocks";
+import { markBlock, markBlockDone } from "../lib/blocks";
 import { useStore } from "../lib/store";
 import { hm, longDate, ymd } from "../lib/format";
 import { activityForBlock, blockKind } from "./BriefingView";
@@ -11,6 +11,14 @@ import { useState } from "react";
 import { WhySheet } from "./WhySheet";
 
 const STATUS_TEXT: Record<string, string> = { done: "erledigt", partial: "teilweise", missed: "verpasst", skipped: "verschoben", cancelled: "abgesagt" };
+
+/** „teilweise (35 von 90 min)“, damit klar ist, wie viel noch fehlt */
+function statusText(b: StudyBlock): string {
+  if (b.status !== "partial") return STATUS_TEXT[b.status] ?? b.status;
+  const len = Math.round((new Date(b.end_at).getTime() - new Date(b.start_at).getTime()) / 60_000);
+  const done = b.done_minutes ?? Math.round(len / 2);
+  return `teilweise (${done} von ${len} min), Rest kommt in den Plan`;
+}
 
 /** Lernblöcke nach Tagen gruppiert, mit Aktionen. */
 export function BlockList({ blocks, actions = true, onDayOff }: { blocks: StudyBlock[]; actions?: boolean; onDayOff?: (day: string, openBlocks: number) => void }) {
@@ -69,9 +77,19 @@ export function BlockList({ blocks, actions = true, onDayOff }: { blocks: StudyB
                       {/* Kürzel nur, wenn es nicht schon im Titel steht; „Lernblock“ ist der Normalfall */}
                       {s && !b.title.startsWith(s.code) ? ` · ${s.code}` : ""}
                       {b.kind !== "learn" ? ` · ${blockKind(b.kind)}` : ""}
-                      {b.status !== "planned" ? ` · ${STATUS_TEXT[b.status] ?? b.status}` : ""}
+                      {b.status !== "planned" ? ` · ${statusText(b)}` : ""}
                     </div>
                   </button>
+                  {actions && b.status === "partial" && (
+                    <div className="hstack" style={{ flexWrap: "nowrap", gap: 4 }}>
+                      <button className="icon-btn" aria-label="Weitermachen: Timer starten" onClick={() => void startTimer({ subject_id: b.subject_id, block_id: b.id, activity: activityForBlock(b.kind) })}>
+                        <IconPlay />
+                      </button>
+                      <button className="icon-btn" aria-label="Doch fertig: Stoff ist durch" onClick={() => void markBlock(b.id, "done", "Als fertig abgehakt, der Rest fällt weg")}>
+                        <IconCheck />
+                      </button>
+                    </div>
+                  )}
                   {actions && b.status === "planned" && (
                     <div className="hstack" style={{ flexWrap: "nowrap", gap: 4 }}>
                       <button className="icon-btn" aria-label="Timer starten" onClick={() => void startTimer({ subject_id: b.subject_id, block_id: b.id, activity: activityForBlock(b.kind) })}>

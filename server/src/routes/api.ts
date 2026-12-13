@@ -731,8 +731,11 @@ export function apiRoutes(db: Db, opts: { accounts?: AccountsApi; social?: Socia
     return c.json(study.listBlocks(db, from, to));
   });
   api.put("/plan/blocks/:id", async (c) => {
-    const { status } = await body(c, z.object({ status: z.enum(["planned", "done", "partial", "missed", "skipped"]) }));
-    const b = await study.updateBlockStatus(db, id(c.req.param("id")), status);
+    const { status, minutes } = await body(
+      c,
+      z.object({ status: z.enum(["planned", "done", "partial", "missed", "skipped"]), minutes: z.number().int().min(1).max(24 * 60).nullable().optional() }),
+    );
+    const b = await study.updateBlockStatus(db, id(c.req.param("id")), status, new Date(), minutes);
     if (!b) return c.json({ error: "Nicht gefunden" }, 404);
     // Alle Blöcke von heute erledigt? Dann feiert die App kurz.
     const now = new Date();
@@ -941,8 +944,8 @@ export function apiRoutes(db: Db, opts: { accounts?: AccountsApi; social?: Socia
     if (!run) return c.json({ stopped: null });
     const e = time.stopRunning(db, actionTime(c))!;
     if (discardIfTooShort(db, e)) return c.json({ stopped: null, discarded: true });
-    const finishedTopics = await settleTimer(db, e.id);
-    return c.json({ stopped: e, finishedTopics });
+    const { finishedTopics, settled } = await settleTimer(db, e.id);
+    return c.json({ stopped: e, finishedTopics, settled });
   });
   api.get("/time/entries", (c) => {
     const { from, to } = range(c, addDays(startOfDay(new Date()), -7), endOfDay(new Date()));
@@ -1181,9 +1184,9 @@ function discardIfTooShort(db: Db, e: time.TimeEntry): boolean {
 }
 
 /** Nach dem Stoppen: Zeit auf den Lernblock anrechnen. */
-async function settleTimer(db: Db, entryId: number): Promise<string[]> {
+async function settleTimer(db: Db, entryId: number): Promise<{ finishedTopics: string[]; settled?: study.SettledBlock }> {
   const e = db.get<time.TimeEntry>("SELECT * FROM time_entries WHERE id = ?", entryId);
-  if (!e || !e.block_id) return [];
+  if (!e || !e.block_id) return { finishedTopics: [] };
   const end = e.end_at ? new Date(e.end_at) : new Date();
   const mins = (end.getTime() - new Date(e.start_at).getTime()) / MINUTE;
   return study.settleBlockFromTimer(db, e.block_id, mins);
