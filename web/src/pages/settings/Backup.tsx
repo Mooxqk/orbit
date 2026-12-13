@@ -24,7 +24,7 @@ export function BackupPage() {
       <div className="grid grid-2" style={{ alignItems: "start" }}>
         <div className="grid">
           <div className="card">
-            <div className="card-title">Automatisch auf dem Pi</div>
+            <div className="card-title">Automatisch auf dem Server</div>
             <p className="small">
               Orbit sichert jede Nacht um 3:30 die ganze Datenbank (Zeiten, Themen, Karten, Aufgaben, Einstellungen) in den Ordner <code>data/backups</code> und behält{" "}
               {data?.keep ?? 14} Tage. Vor jedem Update, das die Datenbank umstellt, legt Orbit zusätzlich eine Kopie an.
@@ -50,7 +50,7 @@ export function BackupPage() {
               <IconDownload /> Kopie herunterladen
             </a>
             <p className="tiny muted mt">
-              Zurückspielen auf dem Pi mit <code>./scripts/zurueckspielen.sh</code> (Anleitung: Einrichtung, Schritt 11). Der Stand davor bleibt dabei als Sicherung liegen.
+              Zurückspielen auf dem Server mit <code>./scripts/zurueckspielen.sh</code> (Anleitung: Einrichtung, Schritt 11). Der Stand davor bleibt dabei als Sicherung liegen.
             </p>
           </div>
         </div>

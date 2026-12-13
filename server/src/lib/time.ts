@@ -141,3 +141,9 @@ export function subtractIntervals(window: Interval, busy: Interval[]): Interval[
   }
   return free.filter((f) => f.end > f.start);
 }
+
+/** „a“, „a und b“, „a, b und c“ */
+export function andList(items: string[]): string {
+  if (items.length <= 1) return items[0] ?? "";
+  return `${items.slice(0, -1).join(", ")} und ${items[items.length - 1]}`;
+}

@@ -23,7 +23,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
     return (
       <div className="card" style={{ maxWidth: 520 }}>
         <b>Diese Seite ließ sich nicht anzeigen.</b>
-        <div className="small muted mt">Deine Daten sind sicher. Meist hilft Neuladen. Wenn der Fehler bleibt, steht er im Log des Pi.</div>
+        <div className="small muted mt">Deine Daten sind sicher. Meist hilft Neuladen. Wenn der Fehler bleibt, steht er im Log auf dem Server.</div>
         <pre className="tiny muted mt" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
           {this.state.error.message}
         </pre>

@@ -28,7 +28,7 @@ export function BriefingStory({ b, fromArchive = false }: { b: Briefing; fromArc
   const isToday = b.date === ymd(new Date());
   return (
     <>
-      <PageHead title={b.greeting} sub={`${evening ? "Abendbriefing" : "Morgenbriefing"} · ${b.dateLabel}`} backTo={fromArchive ? "/mehr/briefings" : undefined}>
+      <PageHead title={b.greeting} sub={`${evening ? "Abendbriefing" : "Morgenbriefing"} · ${b.dateLabel}`} backTo={fromArchive ? "/briefing/archiv" : undefined}>
         <div className="hero">
           {isToday && <WeatherBadge w={b.weather} />}
           <SpeakButton text={speakTextOf(b)} />
@@ -91,7 +91,7 @@ export function BriefingStory({ b, fromArchive = false }: { b: Briefing; fromArc
                 <IconToday /> Zu Heute
               </Link>
             )}
-            <Link to="/mehr/briefings" className="btn ghost">
+            <Link to="/briefing/archiv" className="btn ghost">
               <IconArchive /> Frühere Briefings
             </Link>
           </div>

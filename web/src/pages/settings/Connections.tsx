@@ -45,7 +45,7 @@ export function Connections() {
               <Spinner />
             ) : !st.configured ? (
               <div className="stack small">
-                <div>Noch nicht eingerichtet. Lege in der Google Cloud Console einen OAuth-Client (Webanwendung) an und trage ihn in die <code>.env</code> auf dem Pi ein:</div>
+                <div>Noch nicht eingerichtet. Lege in der Google Cloud Console einen OAuth-Client (Webanwendung) an und trage ihn in die <code>.env</code> auf dem Server ein:</div>
                 <code>GOOGLE_CLIENT_ID=…</code>
                 <code>GOOGLE_CLIENT_SECRET=…</code>
                 <div>Autorisierte Weiterleitungs-URI:</div>
@@ -105,7 +105,7 @@ export function Connections() {
                   </div>
                 </>
               ) : (
-                <>Kein ILIAS-Ordner eingebunden. PFERD läuft auf dem Pi und schreibt in einen Ordner, den Orbit liest (ORBIT_ILIAS_DIR). Siehe Einrichtung.</>
+                <>Kein ILIAS-Ordner eingebunden. PFERD läuft auf dem Server und schreibt in einen Ordner, den Orbit liest (ORBIT_ILIAS_DIR). Siehe Einrichtung.</>
               )}
             </div>
           </div>

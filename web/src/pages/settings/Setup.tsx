@@ -123,7 +123,7 @@ export function SetupPage() {
                 <Progress value={required.length ? done / required.length : 0} />
               </div>
               <div className="small muted mt">
-                Die Schritte stehen ausführlich in <code>docs/EINRICHTUNG.md</code> im Orbit-Ordner. Auf dem Pi zeigt <code>./scripts/einrichten.sh</code> dieselbe Liste im Terminal.
+                Die Schritte stehen ausführlich in <code>docs/EINRICHTUNG.md</code> im Orbit-Ordner. Auf dem Server zeigt <code>./scripts/einrichten.sh</code> dieselbe Liste im Terminal.
               </div>
             </div>
             {GROUPS.slice(0, 1).map(([g, label]) => (

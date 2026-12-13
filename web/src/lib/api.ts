@@ -40,7 +40,7 @@ export async function api<T = unknown>(path: string, opts: { method?: Method; bo
     res = await fetch(`/api${path}`, { method, headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined, credentials: "same-origin" });
   } catch {
     if (label) remember();
-    throw new ApiError(0, navigator.onLine ? "Orbit ist gerade nicht erreichbar. Läuft der Pi?" : "Keine Verbindung. Bist du online?");
+    throw new ApiError(0, navigator.onLine ? "Orbit ist gerade nicht erreichbar. Läuft der Server?" : "Keine Verbindung. Bist du online?");
   }
   if (label && unreachable(res)) remember();
   if (res.status === 401 && !path.startsWith("/auth")) {
@@ -49,7 +49,7 @@ export async function api<T = unknown>(path: string, opts: { method?: Method; bo
   const ct = res.headers.get("content-type") ?? "";
   const data = ct.includes("application/json") ? await res.json() : await res.text();
   if (!res.ok) {
-    const msg = typeof data === "object" && data && "error" in data ? String((data as { error: unknown }).error) : unreachable(res) ? "Orbit ist gerade nicht erreichbar. Läuft der Pi?" : `Fehler ${res.status}`;
+    const msg = typeof data === "object" && data && "error" in data ? String((data as { error: unknown }).error) : unreachable(res) ? "Orbit ist gerade nicht erreichbar. Läuft der Server?" : `Fehler ${res.status}`;
     throw new ApiError(res.status, msg);
   }
   return data as T;

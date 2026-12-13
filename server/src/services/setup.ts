@@ -43,7 +43,7 @@ export function netMessage(e: unknown): string {
   const err = e as Error & { cause?: { code?: string } };
   const code = err?.cause?.code ?? "";
   const msg = err?.message ?? String(e);
-  if (/ENOTFOUND|EAI_AGAIN/.test(code)) return "Adresse nicht gefunden, ist der Pi online?";
+  if (/ENOTFOUND|EAI_AGAIN/.test(code)) return "Adresse nicht gefunden, ist der Server online?";
   if (/ECONNREFUSED|ECONNRESET|ETIMEDOUT|UND_ERR/.test(code) || /fetch failed/i.test(msg)) return "keine Verbindung";
   return msg.replace(/^(Mensa|Wetter):\s*/, "");
 }
@@ -298,7 +298,7 @@ export async function setupStatus(db: Db, opts: { probe?: boolean; now?: Date } 
         backupAge !== null && backupAge < 48
           ? `Zuletzt gesichert vor ${backupAge < 1 ? "weniger als einer Stunde" : `${Math.round(backupAge)} Stunden`} (${size}). Orbit sichert jede Nacht um 3:30 nach data/backups und behält 14 Tage.`
           : lastBackup
-            ? `Letzte Sicherung ist ${Math.round(backupAge! / 24)} Tage alt. Läuft der Pi nachts? Unten kannst du jetzt sichern oder eine Kopie herunterladen.`
+            ? `Letzte Sicherung ist ${Math.round(backupAge! / 24)} Tage alt. Läuft der Server nachts? Unten kannst du jetzt sichern oder eine Kopie herunterladen.`
             : "Noch keine Sicherung. Orbit sichert ab jetzt jede Nacht um 3:30; eine erste kannst du gleich hier anlegen oder herunterladen.",
       to: "/mehr/sicherung",
     });

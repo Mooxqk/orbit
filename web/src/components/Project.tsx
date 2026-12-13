@@ -63,8 +63,8 @@ export function ProjectOverviewCard({ s }: { s: SubjectOverview }) {
           <span>letzte 7 Tage</span>
         </div>
         <div>
-          <b>{v?.perWeekNeededMinutes ? h(v.perWeekNeededMinutes) : "–"}</b>
-          <span>nötig pro Woche</span>
+          <b>{v?.weeklyMinutes ? h(v.weeklyMinutes) : "–"}</b>
+          <span>pro Woche im Plan</span>
         </div>
         <div>
           <b>{openCount ?? "–"}</b>

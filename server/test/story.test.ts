@@ -110,6 +110,15 @@ describe("Briefing-Text", () => {
     expect(text).toContain("Noch 27 Tage bis WT, 35 % vom Stoff sind durch");
   });
 
+  it("sagt, wenn die Lernblöcke von heute schon erledigt sind", () => {
+    const done = morning.blocks.map((b) => ({ ...b, status: "done" }));
+    const withEvent = writeStory({ ...morning, blocks: done }).sentences.join(" ");
+    expect(withEvent).toContain("Heute noch 1 Termin, alle 2 Lernblöcke sind schon erledigt.");
+    const late = writeStory({ ...morning, now: at("2027-01-21", 12), blocks: done }).sentences.join(" ");
+    expect(late).toContain("Alle 2 Lernblöcke für heute sind schon erledigt.");
+    expect(late).not.toContain("nichts geplant");
+  });
+
   it("bleibt beim Neuladen gleich", () => {
     expect(writeStory(morning).sentences).toEqual(writeStory(morning).sentences);
   });

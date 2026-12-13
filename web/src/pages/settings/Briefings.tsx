@@ -15,7 +15,7 @@ export function Briefings() {
   const { data } = useApi<Item[]>("/briefings?limit=60");
   return (
     <>
-      <PageHead title="Briefing-Archiv" />
+      <PageHead title="Frühere Briefings" backTo="/briefing" />
       {!data ? (
         <Spinner />
       ) : data.length === 0 ? (

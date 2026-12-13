@@ -27,6 +27,20 @@ export function BlockList({ blocks, actions = true, onDayOff }: { blocks: StudyB
   return (
     <div className="stack" style={{ gap: 14 }}>
       <WhySheet blockId={why} onClose={() => setWhy(null)} />
+      {actions && visible.some((b) => b.status === "planned") && (
+        <div className="block-legend tiny muted" aria-hidden>
+          <span>Antippen: Warum?</span>
+          <span>
+            <IconPlay /> Timer
+          </span>
+          <span>
+            <IconCheck /> Erledigt
+          </span>
+          <span>
+            <IconSkip /> Später
+          </span>
+        </div>
+      )}
       {[...days.entries()].map(([day, list]) => {
         const openLater = list.filter((b) => b.status === "planned" && new Date(b.end_at) > now).length;
         return (
@@ -73,7 +87,7 @@ export function BlockList({ blocks, actions = true, onDayOff }: { blocks: StudyB
                         <IconCheck />
                       </button>
                       {future && (
-                        <button className="icon-btn" aria-label="Verschieben" onClick={() => void act(() => post(`/plan/blocks/${b.id}/skip`), "Verschoben, Plan neu verteilt")}>
+                        <button className="icon-btn" aria-label="Später: Block neu verteilen" onClick={() => void act(() => post(`/plan/blocks/${b.id}/skip`), "Verschoben, Plan neu verteilt")}>
                           <IconSkip />
                         </button>
                       )}

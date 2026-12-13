@@ -70,6 +70,7 @@ const routes: [RegExp, (m: RegExpMatchArray) => ReactNode][] = [
   [/^\/mehr\/briefings$/, () => <Briefings />],
   [/^\/mehr\/briefings\/(\d+)$/, (m) => <BriefingPage key={m[1]} id={Number(m[1])} />],
   [/^\/briefing$/, () => <BriefingPage />],
+  [/^\/briefing\/archiv$/, () => <Briefings />],
   [/^\/bib$/, () => <Library />],
   [/^\/alltag$/, () => <Everyday />],
   [/^\/briefing\/(\d+)$/, (m) => <BriefingPage key={m[1]} id={Number(m[1])} />],
@@ -207,7 +208,7 @@ export function App() {
             <span>
               {offline
                 ? navigator.onLine
-                  ? "Orbit ist gerade nicht erreichbar (läuft der Pi?). Du siehst den letzten gespeicherten Stand."
+                  ? "Orbit ist gerade nicht erreichbar (läuft der Server?). Du siehst den letzten gespeicherten Stand."
                   : "Offline: du siehst den letzten gespeicherten Stand."
                 : "Orbit ist gerade nicht erreichbar."}
               {pending > 0 && ` ${pending === 1 ? "Eine gemerkte Aktion wird" : `${pending} gemerkte Aktionen werden`} gesendet, sobald es wieder geht.`}

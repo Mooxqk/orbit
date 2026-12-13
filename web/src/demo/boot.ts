@@ -14,7 +14,7 @@ interface DemoData {
   responses: Record<string, unknown>;
 }
 
-export const DEMO_NOTE = "Das geht in der Beispielansicht nicht, auf deinem Pi schon.";
+export const DEMO_NOTE = "Das geht in der Beispielansicht nicht, auf deinem Server schon.";
 
 let dataPromise: Promise<DemoData> | null = null;
 export let demoLabel = "";

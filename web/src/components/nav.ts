@@ -1,7 +1,6 @@
 // Alle Ziele der App an einer Stelle: Seitenleiste am Desktop, Menü am Handy und die Einstellungsseite nutzen dieselbe Liste.
 import type { ComponentType, SVGProps } from "react";
 import {
-  IconArchive,
   IconBell,
   IconCalendar,
   IconCards,
@@ -68,11 +67,10 @@ export const GROUPS: NavGroup[] = [
   {
     title: "Alltag",
     items: [
-      { to: "/briefing", label: "Briefing", sub: "Dein Tag zum Lesen und Vorlesen", icon: IconSpeaker },
+      { to: "/briefing", label: "Briefing", sub: "Dein Tag zum Lesen und Vorlesen, auch frühere", icon: IconSpeaker },
       MENSA,
       { to: "/mehr/wetter", label: "Wetter", sub: "Stündlich und 7 Tage", icon: IconCloud },
       { to: "/alltag", label: "Gewohnheiten", sub: "Serien abhaken und Countdowns", icon: IconFlame },
-      { to: "/mehr/briefings", label: "Briefing-Archiv", short: "Briefings", sub: "Frühere Morgen- und Abendbriefings", icon: IconArchive },
     ],
   },
 ];

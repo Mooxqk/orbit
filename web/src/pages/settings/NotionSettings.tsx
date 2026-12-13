@@ -49,7 +49,7 @@ function SetupCard() {
         </li>
         <li>Im Tab „Configuration“ den API-Token kopieren.</li>
         <li>
-          Auf dem Pi in die <code>.env</code> eintragen: <code>NOTION_TOKEN=…</code> und danach <code>docker compose up -d</code> ausführen.
+          Auf dem Server in die <code>.env</code> eintragen: <code>NOTION_TOKEN=…</code> und danach <code>docker compose up -d</code> ausführen.
         </li>
         <li>
           In Notion deine Notizen-Datenbank öffnen, oben rechts <b>•••</b> &gt; „Verbindungen“ &gt; „Verbindung hinzufügen“ &gt; Orbit. Genauso für eine Aufgaben-Datenbank, falls du eine hast.

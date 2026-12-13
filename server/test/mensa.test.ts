@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_MENSA_PREFS, parseMensaHtml, scoreDay, filterDay } from "../src/services/mensa.js";
+import { DEFAULT_MENSA_PREFS, parseMensaHtml, scoreDay, filterDay, lineLabel } from "../src/services/mensa.js";
+import { andList } from "../src/lib/time.js";
 
 const html = fs.readFileSync(path.join(__dirname, "fixtures/mensa-adenauerring.html"), "utf8");
 
@@ -185,5 +186,20 @@ describe("Nur an Uni-Tagen", async () => {
       ev("2026-12-22T09:45:00+01:00"),
     ]);
     expect(days).toEqual([1, 3]);
+  });
+});
+
+describe("Linienname für Texte", () => {
+  it("lässt Uhrzeiten und Klammern weg", () => {
+    expect(lineLabel({ name: "Cafeteria", info: "Heiße Theke" })).toBe("Cafeteria Heiße Theke");
+    expect(lineLabel({ name: "[pizza]werk", info: "Pizza · 11-14 Uhr" })).toBe("[pizza]werk Pizza");
+    expect(lineLabel({ name: "[kœri]werk", info: "11-14 Uhr" })).toBe("[kœri]werk");
+    expect(lineLabel({ name: "Cafeteria", info: "ab 14:30 Uhr" })).toBe("Cafeteria");
+    expect(lineLabel({ name: "Linie 4" })).toBe("Linie 4");
+  });
+  it("zählt auf wie ein Mensch", () => {
+    expect(andList(["8:00–9:30"])).toBe("8:00–9:30");
+    expect(andList(["a", "b"])).toBe("a und b");
+    expect(andList(["a", "b", "c"])).toBe("a, b und c");
   });
 });

@@ -4,7 +4,7 @@
 
 import type { Db } from "../db.js";
 import { DEFAULT_COMMUTE_MIN, needsTravel, ONLINE } from "./travel.js";
-import { addDays, endOfDay, formatDuration, hm, parseYmd, startOfDay, startOfWeek, ymd } from "../lib/time.js";
+import { addDays, andList, endOfDay, formatDuration, hm, parseYmd, startOfDay, startOfWeek, ymd } from "../lib/time.js";
 import { listSubjects, listTopics, upcomingExams } from "./subjects.js";
 import { bestStreak, computeStreak, countedEnd, listEntries, totalMinutes } from "./timetracking.js";
 import { doneMinutesByTopic, effortFactorFor, getDaysOff, listBlocks } from "./study.js";
@@ -477,7 +477,7 @@ export interface StoryInput {
 const WD_LONG_STORY = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
 function bookSentence(b: NonNullable<StoryInput["seatToBook"]>): string {
   const d = new Date(`${b.date}T12:00:00`);
-  const times = b.ranges.map((r) => `${clk(new Date(r.start))}–${clk(new Date(r.end))}`).join(" und ");
+  const times = andList(b.ranges.map((r) => `${clk(new Date(r.start))}–${clk(new Date(r.end))}`));
   return `Heute wird ${WD_LONG_STORY[d.getDay()]} bei anny buchbar. Für ${times} brauchst du einen Bib-Platz, buch ihn am besten gleich.`;
 }
 
@@ -572,6 +572,7 @@ export function writeStory(i: StoryInput): { sentences: string[]; hintIds: strin
     // Wie der Tag aussieht
     const timed = i.events.filter((e) => !e.allDay && new Date(e.end) > i.now);
     const learn = i.blocks.filter((b) => b.status === "planned" && new Date(b.end_at) > i.now);
+    const doneToday = i.blocks.filter((b) => b.status === "done" || b.status === "partial").length;
     const learnMin = learn.reduce((a, b) => a + (new Date(b.end_at).getTime() - new Date(b.start_at).getTime()) / 60_000, 0);
     const first = [...timed.map((e) => ({ title: e.title, at: new Date(e.start) })), ...learn.map((b) => ({ title: b.title, at: new Date(b.start_at) }))].sort((a, b) => a.at.getTime() - b.at.getTime())[0];
     if (i.dayOff) {
@@ -581,11 +582,15 @@ export function writeStory(i: StoryInput): { sentences: string[]; hintIds: strin
       const startTxt = first.at > i.now ? `${full ? "Voller Tag: " : ""}Los geht's um ${clk(first.at)} mit ${quote(first.title)}.` : full ? "Voller Tag." : "";
       const learnTxt = learn.length
         ? `Insgesamt ${plural(learn.length, "Lernblock", "Lernblöcke")}${learnMin >= 60 ? ` mit zusammen ${formatDuration(learnMin)}` : ""} (${codesOf(learn)})${timed.length ? ` und ${plural(timed.length, "Termin", "Termine")}` : ""}.`
-        : timed.length > 1
-          ? `Heute ${plural(timed.length, "Termin", "Termine")}, keine Lernblöcke.`
-          : "";
+        : doneToday > 0
+          ? `${timed.length ? `Heute noch ${plural(timed.length, "Termin", "Termine")}, ` : ""}${doneToday === 1 ? "dein Lernblock ist schon erledigt" : `alle ${doneToday} Lernblöcke sind schon erledigt`}.`.replace(/^./, (c) => c.toUpperCase())
+          : timed.length > 1
+            ? `Heute ${plural(timed.length, "Termin", "Termine")}, keine Lernblöcke.`
+            : "";
       const line = `${startTxt} ${learnTxt}`.trim();
       if (line) out.push(line);
+    } else if (doneToday > 0) {
+      out.push(doneToday === 1 ? "Dein Lernblock für heute ist schon erledigt." : `Alle ${doneToday} Lernblöcke für heute sind schon erledigt. Stark.`);
     } else {
       const weekend = new Date(`${i.date}T12:00:00`).getDay() % 6 === 0;
       out.push(weekend ? pick(`${s}e`, ["Heute steht nichts an. Ein guter Tag zum Durchatmen.", "Nichts geplant heute, das Wochenende gehört dir."]) : "Heute ist nichts geplant.");

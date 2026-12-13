@@ -31,7 +31,7 @@ export function Ilias() {
         <Spinner />
       ) : !data.configured ? (
         <div className="card">
-          <Empty>Kein ILIAS-Ordner eingebunden. PFERD auf dem Pi einrichten und den Ordner in docker-compose als /ilias einbinden (siehe docs/EINRICHTUNG.md).</Empty>
+          <Empty>Kein ILIAS-Ordner eingebunden. PFERD auf dem Server einrichten und den Ordner in docker-compose als /ilias einbinden (siehe docs/EINRICHTUNG.md).</Empty>
         </div>
       ) : (
         <>

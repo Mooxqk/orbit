@@ -12,7 +12,7 @@ export function Login({ passwordConfigured, askName, onDone }: { passwordConfigu
       <h1>Orbit</h1>
       {!passwordConfigured && (
         <div className="warn-box" style={{ maxWidth: 340 }}>
-          Noch kein Passwort eingerichtet. Setze <code>ORBIT_PASSWORD</code> in der <code>.env</code> auf dem Pi und starte Orbit neu.
+          Noch kein Passwort eingerichtet. Setze <code>ORBIT_PASSWORD</code> in der <code>.env</code> auf dem Server und starte Orbit neu.
         </div>
       )}
       <form

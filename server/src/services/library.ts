@@ -4,7 +4,7 @@
 // Gebucht wird bei anny selbst: dort meldet man sich mit dem KIT-Konto an, das bleibt außerhalb von Orbit.
 
 import type { Db } from "../db.js";
-import { addDays, endOfDay, hm, startOfDay, ymd } from "../lib/time.js";
+import { addDays, andList, endOfDay, hm, startOfDay, ymd } from "../lib/time.js";
 import { listBlocks } from "./study.js";
 import { listSubjects } from "./subjects.js";
 import { isSeatBooking } from "./lectures.js";
@@ -194,9 +194,9 @@ export function bookingReminderText(days: SeatDay[], now: Date): string | null {
   const earlier = days
     .filter((d) => d.bookable && !d.opensToday)
     .flatMap((d) => d.ranges.filter((r) => r.status !== "booked" && new Date(r.start) > now));
-  const list = earlier.slice(0, 2).map((r) => rangeLabel(r, now)).join(" und ");
+  const list = andList(earlier.slice(0, 2).map((r) => rangeLabel(r, now)));
   if (due) {
-    const times = due.ranges.map((r) => `${t(r.start)}–${t(r.end)}`).join(" und ");
+    const times = andList(due.ranges.map((r) => `${t(r.start)}–${t(r.end)}`));
     return `Ab heute buchbar: ${dayLabel(due.day.date)}, ${times}. Am besten gleich bei anny buchen, bevor die Plätze weg sind.${list ? ` Für ${list} fehlt auch noch einer.` : ""}`;
   }
   return list ? `Noch kein Bib-Platz für ${list}. Vielleicht ist bei anny noch einer frei.` : null;

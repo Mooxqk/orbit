@@ -289,7 +289,7 @@ export function ExamsCard({ exams, milestones = [] }: { exams: Briefing["exams"]
               <div className="meta">{relDay(m.date)}</div>
             </div>
             <div className="num" style={{ fontWeight: 700 }}>
-              {m.daysLeft <= 1 ? daysLeftText(m.daysLeft) : `${m.daysLeft} T`}
+              {m.daysLeft <= 1 ? daysLeftText(m.daysLeft) : `${m.daysLeft} Tage`}
             </div>
           </div>
         ))}
@@ -308,7 +308,7 @@ export function ExamsCard({ exams, milestones = [] }: { exams: Briefing["exams"]
               {e.daysLeft <= 1 && e.notes && <div className="small" style={{ marginTop: 2 }}>{e.notes}</div>}
             </div>
             <div className="num" style={{ fontWeight: 700 }}>
-              {e.daysLeft <= 1 ? daysLeftText(e.daysLeft) : `${e.daysLeft} T`}
+              {e.daysLeft <= 1 ? daysLeftText(e.daysLeft) : `${e.daysLeft} Tage`}
             </div>
           </div>
         ))}

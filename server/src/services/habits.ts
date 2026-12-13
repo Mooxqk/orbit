@@ -59,6 +59,17 @@ export function addHabit(db: Db, h: { title: string; emoji?: string | null; perW
   return item;
 }
 
+export function updateHabit(db: Db, id: string, patch: { title?: string; emoji?: string | null; perWeek?: number }): Habit | null {
+  const all = db.getSetting<Habit[]>(KEY, []);
+  const h = all.find((x) => x.id === id);
+  if (!h) return null;
+  if (patch.title !== undefined && patch.title.trim()) h.title = patch.title.trim();
+  if (patch.emoji !== undefined) h.emoji = patch.emoji?.trim() || null;
+  if (patch.perWeek !== undefined) h.perWeek = Math.max(1, Math.min(7, Math.round(patch.perWeek)));
+  db.setSetting(KEY, all);
+  return h;
+}
+
 export function deleteHabit(db: Db, id: string): boolean {
   const all = db.getSetting<Habit[]>(KEY, []);
   db.setSetting(KEY, all.filter((h) => h.id !== id));

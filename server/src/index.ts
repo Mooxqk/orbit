@@ -16,7 +16,7 @@ try {
 } catch (e) {
   const err = e as NodeJS.ErrnoException;
   if (err.code === "EACCES" || err.code === "EROFS" || /readonly|unable to open/i.test(err.message)) {
-    console.error(`[orbit] Kann die Datenbank ${config.dbPath} nicht anlegen (keine Schreibrechte). Auf dem Pi vor dem Start "mkdir -p data ilias" im Orbit-Ordner ausführen, damit der Ordner deinem Benutzer gehört.`);
+    console.error(`[orbit] Kann die Datenbank ${config.dbPath} nicht anlegen (keine Schreibrechte). Auf dem Server vor dem Start "mkdir -p data ilias" im Orbit-Ordner ausführen, damit der Ordner deinem Benutzer gehört.`);
   }
   throw e;
 }

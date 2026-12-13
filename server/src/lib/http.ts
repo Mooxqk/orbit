@@ -133,7 +133,7 @@ export function orStale<T>(p: Promise<T>, stale: T, ms: number): Promise<T> {
 /** Text für unerwartete Fehler: verständlich, mit dem Technischen in Klammern. */
 export function unexpectedErrorText(err: unknown): string {
   const msg = (err as Error)?.message ?? "";
-  return `Da ist in Orbit etwas schiefgegangen${msg ? ` (${msg.slice(0, 120)})` : ""}. Bitte noch einmal versuchen. Bleibt es, steht mehr im Log auf dem Pi.`;
+  return `Da ist in Orbit etwas schiefgegangen${msg ? ` (${msg.slice(0, 120)})` : ""}. Bitte noch einmal versuchen. Bleibt es, steht mehr im Log auf dem Server.`;
 }
 
 /**
@@ -145,7 +145,7 @@ export function netErrorText(e: unknown): string {
   const code = err?.cause?.code ?? err?.code ?? "";
   const msg = String(err?.message ?? e ?? "").replace(/^(Mensa|Wetter|Google Calendar|Google-Token): /, "");
   if (err?.name === "TimeoutError" || err?.name === "AbortError" || code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT" || /timeout|timed out|aborted/i.test(msg)) return "antwortet nicht rechtzeitig";
-  if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "Adresse nicht gefunden, hat der Pi Internet?";
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "Adresse nicht gefunden, hat der Server Internet?";
   if (code === "ECONNREFUSED" || code === "ECONNRESET" || code === "EHOSTUNREACH" || code === "ENETUNREACH" || msg === "fetch failed") return "keine Verbindung";
   const http = /^HTTP (\d{3})/.exec(msg);
   if (http) return Number(http[1]) >= 500 ? `Störung beim Anbieter, Fehler ${http[1]}` : `Fehler ${http[1]}`;

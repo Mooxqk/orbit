@@ -330,7 +330,7 @@ export function SeatCard() {
         <span className="hstack" style={{ gap: 6 }}>
           <IconSeat width={15} height={15} aria-hidden /> {show.d.opensToday && show.r.status !== "booked" ? `Heute buchen: ${shortDate(show.d.date)}` : `Bib-Platz ${show.d.date === today ? "heute" : shortDate(show.d.date)}`}
         </span>
-        <Link to="/bib">{open.length > 1 ? `${open.length} offen` : "Alle"}</Link>
+        <Link to="/bib">{open.length > 1 ? `noch ${open.length} zu buchen` : "Alle"}</Link>
       </div>
       {booked && (
         <div className="small muted" style={{ padding: "0 16px" }}>

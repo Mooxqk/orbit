@@ -458,8 +458,38 @@ a.bar-row { border-radius: 8px; }
 .habit-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .habit-row:last-child { border-bottom: none; }
 .habit-row .grow { flex: 1; min-width: 0; }
-.last7 { display: flex; gap: 5px; margin-top: 6px; }
-.last7-day { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 18px; }
+.last7 { display: flex; gap: 2px; margin: 4px 0 0 -3px; }
+.last7-day { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 24px; padding: 3px 0; border: none; background: none; color: inherit; font: inherit; cursor: pointer; border-radius: 6px; }
+.last7-day:hover .last7-dot { border-color: var(--text2); }
 .last7-dot { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--text3); }
 .last7-dot.on { background: var(--good); border-color: var(--good); }
 .field-row.ev-form { grid-template-columns: 64px minmax(0, 1.4fr) minmax(0, 1fr); }
+
+/* Mensa: Linien als Spalten ohne Lücken, gleichnamige Linien in einer Karte */
+.mensa-lines, .mensa-col { display: flex; flex-direction: column; gap: 14px; margin-bottom: 14px; }
+.mensa-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.mensa-line .card-title { align-items: baseline; }
+.mensa-line-name { text-transform: none; letter-spacing: 0; font-size: 15px; color: var(--text); }
+.mensa-line-info { text-transform: none; letter-spacing: 0; text-align: right; }
+.mensa-part + .mensa-part { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.mensa-part-title { font-size: 12px; font-weight: 600; color: var(--text2); margin-bottom: 8px; }
+.meal.is-tip { background: var(--card2); margin: 0 -8px; padding: 6px 8px; border-radius: 10px; }
+.tip-chip { margin-left: 8px; font-size: 11px; padding: 1px 7px; vertical-align: 2px; background: var(--accent); color: var(--accent-ink); }
+
+/* Seitenleiste bei niedrigen Fenstern etwas dichter, damit alles ohne Scrollen passt */
+@media (min-width: 820px) and (max-height: 880px) {
+  .sidebar a { padding: 5px 10px; }
+  .side-group { margin-top: 8px; }
+  .sidebar .brand { padding-bottom: 8px; }
+}
+.next-card.clickable { cursor: pointer; }
+.next-card.clickable:hover { background: var(--card2); }
+.block-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: -4px 4px 0; }
+.block-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.block-legend svg { width: 13px; height: 13px; }
+@media (min-width: 820px) {
+  .plan-layout > .plan-side { order: -1; }
+  .plan-layout.grid-2 { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.3fr); }
+}
+@media (max-width: 819px) { .plan-layout > .plan-main { margin-bottom: 6px; } }
+.plan-layout.plan-empty > .plan-side { order: -1; }

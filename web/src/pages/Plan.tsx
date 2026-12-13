@@ -76,8 +76,44 @@ export function Plan() {
         </Link>
       </PageHead>
 
-      <div className="grid grid-2" style={{ alignItems: "start" }}>
-        <div className="grid">
+      {/* Am Handy zuerst die Woche (das braucht man am häufigsten), am Desktop steht der Stand links daneben */}
+      <div className={`grid grid-2 plan-layout${status?.lastApplied ? "" : " plan-empty"}`} style={{ alignItems: "start" }}>
+        <div className="plan-main">
+          <div className="card-title" style={{ marginTop: 4 }}>
+            <Seg
+              value={view}
+              options={[
+                { value: "woche", label: "Woche" },
+                { value: "liste", label: "14 Tage" },
+              ]}
+              onChange={(v) => {
+                setView(v);
+                localStorage.setItem("orbit.planView", v);
+              }}
+            />
+            <button
+              className="btn ghost small"
+              disabled={busy !== null}
+              onClick={async () => {
+                setBusy("sync");
+                const r = await act(() => post<{ ok: boolean; error?: string; created: number }>("/plan/sync"));
+                setBusy(null);
+                if (r) toast(r.ok ? `Kalender abgeglichen (${r.created} neu)` : r.error ?? "Fehler");
+              }}
+            >
+              <IconRefresh /> Kalender abgleichen
+            </button>
+          </div>
+          {view === "woche" ? (
+            <WeekGrid />
+          ) : blocks ? (
+            <BlockList blocks={blocks} onDayOff={(day, n) => setDayOffAsk({ day, blocks: n })} />
+          ) : (
+            <Spinner />
+          )}
+          <DayOffSheet date={dayOff?.day ?? null} blocks={dayOff?.blocks ?? 0} onClose={() => setDayOffAsk(null)} />
+        </div>
+        <div className="grid plan-side">
           <div className="card">
             <div className="card-title">{preview ? "Vorschau" : "Stand pro Klausur"}</div>
             {!report ? (
@@ -107,41 +143,6 @@ export function Plan() {
           {showRescue && <RescueCard />}
           {preview && preview.blocks.length > 0 && <PreviewChart preview={preview} />}
           <DaysOffCard onAsk={(day) => setDayOffAsk({ day, blocks: (blocks ?? []).filter((b) => b.status === "planned" && ymd(new Date(b.start_at)) === day).length })} />
-        </div>
-        <div>
-          <div className="card-title" style={{ marginTop: 4 }}>
-            <Seg
-              value={view}
-              options={[
-                { value: "woche", label: "Woche" },
-                { value: "liste", label: "14 Tage" },
-              ]}
-              onChange={(v) => {
-                setView(v);
-                localStorage.setItem("orbit.planView", v);
-              }}
-            />
-            <button
-              className="btn ghost small"
-              disabled={busy !== null}
-              onClick={async () => {
-                setBusy("sync");
-                const r = await act(() => post<{ ok: boolean; error?: string; created: number }>("/plan/sync"));
-                setBusy(null);
-                if (r) toast(r.ok ? `Kalender abgeglichen (${r.created} neu)` : r.error ?? "Fehler");
-              }}
-            >
-              <IconRefresh /> Kalender
-            </button>
-          </div>
-          {view === "woche" ? (
-            <WeekGrid />
-          ) : blocks ? (
-            <BlockList blocks={blocks} onDayOff={(day, n) => setDayOffAsk({ day, blocks: n })} />
-          ) : (
-            <Spinner />
-          )}
-          <DayOffSheet date={dayOff?.day ?? null} blocks={dayOff?.blocks ?? 0} onClose={() => setDayOffAsk(null)} />
         </div>
       </div>
     </>

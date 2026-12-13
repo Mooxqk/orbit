@@ -33,7 +33,7 @@ export function notionConfigured(): boolean {
 function germanError(status: number, code?: string, message?: string): string {
   switch (code) {
     case "unauthorized":
-      return "Notion lehnt den Token ab. Prüfe NOTION_TOKEN in der .env auf dem Pi.";
+      return "Notion lehnt den Token ab. Prüfe NOTION_TOKEN in der .env auf dem Server.";
     case "restricted_resource":
       return "Kein Zugriff. Teile die Seite oder Datenbank in Notion mit der Orbit-Integration (••• > Verbindungen).";
     case "object_not_found":

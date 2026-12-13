@@ -188,10 +188,22 @@ export function scoreDay(day: MensaDay, prefs: MensaPrefs): ScoredMeal[] {
       if (/buffet|je 100/i.test(text)) score -= 1;
       // Leicht bevorzugen: echte Hauptgerichte im mittleren Preisbereich
       if (price >= 3 && price <= 6) score += 1;
-      out.push({ ...meal, line: line.info ? `${line.name} (${line.info})` : line.name, score, favorite, isMain: true });
+      out.push({ ...meal, line: lineLabel(line), score, favorite, isMain: true });
     }
   }
   return out.sort((a, b) => b.score - a.score || (a.prices.student ?? 99) - (b.prices.student ?? 99));
+}
+
+/**
+ * Kurzer Name einer Linie für Texte, ohne Klammern und Uhrzeiten (die Texte setzen ihn oft selbst in Klammern):
+ * „Cafeteria Heiße Theke“, „[pizza]werk Pizza“, „Linie 4“.
+ */
+export function lineLabel(line: Pick<MensaLine, "name" | "info">): string {
+  const extra = (line.info ?? "")
+    .split(" · ")
+    .map((p) => p.trim())
+    .filter((p) => p && !/\d{1,2}([:.]\d{2})?\s*(-|–|bis)\s*\d{1,2}|\bab\s+\d|uhr\b/i.test(p));
+  return [line.name, ...extra].join(" ");
 }
 
 export function filterDay(day: MensaDay, prefs: MensaPrefs): MensaDay {

@@ -18,7 +18,8 @@ export function Shell({ children }: { children: ReactNode }) {
   // Nach jedem Seitenwechsel ist das Menü zu
   useEffect(() => setMenu(false), [path]);
   const side = activeTo(path, SIDEBAR_TOS);
-  const tab = activeTo(path, TABS.map((t) => t.to));
+  // Karteikarten erreicht man über Lernen, also bleibt dort der Lernen-Tab markiert
+  const tab = activeTo(path.startsWith("/karten") ? "/lernen" : path, TABS.map((t) => t.to));
   return (
     <div className="app">
       <nav className="sidebar" aria-label="Navigation">

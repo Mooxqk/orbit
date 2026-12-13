@@ -32,3 +32,15 @@ describe("Countdowns", () => {
     expect(countdownSpecials(db, at("2027-01-18"))[0]).toMatchObject({ text: "🌴 Heute ist es so weit: Mallorca!", tone: "party" });
   });
 });
+
+describe("Gewohnheiten bearbeiten", () => {
+  it("ändert Name, Emoji und Häufigkeit, die Serie bleibt", async () => {
+    const { updateHabit } = await import("../src/services/habits.js");
+    const db = new Db(":memory:");
+    const h = addHabit(db, { title: "Sport", perWeek: 3 });
+    setHabitDone(db, h.id, "2027-01-11", true, at("2027-01-11"));
+    expect(updateHabit(db, h.id, { title: " Laufen ", emoji: "🏃", perWeek: 9 })).toMatchObject({ title: "Laufen", emoji: "🏃", perWeek: 7 });
+    expect(listHabits(db, at("2027-01-11"))[0]).toMatchObject({ title: "Laufen", doneToday: true, streak: 1, unit: "Tage" });
+    expect(updateHabit(db, "gibtsnicht", { title: "x" })).toBeNull();
+  });
+});

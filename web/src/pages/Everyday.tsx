@@ -1,11 +1,11 @@
 // Gewohnheiten (mit Serien) und eigene Countdowns verwalten. Abgehakt wird auf „Heute“ oder hier.
 import { useState } from "react";
 import { useApi } from "../lib/useApi";
-import { act, del, post, toast } from "../lib/api";
+import { act, del, post, put, toast } from "../lib/api";
 import { addDays, parseYmd, shortDate, startOfDay, ymd } from "../lib/format";
 import { countdownText, frequencyText, habitStatus, toggleHabit, type Countdown, type Habit } from "../lib/everyday";
 import { Empty, Field, PageHead, Spinner } from "../components/ui";
-import { IconCheck, IconTrash } from "../components/Icons";
+import { IconCheck, IconEdit, IconTrash } from "../components/Icons";
 
 const HABIT_IDEAS: { emoji: string; title: string; perWeek: number }[] = [
   { emoji: "🏓", title: "Tischtennis", perWeek: 2 },
@@ -34,19 +34,68 @@ function countdownIdeas(have: Countdown[]) {
 
 const WEEKDAY = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
 
-function Last7({ days }: { days: boolean[] }) {
+/** Die letzten 7 Tage als Punkte. Antippen hakt den Tag nachträglich ab oder nimmt ihn zurück. */
+function Last7({ habit }: { habit: Habit }) {
   const today = startOfDay(new Date());
   return (
-    <div className="last7" aria-label={`Letzte 7 Tage: ${days.filter(Boolean).length} erledigt`}>
-      {days.map((on, i) => {
+    <div className="last7" role="group" aria-label={`Letzte 7 Tage: ${habit.last7.filter(Boolean).length} erledigt`}>
+      {habit.last7.map((on, i) => {
         const d = addDays(today, i - 6);
+        const label = i === 6 ? "heute" : `${WEEKDAY[d.getDay()]} ${d.getDate()}.${d.getMonth() + 1}.`;
         return (
-          <span key={i} className="last7-day">
+          <button
+            key={i}
+            type="button"
+            className="last7-day"
+            aria-pressed={on}
+            aria-label={`${habit.title}, ${label}: ${on ? "zurücknehmen" : "abhaken"}`}
+            onClick={() => void act(() => put(`/habits/${habit.id}/done`, { done: !on, date: ymd(d) }))}
+          >
             <span className={`last7-dot${on ? " on" : ""}`} />
             <span className="tiny muted">{WEEKDAY[d.getDay()]}</span>
-          </span>
+          </button>
         );
       })}
+    </div>
+  );
+}
+
+function HabitEdit({ habit, onDone }: { habit: Habit; onDone: () => void }) {
+  const [emoji, setEmoji] = useState(habit.emoji ?? "");
+  const [title, setTitle] = useState(habit.title);
+  const [perWeek, setPerWeek] = useState(habit.perWeek);
+  const save = async () => {
+    if (!title.trim()) return toast("Wie heißt die Gewohnheit?");
+    const ok = await act(() => put(`/habits/${habit.id}`, { title: title.trim(), emoji: emoji.trim() || null, perWeek }), "Gespeichert");
+    if (ok) onDone();
+  };
+  return (
+    <div className="stack" style={{ gap: 10, padding: "4px 0 12px" }}>
+      <div className="field-row ev-form">
+        <Field label="Emoji">
+          <input className="input" value={emoji} maxLength={4} onChange={(e) => setEmoji(e.target.value)} />
+        </Field>
+        <Field label="Gewohnheit">
+          <input className="input" value={title} maxLength={40} autoFocus onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void save()} />
+        </Field>
+        <Field label="Wie oft">
+          <select className="input" value={perWeek} onChange={(e) => setPerWeek(Number(e.target.value))}>
+            {[7, 1, 2, 3, 4, 5, 6].map((n) => (
+              <option key={n} value={n}>
+                {frequencyText(n)}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      <div className="hstack">
+        <button className="btn primary small" onClick={() => void save()}>
+          Speichern
+        </button>
+        <button className="btn small" onClick={onDone}>
+          Abbrechen
+        </button>
+      </div>
     </div>
   );
 }
@@ -151,33 +200,41 @@ export function Everyday() {
   const cs = countdowns.data;
   const habitIdeas = HABIT_IDEAS.filter((i) => !hs?.some((h) => h.title === i.title)).slice(0, 4);
   const cIdeas = countdownIdeas(cs ?? []);
+  const [editing, setEditing] = useState<string | null>(null);
   return (
     <>
-      <PageHead title="Gewohnheiten und Countdowns" sub="Abhaken auf „Heute“, Serien zählen von selbst" backTo="/" />
+      <PageHead title="Gewohnheiten und Countdowns" sub="Abhaken auf „Heute“ oder hier. Vergessen? Tipp auf den Tag." backTo="/" />
       <div className="card">
         <div className="card-title">Gewohnheiten</div>
         {!hs && <Spinner />}
         {hs && hs.length === 0 && <Empty>Noch keine Gewohnheit. Täglich oder ein paarmal pro Woche, Orbit zählt die Serie.</Empty>}
         {hs && hs.length > 0 && (
           <div className="stack" style={{ gap: 0 }}>
-            {hs.map((h) => (
-              <div key={h.id} className="habit-row">
-                <button className={`check${h.doneToday ? " on" : ""}`} aria-label={h.doneToday ? `${h.title}: zurücknehmen` : `${h.title}: heute abhaken`} onClick={() => void toggleHabit(h)}>
-                  {h.doneToday && <IconCheck />}
-                </button>
-                <div className="grow" style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 600 }}>
-                    {h.emoji ? `${h.emoji} ` : ""}
-                    {h.title}
+            {hs.map((h) =>
+              editing === h.id ? (
+                <HabitEdit key={h.id} habit={h} onDone={() => setEditing(null)} />
+              ) : (
+                <div key={h.id} className="habit-row">
+                  <button className={`check${h.doneToday ? " on" : ""}`} aria-label={h.doneToday ? `${h.title}: zurücknehmen` : `${h.title}: heute abhaken`} onClick={() => void toggleHabit(h)}>
+                    {h.doneToday && <IconCheck />}
+                  </button>
+                  <div className="grow" style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 600 }}>
+                      {h.emoji ? `${h.emoji} ` : ""}
+                      {h.title}
+                    </div>
+                    <div className="tiny muted">
+                      {frequencyText(h.perWeek)} · {habitStatus(h)}
+                    </div>
+                    <Last7 habit={h} />
                   </div>
-                  <div className="tiny muted">
-                    {frequencyText(h.perWeek)} · {habitStatus(h)}
-                  </div>
-                  <Last7 days={h.last7} />
+                  <button className="icon-btn" aria-label={`${h.title} bearbeiten`} onClick={() => setEditing(h.id)}>
+                    <IconEdit />
+                  </button>
+                  <DeleteButton label={h.title} onDelete={() => void act(() => del(`/habits/${h.id}`), "Gelöscht")} />
                 </div>
-                <DeleteButton label={h.title} onDelete={() => void act(() => del(`/habits/${h.id}`), "Gelöscht")} />
-              </div>
-            ))}
+              ),
+            )}
           </div>
         )}
         {habitIdeas.length > 0 && (

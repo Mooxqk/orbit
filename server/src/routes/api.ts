@@ -20,7 +20,7 @@ import * as study from "../services/study.js";
 import { buildBriefing, eventsFor, getBriefingById, listBriefings, speakText } from "../services/briefing.js";
 import { blockReport, explainBlock } from "../services/why.js";
 import { addCountdown, deleteCountdown, listCountdowns } from "../services/countdowns.js";
-import { addHabit, deleteHabit, listHabits, setHabitDone } from "../services/habits.js";
+import { addHabit, deleteHabit, listHabits, setHabitDone, updateHabit } from "../services/habits.js";
 import { getBriefingPrefs, setBriefingPrefs } from "../services/story.js";
 import { getLibraryPrefs, seatDays, setBooked, setLibraryPrefs } from "../services/library.js";
 import { removeSubscription, saveSubscription, sendPush, vapidKeys } from "../services/push.js";
@@ -745,10 +745,18 @@ export function apiRoutes(db: Db, opts: { accounts?: AccountsApi } = {}) {
     const b = await body(c, z.object({ title: z.string().trim().min(1).max(40), emoji: z.string().max(8).nullable().optional(), perWeek: z.number().int().min(1).max(7) }));
     return c.json(addHabit(db, b));
   });
+  api.put("/habits/:id", async (c) => {
+    const b = await body(c, z.object({ title: z.string().trim().min(1).max(40).optional(), emoji: z.string().max(8).nullable().optional(), perWeek: z.number().int().min(1).max(7).optional() }));
+    const h = updateHabit(db, c.req.param("id"), b);
+    return h ? c.json(h) : c.json({ error: "Nicht gefunden" }, 404);
+  });
   api.delete("/habits/:id", (c) => c.json({ ok: deleteHabit(db, c.req.param("id")) }));
   api.put("/habits/:id/done", async (c) => {
     const b = await body(c, z.object({ done: z.boolean(), date: ymdSchema.optional() }));
-    const h = setHabitDone(db, c.req.param("id"), b.date ?? ymd(new Date()), b.done);
+    const today = ymd(new Date());
+    // Nachtragen geht für die letzten 7 Tage, nicht für die Zukunft
+    if (b.date && (b.date > today || b.date < ymd(addDays(new Date(), -6)))) return c.json({ error: "Nur die letzten 7 Tage lassen sich abhaken." }, 400);
+    const h = setHabitDone(db, c.req.param("id"), b.date ?? today, b.done);
     return h ? c.json(h) : c.json({ error: "Nicht gefunden" }, 404);
   });
 
