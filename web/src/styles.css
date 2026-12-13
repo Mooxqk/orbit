@@ -528,3 +528,52 @@ textarea.input.group-note { margin-top: 8px; font-size: 14px; background: var(--
   .meetup-actions { grid-column: 2 / -1; flex-direction: row; margin-top: 4px; }
   .status-form { grid-template-columns: 56px minmax(0, 1fr) auto; }
 }
+
+/* Übungsblätter */
+.schein-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.schein { position: relative; display: flex; flex-direction: column; }
+.schein-num { margin: 10px 0 8px; font-size: 15px; }
+.schein-num b { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
+.schein-goal { align-self: flex-start; margin: 8px -10px -6px; font-size: 13px; }
+.cal-head { margin-bottom: 8px; flex-wrap: nowrap; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.cal-wd { font-size: 11.5px; color: var(--text3); text-align: center; padding-bottom: 2px; }
+.cal-day { min-height: 74px; background: var(--card2); border-radius: 8px; padding: 4px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.cal-day.other { opacity: 0.4; }
+.cal-day.past .cal-date { color: var(--text3); }
+.cal-day.today { box-shadow: inset 0 0 0 1.5px var(--text); }
+.cal-date { font-size: 12px; font-weight: 600; color: var(--text2); padding: 0 2px; }
+.cal-day.today .cal-date { color: var(--text); }
+.cal-sheet { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 3px; font-size: 11.5px; line-height: 1.2; padding: 2px 4px; border-radius: 5px; border-left: 3px solid var(--text3); background: var(--card3); min-width: 0; white-space: nowrap; overflow: hidden; }
+.cal-sheet:focus-visible { outline: 2px solid var(--accent); }
+.cal-sheet-code { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.cal-sheet-nr { color: var(--text2); }
+.cal-sheet-mark { margin-left: auto; font-weight: 700; }
+.cal-sheet.done { background: transparent; color: var(--text2); }
+.cal-sheet.done .cal-sheet-mark { color: var(--good); }
+.cal-sheet.late { background: color-mix(in srgb, var(--bad) 22%, transparent); }
+.cal-sheet.late .cal-sheet-mark { color: var(--bad); }
+.cal-sheet.skipped { text-decoration: line-through; opacity: 0.6; }
+.cal-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 10px; }
+.cal-legend > span { display: inline-flex; align-items: center; gap: 5px; }
+.cal-key { width: 12px; height: 9px; border-radius: 3px; background: var(--card3); border-left: 3px solid var(--text3); display: inline-block; }
+.cal-key.done { background: transparent; box-shadow: inset 0 0 0 1px var(--card3); }
+.cal-key.late { background: color-mix(in srgb, var(--bad) 35%, transparent); }
+.sheet-row { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: 0.5px solid var(--line); }
+.sheet-list .sheet-row:last-child { border-bottom: none; }
+.sheet-status { font-weight: 500; color: var(--text2); }
+.sheet-status.graded, .sheet-status.submitted { color: var(--good); }
+.sheet-status.skipped { text-decoration: line-through; }
+.sheet-points { min-width: 62px; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.points-input { width: 84px; padding: 7px 10px; font-size: 15px; text-align: right; }
+@media (max-width: 560px) {
+  .cal-day { min-height: 56px; padding: 3px 2px; border-radius: 6px; }
+  .cal-sheet { font-size: 10px; padding: 1px 3px; border-left-width: 2px; }
+  .cal-sheet-mark { display: none; }
+  .sheet-status { display: none; }
+}
+@media (max-width: 560px) {
+  .schein-grid { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 84%; overflow-x: auto; scroll-snap-type: x mandatory; margin: 0 -16px; padding: 0 16px 4px; scrollbar-width: none; }
+  .schein-grid::-webkit-scrollbar { display: none; }
+  .schein { scroll-snap-align: center; }
+}

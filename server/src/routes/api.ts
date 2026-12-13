@@ -32,6 +32,7 @@ import { actionTime, body, HttpError, netErrorText, once, unexpectedErrorText } 
 import { notionRoutes } from "./notion.js";
 import { cardRoutes } from "./cards.js";
 import { practiceRoutes } from "./practice.js";
+import { sheetRoutes } from "./sheets.js";
 import * as projects from "../services/projects.js";
 import * as grades from "../services/grades.js";
 import { currentAccount, listAccounts } from "../accounts.js";
@@ -164,6 +165,7 @@ export function apiRoutes(db: Db, opts: { accounts?: AccountsApi; social?: Socia
   api.route("/notion", notionRoutes(db));
   api.route("/cards", cardRoutes(db));
   api.route("/practice", practiceRoutes(db));
+  api.route("/sheets", sheetRoutes(db));
   // Kompakte Daten für das Homescreen-Widget (Scriptable) und andere Kurzansichten
   api.get("/widget", async (c) => c.json(await widgetData(db)));
 

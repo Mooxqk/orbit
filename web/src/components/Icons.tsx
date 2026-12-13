@@ -305,3 +305,10 @@ export const IconSeat = (p: P) => (
     <path d="M9.5 14.5h5" />
   </svg>
 );
+export const IconSheet = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M14 2.5H6.5a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V8z" />
+    <path d="M14 2.5V8h5.5" />
+    <path d="M8.5 14.5l2 2 4-4.5" />
+  </svg>
+);

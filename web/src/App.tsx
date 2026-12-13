@@ -38,6 +38,7 @@ const Studies = lazy(() => import("./pages/Studies").then((m) => ({ default: m.S
 const Review = lazy(() => import("./pages/Review").then((m) => ({ default: m.Review })));
 const BackupPage = lazy(() => import("./pages/settings/Backup").then((m) => ({ default: m.BackupPage })));
 const SetupPage = lazy(() => import("./pages/settings/Setup").then((m) => ({ default: m.SetupPage })));
+const Sheets = lazy(() => import("./pages/Sheets").then((m) => ({ default: m.Sheets })));
 const Friends = lazy(() => import("./pages/Friends").then((m) => ({ default: m.Friends })));
 const CardsHome = lazy(() => import("./pages/Cards").then((m) => ({ default: m.CardsHome })));
 const CardsManage = lazy(() => import("./pages/Cards").then((m) => ({ default: m.CardsManage })));
@@ -75,6 +76,7 @@ const routes: [RegExp, (m: RegExpMatchArray) => ReactNode][] = [
   [/^\/bib$/, () => <Library />],
   [/^\/alltag$/, () => <Everyday />],
   [/^\/freunde$/, () => <Friends />],
+  [/^\/blaetter$/, () => <Sheets />],
   [/^\/briefing\/(\d+)$/, (m) => <BriefingPage key={m[1]} id={Number(m[1])} />],
   [/^\/mehr\/wetter$/, () => <WeatherPage />],
   [/^\/mehr\/notion$/, () => <NotionSettings />],

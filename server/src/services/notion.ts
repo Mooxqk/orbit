@@ -91,7 +91,7 @@ export async function notion<T = Json>(method: string, path: string, body?: unkn
 // ---------- Hilfsfunktionen ----------
 
 export const plain = (rt: Json[] | undefined): string => (rt ?? []).map((r: Json) => r.plain_text ?? r.text?.content ?? "").join("");
-const rt = (s: string) => (s ? [{ type: "text", text: { content: s.slice(0, 1900) } }] : []);
+export const rt = (s: string) => (s ? [{ type: "text", text: { content: s.slice(0, 1900) } }] : []);
 
 function dashed(hex: string): string {
   const h = hex.toLowerCase();
@@ -113,6 +113,8 @@ export function parseNotionId(input: string): string | null {
 export interface PropInfo {
   name: string;
   type: string;
+  /** Relation: Datenquelle, auf die sie zeigt */
+  target?: string;
   options?: string[];
   groups?: { name: string; options: string[] }[];
 }
@@ -128,6 +130,7 @@ function propInfo(p: Json): PropInfo {
   const info: PropInfo = { name: p.name, type: p.type };
   const cfg = p[p.type];
   if (Array.isArray(cfg?.options)) info.options = cfg.options.map((o: Json) => o.name);
+  if (p.type === "relation" && cfg?.data_source_id) info.target = cfg.data_source_id;
   if (p.type === "status" && Array.isArray(cfg?.groups)) {
     info.groups = cfg.groups.map((g: Json) => ({
       name: g.name,
@@ -177,7 +180,7 @@ export async function listTemplates(id: string): Promise<{ id: string; name: str
   }
 }
 
-async function queryAll(sourceId: string, body: { filter?: Json; sorts?: Json[] }, max = 1000): Promise<{ results: Json[]; complete: boolean }> {
+export async function queryAll(sourceId: string, body: { filter?: Json; sorts?: Json[] }, max = 1000): Promise<{ results: Json[]; complete: boolean }> {
   const results: Json[] = [];
   let cursor: string | undefined;
   while (results.length < max) {
@@ -189,13 +192,13 @@ async function queryAll(sourceId: string, body: { filter?: Json; sorts?: Json[] 
   return { results, complete: false };
 }
 
-function readTitle(page: Json, prop: string): string {
+export function readTitle(page: Json, prop: string): string {
   const p = page.properties?.[prop];
   const t = p?.type === "title" ? plain(p.title) : Object.values(page.properties ?? {}).map((x: Json) => (x.type === "title" ? plain(x.title) : "")).join("");
   return t.trim() || "(ohne Titel)";
 }
 
-function readNames(p: Json): string[] {
+export function readNames(p: Json): string[] {
   if (!p) return [];
   switch (p.type) {
     case "select":
@@ -213,20 +216,20 @@ function readNames(p: Json): string[] {
   }
 }
 
-function readDate(p: Json): { start: string; hasTime: boolean } | null {
+export function readDate(p: Json): { start: string; hasTime: boolean } | null {
   if (!p || p.type !== "date" || !p.date?.start) return null;
   return { start: p.date.start, hasTime: p.date.start.length > 10 };
 }
 
 /** Notion-Datum in Orbit-Form: ganztägig = lokale Mitternacht. */
-function dateToOrbit(d: { start: string; hasTime: boolean } | null): { due_at: string | null; all_day: boolean } {
+export function dateToOrbit(d: { start: string; hasTime: boolean } | null): { due_at: string | null; all_day: boolean } {
   if (!d) return { due_at: null, all_day: true };
   if (!d.hasTime) return { due_at: parseYmd(d.start.slice(0, 10)).toISOString(), all_day: true };
   const t = new Date(d.start);
   return isNaN(t.getTime()) ? { due_at: null, all_day: true } : { due_at: t.toISOString(), all_day: false };
 }
 
-function subjectFor(db: Db, names: string[]): number | null {
+export function subjectFor(db: Db, names: string[]): number | null {
   const subjects = listSubjects(db);
   for (const n of names) {
     const exact = subjects.find((s) => s.code.toLowerCase() === n.trim().toLowerCase() || s.name.toLowerCase() === n.trim().toLowerCase());
@@ -240,13 +243,13 @@ function subjectFor(db: Db, names: string[]): number | null {
 }
 
 /** Welche Auswahl-Option in Notion zu einem Fach passt (sonst das Kürzel, Notion legt die Option dann an). */
-function optionForSubject(db: Db, s: Subject, options: string[] | undefined): string {
+export function optionForSubject(db: Db, s: Subject, options: string[] | undefined): string {
   for (const o of options ?? []) if (o.toLowerCase() === s.code.toLowerCase()) return o;
   for (const o of options ?? []) if (subjectFor(db, [o]) === s.id) return o;
   return s.code;
 }
 
-function selectValue(type: string | undefined, name: string | null): Json {
+export function selectValue(type: string | undefined, name: string | null): Json {
   if (type === "multi_select") return { multi_select: name ? [{ name }] : [] };
   if (type === "status") return { status: name ? { name } : null };
   if (type === "rich_text") return { rich_text: rt(name ?? "") };
@@ -289,7 +292,7 @@ export interface TasksMapping {
 
 const SELECTISH = ["select", "multi_select"];
 
-function findSubjectProp(src: SourceInfo, codes: Set<string>): PropInfo | null {
+export function findSubjectProp(src: SourceInfo, codes: Set<string>): PropInfo | null {
   const cands = src.properties.filter((p) => SELECTISH.includes(p.type));
   return (
     cands.find((p) => /modul|fach|kurs|vorlesung|subject|course|lecture/i.test(p.name)) ??
@@ -648,6 +651,7 @@ export interface NotionSyncResult {
   at: string;
   notes: number;
   tasks: { imported: number; updated: number; completed: number } | null;
+  sheets?: { imported: number; updated: number; removed: number; goals: number } | null;
   error?: string;
 }
 
@@ -657,6 +661,8 @@ export async function syncNotion(db: Db, now = new Date()): Promise<NotionSyncRe
   try {
     result.notes = await syncNotes(db);
     result.tasks = await syncTasks(db, now);
+    // Übungsblätter (eigenes Modul, erst hier geladen, damit sich die Module nicht gegenseitig brauchen)
+    result.sheets = await (await import("./sheets.js")).syncSheets(db, now);
   } catch (e) {
     result.error = (e as Error).message;
     db.setSetting("notion.lastError", { at: now.toISOString(), message: result.error });

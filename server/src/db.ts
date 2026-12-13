@@ -286,6 +286,34 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (meetup_id, account)
   );
   `,
+  // 11: Übungsblätter und Übungsscheine (Punkteziel pro Fach), optional mit Notion verknüpft
+  `
+  CREATE TABLE IF NOT EXISTS sheets (
+    id INTEGER PRIMARY KEY,
+    subject_id INTEGER REFERENCES subjects(id) ON DELETE CASCADE,
+    number INTEGER,
+    title TEXT NOT NULL,
+    due_at TEXT,
+    due_all_day INTEGER NOT NULL DEFAULT 0,
+    points REAL,
+    max_points REAL,
+    status TEXT NOT NULL DEFAULT 'open',
+    notion_id TEXT UNIQUE,
+    notion_url TEXT,
+    notion_edited_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS sheets_due ON sheets(due_at);
+  CREATE TABLE IF NOT EXISTS sheet_goals (
+    subject_id INTEGER PRIMARY KEY REFERENCES subjects(id) ON DELETE CASCADE,
+    target_points REAL,
+    target_pct REAL,
+    expected_sheets INTEGER,
+    notion_id TEXT,
+    updated_at TEXT NOT NULL
+  );
+  `,
 ];
 
 export class Db {
