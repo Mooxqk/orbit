@@ -233,6 +233,59 @@ const MIGRATIONS: string[] = [
   UPDATE milestones SET title = 'Abschlusspräsentation', note = 'Ende März, genaues Datum offen'
     WHERE title = 'Projektabschluss' AND done_at IS NULL;
   `,
+  // 10: Freunde (nur in der Hauptdatenbank benutzt, sie verbindet alle Konten des Servers)
+  `
+  CREATE TABLE IF NOT EXISTS friendships (
+    a TEXT NOT NULL,
+    b TEXT NOT NULL,
+    status TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    accepted_at TEXT,
+    PRIMARY KEY (a, b)
+  );
+  CREATE TABLE IF NOT EXISTS social_status (
+    account TEXT PRIMARY KEY,
+    emoji TEXT,
+    text TEXT NOT NULL,
+    until TEXT,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS friend_groups (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    emoji TEXT,
+    note TEXT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS friend_group_members (
+    group_id INTEGER NOT NULL REFERENCES friend_groups(id) ON DELETE CASCADE,
+    account TEXT NOT NULL,
+    PRIMARY KEY (group_id, account)
+  );
+  CREATE TABLE IF NOT EXISTS meetups (
+    id INTEGER PRIMARY KEY,
+    creator TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    place TEXT,
+    starts_at TEXT NOT NULL,
+    ends_at TEXT NOT NULL,
+    note TEXT,
+    group_id INTEGER REFERENCES friend_groups(id) ON DELETE SET NULL,
+    cancelled INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS meetups_start ON meetups(starts_at);
+  CREATE TABLE IF NOT EXISTS meetup_invites (
+    meetup_id INTEGER NOT NULL REFERENCES meetups(id) ON DELETE CASCADE,
+    account TEXT NOT NULL,
+    response TEXT,
+    responded_at TEXT,
+    PRIMARY KEY (meetup_id, account)
+  );
+  `,
 ];
 
 export class Db {

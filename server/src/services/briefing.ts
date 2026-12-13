@@ -18,6 +18,7 @@ import { awayInfo, type AwayInfo } from "./presence.js";
 import { listIliasFiles } from "./ilias.js";
 import { getLibraryPrefs, seatDays, toBookToday, type SeatDay } from "./library.js";
 import { campusDays } from "./travel.js";
+import { meetupEvents } from "../social.js";
 import { countdownSpecials } from "./countdowns.js";
 import {
   examProgress,
@@ -141,7 +142,17 @@ export async function eventsFor(db: Db, day: Date, warnings: string[]): Promise<
       ...(e.location ? { location: e.location } : {}),
       calendar: "Orbit",
     }));
-  return exams.length ? [...events, ...exams].sort((a, b) => a.start.localeCompare(b.start)) : events;
+  // Zugesagte Treffen mit Freunden (Mensa, zusammen lernen, Gruppenarbeit)
+  const meetups = meetupEvents(db, startOfDay(day), endOfDay(day)).map((m) => ({
+    title: m.title,
+    start: m.start,
+    end: m.end,
+    allDay: false,
+    ...(m.location ? { location: m.location } : {}),
+    calendar: "Freunde",
+  }));
+  const extra = [...exams, ...meetups];
+  return extra.length ? [...events, ...extra].sort((a, b) => a.start.localeCompare(b.start)) : events;
 }
 
 async function calendarEventsFor(db: Db, day: Date, warnings: string[]): Promise<BriefingEvent[]> {

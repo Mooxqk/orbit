@@ -9,6 +9,7 @@ import * as google from "./google.js";
 import * as time from "./timetracking.js";
 import { practiceFiles } from "./practice.js";
 import { listMilestones, projectWeeklyMinutes } from "./projects.js";
+import { meetupEvents } from "../social.js";
 
 export interface StudyBlock {
   id: number;
@@ -101,16 +102,20 @@ export function parseParts(raw: string | null | undefined): BlockPart[] {
   }
 }
 
-export async function calendarBusy(db: Db, from: Date, to: Date): Promise<{ busy: Interval[]; calendarError?: string }> {
-  if (!google.googleStatus(db).connected) return { busy: [], calendarError: "Google Calendar ist nicht verbunden – der Plan berücksichtigt keine Termine." };
+export async function calendarBusy(db: Db, from: Date, to: Date): Promise<{ busy: Interval[]; calendarError?: string; calendarMissing?: boolean }> {
+  // Zugesagte Treffen mit Freunden hält der Plan frei, auch ohne Google
+  const meetupList = meetupEvents(db, from, to);
+  const meetups = meetupList.map((m) => ({ start: new Date(m.start), end: new Date(m.end) }));
+  if (!google.googleStatus(db).connected) return { busy: meetups, calendarError: "Google Calendar ist nicht verbunden – der Plan berücksichtigt keine Termine.", calendarMissing: true };
   try {
     // Gebuchte Bib-Plätze sind Lernzeit, kein Termin
     const events = dropFreeLectures(db, await google.listEvents(db, from, to, { maxAgeMin: 5 })).filter((e) => !isSeatBooking(e));
     // Fahrzeit vor dem ersten und nach dem letzten Termin außer Haus zählt als belegt
-    const travel = travelIntervals(events, commuteMinutes(db), getRules(db).bufferMinutes, campusDays(db));
-    return { busy: [...events.filter((e) => !e.allDay).map((e) => ({ start: new Date(e.start), end: new Date(e.end) })), ...travel] };
+    // (Treffen mit Ort zählen mit: Mensa mit Freunden heißt auch hinfahren)
+    const travel = travelIntervals([...events, ...meetupList], commuteMinutes(db), getRules(db).bufferMinutes, campusDays(db));
+    return { busy: [...events.filter((e) => !e.allDay).map((e) => ({ start: new Date(e.start), end: new Date(e.end) })), ...travel, ...meetups] };
   } catch (e) {
-    return { busy: [], calendarError: `Google Calendar nicht erreichbar (${netErrorText(e)}) – der Plan berücksichtigt gerade keine Termine.` };
+    return { busy: meetups, calendarError: `Google Calendar nicht erreichbar (${netErrorText(e)}) – der Plan berücksichtigt gerade keine Termine.` };
   }
 }
 
@@ -325,7 +330,7 @@ export async function previewPlan(db: Db, now = new Date()): Promise<PlanResult 
 
 async function previewWithBusy(db: Db, now: Date): Promise<PlanResult & { calendarError?: string; diff: PlanDiff; hasPlan: boolean; busyKeys: string[] | null }> {
   const until = planHorizon(db, now);
-  const { busy, calendarError } = await calendarBusy(db, now, until);
+  const { busy, calendarError, calendarMissing } = await calendarBusy(db, now, until);
   const result = planStudy(buildPlannerInput(db, now, busy));
   namePracticeBlocks(db, result.blocks);
   return {
@@ -333,7 +338,8 @@ async function previewWithBusy(db: Db, now: Date): Promise<PlanResult & { calend
     calendarError,
     diff: diffPlan(futurePlanned(db, now), result.blocks),
     hasPlan: Boolean(db.getSetting("planner.lastApplied", null)),
-    busyKeys: calendarError ? null : busyKeys(busy, now),
+    // Ohne Google zählen nur Treffen; bei einer Störung lieber gar nichts vergleichen
+    busyKeys: calendarError && !calendarMissing ? null : busyKeys(busy, now),
   };
 }
 
@@ -366,8 +372,8 @@ export async function replanIfCalendarChanged(db: Db, now = new Date()): Promise
   const none = { changed: false, added: 0, removed: 0 };
   if (!db.getSetting("planner.lastApplied", null) || !db.getSetting<boolean>("planner.autoReplan", true)) return none;
   if (upcomingExams(db, now).length === 0) return none;
-  const { busy, calendarError } = await calendarBusy(db, now, planHorizon(db, now));
-  if (calendarError) return none;
+  const { busy, calendarError, calendarMissing } = await calendarBusy(db, now, planHorizon(db, now));
+  if (calendarError && !calendarMissing) return none;
   const current = busyKeys(busy, now);
   const stored = db.getSetting<string[] | null>("planner.busyKeys", null);
   if (!stored) {

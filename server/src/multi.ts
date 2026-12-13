@@ -7,6 +7,9 @@ import { Db } from "./db.js";
 import { hashPassword, hashToken, loginAllowed, loginFailed } from "./auth.js";
 import { checkFeedSecret } from "./services/ics.js";
 import { AccountContext, AccountInfo, accountDbPath, createAccount, listAccounts, MAIN_ID, normName, removeAccount, runAs } from "./accounts.js";
+import { setSocialHub, SocialHub } from "./social.js";
+import { sendPush } from "./services/push.js";
+import { replanIfCalendarChanged } from "./services/study.js";
 
 type Fetcher = { fetch: (req: Request) => Response | Promise<Response> };
 type Job = { stop: () => void };
@@ -44,12 +47,26 @@ function secure(req: Request): boolean {
 
 export class MultiOrbit {
   readonly tenants = new Map<string, Tenant>();
+  readonly social: SocialHub;
 
   constructor(
     private readonly main: Db,
     private readonly mainDbPath: string,
     private readonly opts: { webDist?: string; startJobs?: (db: Db) => Job[]; openDb?: (file: string) => Db } = {},
   ) {
+    // Freunde: alle Konten teilen sich die Hauptdatenbank für Freundschaften, Status und Treffen
+    this.social = new SocialHub(main, {
+      tenants: () => [...this.tenants.values()].map((t) => ({ id: t.ctx.id, name: t.ctx.name, db: t.db })),
+      notify: (id, payload) => {
+        const t = this.tenants.get(id);
+        if (t) void runAs(t.ctx, () => sendPush(t.db, payload)).catch((e) => console.warn("[freunde] Mitteilung:", (e as Error).message));
+      },
+      changed: (id) => {
+        const t = this.tenants.get(id);
+        if (t) void runAs(t.ctx, () => replanIfCalendarChanged(t.db)).catch((e) => console.warn("[freunde] Lernplan:", (e as Error).message));
+      },
+    });
+    setSocialHub(this.social);
     const api: AccountsApi = {
       list: () =>
         listAccounts(this.main).map((a) => {
@@ -65,6 +82,7 @@ export class MultiOrbit {
       remove: (id) => {
         const t = this.tenants.get(id);
         if (!t || t.ctx.owner || !removeAccount(this.main, id)) return false;
+        this.social.forgetAccount(id);
         for (const j of t.jobs) j.stop();
         this.tenants.delete(id);
         t.db.close();
@@ -90,7 +108,7 @@ export class MultiOrbit {
   }
 
   private add(ctx: AccountContext, db: Db, accounts?: AccountsApi) {
-    const app = runAs(ctx, () => createApp(db, this.opts.webDist, accounts ? { accounts } : {}));
+    const app = runAs(ctx, () => createApp(db, this.opts.webDist, { social: this.social, ...(accounts ? { accounts } : {}) }));
     const jobs = this.opts.startJobs ? runAs(ctx, () => this.opts.startJobs!(db)) : [];
     this.tenants.set(ctx.id, { ctx, db, app, jobs });
   }

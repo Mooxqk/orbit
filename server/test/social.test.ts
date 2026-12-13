@@ -1,0 +1,193 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Db } from "../src/db.js";
+import { hashPassword } from "../src/auth.js";
+import { seedIfEmpty } from "../src/services/subjects.js";
+import { installAccountConfig, runAs } from "../src/accounts.js";
+import { MultiOrbit } from "../src/multi.js";
+import { meetupEvents, whenText } from "../src/social.js";
+import { calendarBusy } from "../src/services/study.js";
+import { eventsFor } from "../src/services/briefing.js";
+
+let dir: string;
+let orbit: MultiOrbit;
+
+function cookieJar() {
+  const jar = new Map<string, string>();
+  return {
+    header: () => [...jar.entries()].map(([k, v]) => `${k}=${v}`).join("; "),
+    take: (res: Response) => {
+      for (const c of res.headers.getSetCookie()) {
+        const [kv, ...attrs] = c.split(";");
+        const [k, v] = kv.split("=");
+        if (attrs.some((a) => /max-age=0/i.test(a.trim()))) jar.delete(k.trim());
+        else jar.set(k.trim(), v);
+      }
+    },
+  };
+}
+
+async function call(jar: ReturnType<typeof cookieJar>, method: string, p: string, body?: unknown) {
+  const res = await orbit.fetch(
+    new Request(`http://localhost${p}`, {
+      method,
+      headers: { "content-type": "application/json", cookie: jar.header() },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  );
+  jar.take(res);
+  const text = await res.text();
+  return { status: res.status, json: text && (text.startsWith("{") || text.startsWith("[")) ? JSON.parse(text) : text };
+}
+
+const max = cookieJar();
+const lena = cookieJar();
+const tom = cookieJar();
+const ids: Record<string, string> = {};
+
+function tomorrowAt(h: number, m = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  d.setHours(h, m, 0, 0);
+  return d;
+}
+
+beforeAll(async () => {
+  installAccountConfig();
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-freunde-"));
+  const main = new Db(path.join(dir, "orbit.db"));
+  seedIfEmpty(main);
+  main.setSetting("auth.passwordHash", hashPassword("hauptpasswort"));
+  orbit = new MultiOrbit(main, path.join(dir, "orbit.db"), { webDist: "/nonexistent" });
+  await call(max, "POST", "/api/auth/login", { password: "hauptpasswort" });
+  ids.lena = (await call(max, "POST", "/api/accounts", { name: "Lena", password: "lenas-passwort" })).json.id;
+  ids.tom = (await call(max, "POST", "/api/accounts", { name: "Tom", password: "toms-passwort" })).json.id;
+  await call(lena, "POST", "/api/auth/login", { name: "Lena", password: "lenas-passwort" });
+  await call(tom, "POST", "/api/auth/login", { name: "Tom", password: "toms-passwort" });
+});
+
+describe("Freunde", () => {
+  it("zeigt andere Konten auf dem Server, mit denen man sich befreunden kann", async () => {
+    const o = (await call(max, "GET", "/api/social")).json;
+    expect(o.me.id).toBe("main");
+    expect(o.friends).toEqual([]);
+    expect(o.others.map((x: { name: string }) => x.name).sort()).toEqual(["Lena", "Tom"]);
+  });
+
+  it("Anfrage, Annahme und gegenseitige Anfrage", async () => {
+    expect((await call(max, "POST", "/api/social/requests", { to: ids.lena })).json.status).toBe("pending");
+    expect((await call(max, "GET", "/api/social")).json.outgoing.map((x: { name: string }) => x.name)).toEqual(["Lena"]);
+    const l = (await call(lena, "GET", "/api/social")).json;
+    expect(l.incoming.map((x: { id: string }) => x.id)).toEqual(["main"]);
+    expect((await call(lena, "POST", "/api/social/requests/main/accept")).json.status).toBe("accepted");
+    expect((await call(lena, "GET", "/api/social")).json.friends.map((x: { name: string }) => x.name)).toEqual(["Max"]);
+    // Tom fragt Max, Max fragt zurück: das ist ein Ja
+    await call(tom, "POST", "/api/social/requests", { to: "main" });
+    expect((await call(max, "POST", "/api/social/requests", { to: ids.tom })).json.status).toBe("accepted");
+    expect((await call(max, "GET", "/api/social")).json.friends.map((x: { name: string }) => x.name).sort()).toEqual(["Lena", "Tom"]);
+    // annehmen geht nur mit offener Anfrage, sich selbst fragen gar nicht
+    expect((await call(lena, "POST", `/api/social/requests/${ids.tom}/accept`)).status).toBe(404);
+    expect((await call(lena, "POST", "/api/social/requests", { to: ids.lena })).status).toBe(400);
+  });
+
+  it("Status selbst setzen und live vom Timer, abschaltbar", async () => {
+    await call(lena, "PUT", "/api/social/status", { emoji: "🍽️", text: "Mensa um 12?" });
+    let lenaSeen = (await call(max, "GET", "/api/social")).json.friends.find((f: { id: string }) => f.id === ids.lena);
+    expect(lenaSeen.status).toMatchObject({ emoji: "🍽️", text: "Mensa um 12?", source: "set" });
+    // abgelaufener Status zählt nicht
+    await call(lena, "PUT", "/api/social/status", { emoji: "📚", text: "Bib", until: new Date(Date.now() - 60_000).toISOString() });
+    lenaSeen = (await call(max, "GET", "/api/social")).json.friends.find((f: { id: string }) => f.id === ids.lena);
+    expect(lenaSeen.status.source).not.toBe("set");
+
+    const os = (await call(max, "GET", "/api/subjects")).json.find((s: { code: string }) => s.code === "OS");
+    await call(max, "POST", "/api/time/start", { subject_id: os.id, activity: "lernen" });
+    const maxSeen = (await call(lena, "GET", "/api/social")).json.friends[0];
+    expect(maxSeen.status.source).toBe("live");
+    expect(maxSeen.status.text).toMatch(/^lernt OS seit/);
+    // Max teilt den Timer nicht mehr: Lena sieht nur noch, wann er zuletzt da war
+    expect((await call(max, "PUT", "/api/social/prefs", { shareTimer: false })).json.shareTimer).toBe(false);
+    expect((await call(lena, "GET", "/api/social")).json.friends[0].status.source).not.toBe("live");
+    // für sich selbst sieht man den Timer weiterhin
+    expect((await call(max, "GET", "/api/social")).json.me.status.source).toBe("live");
+    await call(max, "PUT", "/api/social/prefs", { shareTimer: true });
+    await call(max, "POST", "/api/time/stop");
+  });
+
+  it("Treffen: nur mit Freunden, Zusage landet im Tagesablauf und im Lernplan", async () => {
+    // Lena und Tom sind nicht befreundet
+    expect((await call(lena, "POST", "/api/social/meetups", { kind: "mensa", start: tomorrowAt(12).toISOString(), invite: [ids.tom] })).status).toBe(400);
+    expect((await call(max, "POST", "/api/social/meetups", { kind: "mensa", start: new Date(Date.now() - 3 * 3_600_000).toISOString(), invite: [ids.lena] })).status).toBe(400);
+    const made = await call(max, "POST", "/api/social/meetups", { kind: "mensa", place: "Mensa Adenauerring", start: tomorrowAt(12).toISOString(), invite: [ids.lena] });
+    expect(made.status).toBe(201);
+    expect(made.json).toMatchObject({ kind: "mensa", title: "Mensa", mine: true, myResponse: "yes" });
+    expect(new Date(made.json.end).getTime() - new Date(made.json.start).getTime()).toBe(45 * 60_000);
+
+    const forLena = (await call(lena, "GET", "/api/social")).json.meetups;
+    expect(forLena).toHaveLength(1);
+    expect(forLena[0]).toMatchObject({ mine: false, myResponse: null, creator: { name: "Max" } });
+    // Tom ist nicht eingeladen
+    expect((await call(tom, "POST", `/api/social/meetups/${made.json.id}/respond`, { response: "yes" })).status).toBe(403);
+    expect((await call(lena, "POST", `/api/social/meetups/${made.json.id}/respond`, { response: "yes" })).json.myResponse).toBe("yes");
+
+    const lenaDb = orbit.tenants.get(ids.lena)!.db;
+    const ctx = orbit.tenants.get(ids.lena)!.ctx;
+    const ev = runAs(ctx, () => meetupEvents(lenaDb, tomorrowAt(0), tomorrowAt(23, 59)));
+    expect(ev).toEqual([expect.objectContaining({ title: "🍽️ Mensa mit Max", location: "Mensa Adenauerring" })]);
+    // Lena hat kein Google: der Plan hält das Treffen trotzdem frei
+    const busy = await runAs(ctx, () => calendarBusy(lenaDb, tomorrowAt(0), tomorrowAt(23, 59)));
+    expect(busy.calendarMissing).toBe(true);
+    expect(busy.busy.map((b) => b.start.getTime())).toContain(tomorrowAt(12).getTime());
+    const day = await runAs(ctx, () => eventsFor(lenaDb, tomorrowAt(8), []));
+    expect(day.map((e) => e.title)).toContain("🍽️ Mensa mit Max");
+    // Max sieht, dass Lena dabei ist
+    const mine = (await call(max, "GET", "/api/social")).json.meetups[0];
+    expect(mine.people.map((p: { name: string; response: string }) => `${p.name}:${p.response}`)).toEqual(["Max:yes", "Lena:yes"]);
+
+    // Ausschalten: zugesagte Treffen nicht mehr im Plan
+    await call(lena, "PUT", "/api/social/prefs", { meetupsInPlan: false });
+    expect(runAs(ctx, () => meetupEvents(lenaDb, tomorrowAt(0), tomorrowAt(23, 59)))).toEqual([]);
+    await call(lena, "PUT", "/api/social/prefs", { meetupsInPlan: true });
+
+    // absagen darf nur, wer eingeladen hat
+    expect((await call(lena, "DELETE", `/api/social/meetups/${made.json.id}`)).status).toBe(403);
+    expect((await call(max, "DELETE", `/api/social/meetups/${made.json.id}`)).json.ok).toBe(true);
+    expect((await call(lena, "GET", "/api/social")).json.meetups).toEqual([]);
+  });
+
+  it("Gruppen: PSE-Team mit Notiz, Gruppentreffen lädt alle ein", async () => {
+    const g = await call(max, "POST", "/api/social/groups", { name: "PSE-Team", emoji: "👥", members: [ids.lena, ids.tom] });
+    expect(g.status).toBe(201);
+    expect(g.json.members.map((m: { name: string }) => m.name).sort()).toEqual(["Lena", "Max", "Tom"]);
+    // Tom ist in der Gruppe und kann die Notiz ändern, obwohl er Lena nicht kennt
+    expect((await call(tom, "PUT", `/api/social/groups/${g.json.id}`, { note: "Repo: gitlab, Treffen Do 14 Uhr" })).json.note).toBe("Repo: gitlab, Treffen Do 14 Uhr");
+    const meet = await call(tom, "POST", "/api/social/meetups", { kind: "gruppe", title: "Zwischenpräsi üben", start: tomorrowAt(14).toISOString(), groupId: g.json.id });
+    expect(meet.status).toBe(201);
+    expect(meet.json.group.name).toBe("PSE-Team");
+    expect(meet.json.people.map((p: { name: string }) => p.name).sort()).toEqual(["Lena", "Max", "Tom"]);
+    expect((await call(lena, "GET", "/api/social")).json.meetups[0].title).toBe("Zwischenpräsi üben");
+    // Gruppe verlassen: Lena ist raus, die Gruppe bleibt
+    expect((await call(lena, "POST", `/api/social/groups/${g.json.id}/leave`)).json.ok).toBe(true);
+    expect((await call(lena, "GET", "/api/social")).json.groups).toEqual([]);
+    expect((await call(max, "GET", "/api/social")).json.groups[0].members).toHaveLength(2);
+    expect((await call(lena, "PUT", `/api/social/groups/${g.json.id}`, { note: "x" })).status).toBe(403);
+  });
+
+  it("Freundschaft beenden und Konto löschen räumen auf", async () => {
+    expect((await call(lena, "DELETE", "/api/social/friends/main")).json.ok).toBe(true);
+    expect((await call(max, "GET", "/api/social")).json.friends.map((f: { name: string }) => f.name)).toEqual(["Tom"]);
+    expect((await call(max, "DELETE", `/api/accounts/${ids.tom}`)).json.ok).toBe(true);
+    const o = (await call(max, "GET", "/api/social")).json;
+    expect(o.friends).toEqual([]);
+    expect(o.meetups).toEqual([]);
+    expect(o.others.map((x: { name: string }) => x.name)).toEqual(["Lena"]);
+  });
+
+  it("Zeitangaben in Mitteilungen", () => {
+    const now = new Date(2027, 0, 11, 9, 0);
+    expect(whenText(new Date(2027, 0, 11, 12, 30), now)).toBe("heute um 12:30");
+    expect(whenText(new Date(2027, 0, 12, 8, 0), now)).toBe("morgen um 8:00");
+    expect(whenText(new Date(2027, 0, 14, 14, 0), now)).toBe("Do 14.1. um 14:00");
+  });
+});

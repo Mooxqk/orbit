@@ -41,12 +41,13 @@ export interface NavGroup {
   items: NavItem[];
 }
 
-/** Die vier Tabs am Handy, dazu Mensa am Desktop */
+/** Die Tabs am Handy, dazu Mensa am Desktop */
 export const TABS: NavItem[] = [
   { to: "/", label: "Heute", icon: IconToday },
   { to: "/lernen", label: "Lernen", icon: IconLearn },
   { to: "/zeit", label: "Zeit", icon: IconTime },
   { to: "/aufgaben", label: "Aufgaben", icon: IconTasks },
+  { to: "/freunde", label: "Freunde", sub: "Status, Treffen und Gruppen", icon: IconUsers },
 ];
 
 export const MENSA: NavItem = { to: "/mensa", label: "Mensa", sub: "Speiseplan und dein Tipp", icon: IconMensa };

@@ -57,7 +57,7 @@ h1, h2, h3, p { margin: 0; }
 
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  display: grid; grid-template-columns: repeat(6, 1fr);
   height: calc(var(--tabbar-h) + var(--safe-bottom)); padding-bottom: var(--safe-bottom);
   background: color-mix(in srgb, var(--bg) 82%, transparent);
   backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
@@ -493,3 +493,38 @@ a.bar-row { border-radius: 8px; }
 }
 @media (max-width: 819px) { .plan-layout > .plan-main { margin-bottom: 6px; } }
 .plan-layout.plan-empty > .plan-side { order: -1; }
+
+/* Freunde */
+.avatar { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; color: #fff; font-weight: 700; line-height: 1; }
+.avatar-dot { position: absolute; right: -1px; bottom: -1px; width: 31%; height: 31%; min-width: 10px; min-height: 10px; border-radius: 50%; border: 2px solid var(--card); }
+.avatar-dot.live { background: var(--good); }
+.avatar-dot.set { background: var(--accent); }
+.field-label { margin-bottom: 6px; }
+.status-presets, .kind-pick, .quick-meet { display: flex; flex-wrap: wrap; gap: 6px; }
+.status-presets { margin-top: 12px; }
+.status-dur .seg button { white-space: nowrap; padding: 6px 10px; }
+.quick-meet { margin-top: 12px; padding-top: 12px; border-top: 0.5px solid var(--line); }
+.meetup { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 10px 12px; border-radius: 12px; background: var(--card2); }
+.meetup .btn:not(.primary) { background: var(--card3); }
+.meetup .btn.ghost { background: transparent; }
+.meetup.open { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.meetup.declined { opacity: 0.6; }
+.meetup .title { font-weight: 600; line-height: 1.3; }
+.meetup .meta { font-size: 13px; color: var(--text2); margin-top: 2px; }
+.meetup-emoji { font-size: 24px; line-height: 1; padding-top: 2px; }
+.meetup-actions { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.meetup-actions .btn { min-width: 0; }
+.people { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.person-chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--card3); color: var(--text2); }
+.person-chip.yes { color: var(--text); background: color-mix(in srgb, var(--good) 22%, transparent); }
+.person-chip.no { text-decoration: line-through; }
+.group-card { padding: 12px; border-radius: 12px; background: var(--card2); }
+textarea.input.group-note { margin-top: 8px; font-size: 14px; background: var(--card); min-height: 0; padding: 8px 12px; }
+.status-form { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 10px; align-items: end; margin-top: 10px; }
+.friends-today { display: flex; flex-direction: column; gap: 8px; }
+.friend-mini { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.friend-mini .txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+@media (max-width: 480px) {
+  .meetup-actions { grid-column: 2 / -1; flex-direction: row; margin-top: 4px; }
+  .status-form { grid-template-columns: 56px minmax(0, 1fr) auto; }
+}

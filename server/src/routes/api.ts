@@ -36,6 +36,8 @@ import * as projects from "../services/projects.js";
 import * as grades from "../services/grades.js";
 import { currentAccount, listAccounts } from "../accounts.js";
 import type { AccountsApi } from "../multi.js";
+import type { SocialHub } from "../social.js";
+import { socialRoutes } from "./social.js";
 import { addPartSubject } from "../services/parts.js";
 import { practiceSummary } from "../services/practice.js";
 import { templateView } from "../services/templates.js";
@@ -66,7 +68,7 @@ function range(c: { req: { query: (k: string) => string | undefined } }, defFrom
 
 const isoDate = z.string().refine((s) => !isNaN(new Date(s).getTime()), "kein gültiges Datum");
 
-export function apiRoutes(db: Db, opts: { accounts?: AccountsApi } = {}) {
+export function apiRoutes(db: Db, opts: { accounts?: AccountsApi; social?: SocialHub } = {}) {
   const api = new Hono();
 
   api.onError((err, c) => {
@@ -164,6 +166,9 @@ export function apiRoutes(db: Db, opts: { accounts?: AccountsApi } = {}) {
   api.route("/practice", practiceRoutes(db));
   // Kompakte Daten für das Homescreen-Widget (Scriptable) und andere Kurzansichten
   api.get("/widget", async (c) => c.json(await widgetData(db)));
+
+  // Freunde: Status, Treffen, Gruppen zwischen den Konten dieses Servers
+  if (opts.social) api.route("/social", socialRoutes(opts.social));
 
   // Konten für Freunde (nur im Hauptkonto)
   if (opts.accounts) {
