@@ -7,7 +7,7 @@
     "dev": "TZ=Europe/Berlin tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
     "start": "TZ=Europe/Berlin node --no-warnings=ExperimentalWarning dist/index.js",
-    "test": "TZ=Europe/Berlin vitest run",
+    "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "doctor": "TZ=Europe/Berlin tsx src/doctor.ts",
     "seed:demo": "tsx scripts/seed-demo.ts",

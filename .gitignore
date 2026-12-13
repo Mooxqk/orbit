@@ -11,3 +11,6 @@ pferd/pferd.cfg
 *.db-wal
 dist-demo/
 caddy/daten/
+
+# Code-Graph von graphify
+graphify-out/
