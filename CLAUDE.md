@@ -49,3 +49,10 @@ Große Dateien (`server/src/routes/api.ts`, `web/src/pages/Sheets.tsx`, je rund 
 - Läuft per Docker Compose auf einer Azure-VM (Caddy für HTTPS). Update auf dem Server: `cd ~/orbit-git && git pull && docker compose up -d --build` (oder `scripts/update.sh`, sichert vorher).
 - Nach einem Push muss Max selbst updaten. In der Antwort an ihn sagen, dass ein Update nötig ist.
 - Keine Geheimnisse committen (`.env`, `pferd/login.txt`, `pferd/pferd.cfg`, `data/`).
+
+## Arbeiten mit AutoMode (Tokens sparen)
+
+- AutoMode stuft Aufgaben nach Risiko ein und hängt bei Fehlern frische Agenten an. Wörter wie Anmeldung oder Geheimnisse (zum Beispiel bei `api.ts`) heben das Risiko an.
+- Für einen einzelnen Auftrag ohne Workflow und Zusatz-Agenten: Prompt mit `am:direct` beginnen. Für die ganze Sitzung: `/automode off`.
+- Eine Sitzung pro Aufgabe, Bereich im Auftrag nennen, Branch pro Aufgabe, danach Pull-Request mit `gh`.
+- Zur Orientierung zuerst den Code-Graph nutzen (`graphify-out/`, lokal erzeugt und nicht im Repo): `/graphify query "<Frage>"`. Nach größeren Umbauten `/graphify . --update`.
