@@ -506,13 +506,31 @@ function SheetRow({ s, passPct, onOpen }: { s: Sheet; passPct: number | null; on
   );
 }
 
-/** Abgegeben, aber noch ohne Punkte: direkt eintragen */
-function PointsEntry({ s }: { s: Sheet }) {
+/** Maximalpunkte des letzten Blatts im selben Fach, als Vorschlag */
+function lastMax(all: Sheet[], s: Sheet): number | null {
+  const prev = all.filter((x) => x.subject_id === s.subject_id && x.id !== s.id && x.max_points != null).sort((a, b) => (b.due_at ?? "").localeCompare(a.due_at ?? ""));
+  return prev[0]?.max_points ?? null;
+}
+
+/** Abgegeben, aber noch ohne Punkte: direkt eintragen. Fehlen die Maximalpunkte (in Notion oft erst nach der Korrektur), gleich mit eintragen. */
+function PointsEntry({ s, maxHint }: { s: Sheet; maxHint: number | null }) {
   const [v, setV] = useState("");
+  const [mx, setMx] = useState("");
+  const needMax = s.max_points == null && s.kind !== "bonus";
   const save = () => {
     const n = Number(v.replace(",", "."));
     if (!v.trim() || Number.isNaN(n)) return toast("Punkte bitte als Zahl.");
-    void act(() => put(`/sheets/${s.id}`, { points: n, status: "graded" }), "Punkte eingetragen").then(() => setV(""));
+    const body: Record<string, unknown> = { points: n, status: "graded" };
+    if (needMax && mx.trim()) {
+      const m = Number(mx.replace(",", "."));
+      if (Number.isNaN(m) || m <= 0) return toast("Maximalpunkte bitte als Zahl.");
+      if (n > m) return toast("Mehr Punkte als möglich? Prüf die Zahlen nochmal.");
+      body.max_points = m;
+    }
+    void act(() => put(`/sheets/${s.id}`, body), "Punkte eingetragen").then(() => {
+      setV("");
+      setMx("");
+    });
   };
   return (
     <div className="row">
@@ -523,8 +541,22 @@ function PointsEntry({ s }: { s: Sheet }) {
         </div>
         <div className="meta">abgegeben {s.due_at ? relDay(s.due_at) : ""}</div>
       </div>
-      <input className="input points-input" inputMode="decimal" value={v} placeholder="Punkte" aria-label={`Punkte für ${sheetLabel(s)}`} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save()} />
-      <span className="small muted">/ {s.max_points != null ? num(s.max_points) : "?"}</span>
+      <input className="input points-input" inputMode="decimal" value={v} placeholder={needMax ? "Pkt." : "Punkte"} aria-label={`Punkte für ${sheetLabel(s)}`} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save()} />
+      <span className="small muted">/</span>
+      {needMax ? (
+        <input
+          className="input points-input max"
+          inputMode="decimal"
+          value={mx}
+          placeholder={maxHint != null ? num(maxHint) : "Max"}
+          aria-label={`Maximalpunkte für ${sheetLabel(s)}`}
+          title="Maximalpunkte des Blatts"
+          onChange={(e) => setMx(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && save()}
+        />
+      ) : (
+        <span className="small muted">{s.max_points != null ? num(s.max_points) : "Bonus"}</span>
+      )}
       <button className="btn small" onClick={save} disabled={!v.trim()}>
         OK
       </button>
@@ -943,7 +975,7 @@ export function Sheets() {
                   </div>
                   <div className="list">
                     {toGrade.map((s) => (
-                      <PointsEntry key={s.id} s={s} />
+                      <PointsEntry key={s.id} s={s} maxHint={lastMax(sheets, s)} />
                     ))}
                   </div>
                 </div>
