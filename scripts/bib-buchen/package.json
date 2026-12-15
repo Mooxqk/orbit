@@ -1,0 +1,8 @@
+{
+  "name": "orbit-bib-buchen",
+  "private": true,
+  "type": "module",
+  "description": "Bucht die offenen Bib-Zeiten aus Orbit bei anny",
+  "scripts": { "test": "node --test" },
+  "dependencies": { "playwright-core": "^1.51.0" }
+}

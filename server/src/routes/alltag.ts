@@ -10,7 +10,8 @@ import * as google from "../services/google.js";
 import { eventsFor } from "../services/briefing.js";
 import { addCountdown, deleteCountdown, listCountdowns } from "../services/countdowns.js";
 import { addHabit, deleteHabit, listHabits, setHabitDone, updateHabit } from "../services/habits.js";
-import { getLibraryPrefs, seatDays, setBooked, setLibraryPrefs } from "../services/library.js";
+import { bookingJobs, getLibraryPrefs, seatDays, setBooked, setLibraryPrefs } from "../services/library.js";
+import { sendPush } from "../services/push.js";
 import { body } from "../lib/http.js";
 import { ymdSchema } from "./shared.js";
 
@@ -25,6 +26,14 @@ export function alltagRoutes(db: Db) {
     const events = (await Promise.all([0, 1, 2, 3, 4, 5, 6].map((i) => eventsFor(db, addDays(now, i), [])))).flat();
     return c.json({ prefs, days: seatDays(db, now, events, 7) });
   });
+  // Für das Buchungsskript (scripts/bib-buchen): was ist noch zu buchen, und welcher Platz soll es sein
+  api.get("/library/jobs", async (c) => {
+    const now = new Date();
+    const prefs = getLibraryPrefs(db);
+    if (!prefs.enabled || !prefs.autoBook) return c.json(bookingJobs(prefs, [], now));
+    const events = (await Promise.all([0, 1, 2, 3, 4, 5, 6].map((i) => eventsFor(db, addDays(now, i), [])))).flat();
+    return c.json(bookingJobs(prefs, seatDays(db, now, events, 7), now));
+  });
   api.put("/library/prefs", async (c) => {
     const patch = await body(
       c,
@@ -36,6 +45,8 @@ export function alltagRoutes(db: Db) {
         remindAt: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
         checkinMin: z.number().int().min(0).max(120).nullable().optional(),
         mergeGapMin: z.number().int().min(0).max(240).optional(),
+        autoBook: z.boolean().optional(),
+        seats: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
       }),
     );
     return c.json(setLibraryPrefs(db, patch));
@@ -43,6 +54,11 @@ export function alltagRoutes(db: Db) {
   api.post("/library/booked", async (c) => {
     const b = await body(c, z.object({ start: z.string().datetime({ offset: true }), end: z.string().datetime({ offset: true }), booked: z.boolean() }));
     return c.json(setBooked(db, new Date(b.start), new Date(b.end), b.booked));
+  });
+  // Das Buchungsskript meldet ein Problem (Anmeldung abgelaufen, Buchung gescheitert): Push aufs Handy
+  api.post("/library/problem", async (c) => {
+    const b = await body(c, z.object({ text: z.string().trim().min(1).max(300) }));
+    return c.json(await sendPush(db, { title: "Bib-Platz nicht gebucht", body: b.text, url: "/bib", tag: "library-problem" }, { force: true }));
   });
 
   // Mensa
