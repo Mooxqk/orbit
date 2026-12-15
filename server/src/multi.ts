@@ -6,7 +6,7 @@ import { config } from "./config.js";
 import { Db } from "./db.js";
 import { hashPassword, hashToken, loginAllowed, loginFailed } from "./auth.js";
 import { checkFeedSecret } from "./services/ics.js";
-import { AccountContext, AccountInfo, accountDbPath, createAccount, envUserName, listAccounts, MAIN_ID, normName, removeAccount, runAs } from "./accounts.js";
+import { AccountContext, AccountInfo, AccountsApi, accountDbPath, createAccount, envUserName, listAccounts, MAIN_ID, normName, removeAccount, runAs } from "./accounts.js";
 import { setSocialHub, SocialHub } from "./social.js";
 import { sendPush } from "./services/push.js";
 import { replanIfCalendarChanged } from "./services/study.js";
@@ -19,13 +19,6 @@ interface Tenant {
   db: Db;
   app: Fetcher;
   jobs: Job[];
-}
-
-export interface AccountsApi {
-  list(): (AccountInfo & { lastSeen: string | null })[];
-  create(name: string, password: string): AccountInfo;
-  remove(id: string): boolean;
-  setPassword(id: string, password: string): boolean;
 }
 
 const ACCT_COOKIE = "orbit_acct";

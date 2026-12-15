@@ -4,7 +4,7 @@ import type { Db } from "./db.js";
 import { apiRoutes } from "./routes/api.js";
 import { serveWeb } from "./static.js";
 import { config } from "./config.js";
-import type { AccountsApi } from "./multi.js";
+import type { AccountsApi } from "./accounts.js";
 import type { SocialHub } from "./social.js";
 import type { ProfileOpts } from "./routes/profile.js";
 

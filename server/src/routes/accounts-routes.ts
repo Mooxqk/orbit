@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { config } from "../config.js";
 import { body, HttpError } from "../lib/http.js";
-import type { AccountsApi } from "../multi.js";
+import type { AccountsApi } from "../accounts.js";
 
 /** Konten für Freunde (nur im Hauptkonto) */
 export function accountRoutes(accounts: AccountsApi) {

@@ -23,6 +23,13 @@ export interface AccountInfo {
   created_at: string;
 }
 
+export interface AccountsApi {
+  list(): (AccountInfo & { lastSeen: string | null })[];
+  create(name: string, password: string): AccountInfo;
+  remove(id: string): boolean;
+  setPassword(id: string, password: string): boolean;
+}
+
 export const MAIN_ID = "main";
 const als = new AsyncLocalStorage<AccountContext>();
 

@@ -10,7 +10,7 @@ import { cardRoutes } from "./cards.js";
 import { practiceRoutes } from "./practice.js";
 import { sheetRoutes } from "./sheets.js";
 import { currentAccount, listAccounts } from "../accounts.js";
-import type { AccountsApi } from "../multi.js";
+import type { AccountsApi } from "../accounts.js";
 import type { SocialHub } from "../social.js";
 import { socialRoutes } from "./social.js";
 import { profileRoutes, type ProfileOpts } from "./profile.js";
