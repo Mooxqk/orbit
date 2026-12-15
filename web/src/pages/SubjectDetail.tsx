@@ -6,6 +6,7 @@ import { useStore } from "../lib/store";
 import { dayDiff, daysLeftText, dur, hm, hours, longDate, relDay } from "../lib/format";
 import { themed } from "../lib/palette";
 import { ExamSheet } from "../components/ExamForm";
+import { BlockSheet } from "../components/BlockSheet";
 import { LineChart } from "../components/Charts";
 import { openPracticeSheet } from "../components/PracticeSheet";
 import { SubjectCardsCard } from "./Cards";
@@ -25,6 +26,7 @@ export function SubjectDetail({ id }: { id: number }) {
   const [adding, setAdding] = useState(false);
   const [suggest, setSuggest] = useState(false);
   const [editTopic, setEditTopic] = useState<Topic | null>(null);
+  const [planTopic, setPlanTopic] = useState<Topic | null>(null);
   const [examSheet, setExamSheet] = useState<{ exam: Exam | null } | null>(null);
 
   const s = subjects?.find((x) => x.id === id);
@@ -143,6 +145,11 @@ export function SubjectDetail({ id }: { id: number }) {
                       {t.source === "ilias" ? " · aus ILIAS" : t.source === "notion" ? " · aus Notion" : t.source === "vorlage" ? " · Vorlage" : ""}
                     </div>
                   </div>
+                  {!t.done_at && (
+                    <button className="btn ghost small" onClick={() => setPlanTopic(t)}>
+                      Einplanen
+                    </button>
+                  )}
                   <button className="icon-btn" aria-label="Bearbeiten" onClick={() => setEditTopic(t)}>
                     <IconEdit />
                   </button>
@@ -156,6 +163,7 @@ export function SubjectDetail({ id }: { id: number }) {
       {adding && <AddTopicsSheet subjectId={id} notion={Boolean(notion?.configured)} onClose={() => setAdding(false)} />}
       {suggest && <SuggestSheet subjectId={id} onClose={() => setSuggest(false)} />}
       {editTopic && <TopicSheet topic={editTopic} onClose={() => setEditTopic(null)} />}
+      <BlockSheet open={planTopic !== null} onClose={() => setPlanTopic(null)} subjectId={id} topicId={planTopic?.id ?? null} />
       {examSheet && <ExamSheet open onClose={() => setExamSheet(null)} exam={examSheet.exam} subjectId={id} />}
     </>
   );

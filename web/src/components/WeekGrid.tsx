@@ -6,6 +6,7 @@ import { useStore } from "../lib/store";
 import { addDays, hm, shortDate, startOfDay, ymd } from "../lib/format";
 import { Spinner } from "./ui";
 import { WhySheet } from "./WhySheet";
+import { BlockSheet } from "./BlockSheet";
 import { IconBack, IconChevron } from "./Icons";
 import { markBlock } from "../lib/blocks";
 
@@ -53,6 +54,7 @@ export function WeekGrid() {
   const [selected, setSelected] = useState<number | null>(null);
   const [why, setWhy] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  const [sheet, setSheet] = useState<{ block: StudyBlock | null; start: Date | null } | null>(null);
 
   const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(monday, i)), [monday.getTime()]); // eslint-disable-line react-hooks/exhaustive-deps
   const visible = (blocks ?? []).filter((b) => b.status !== "cancelled" && b.status !== "skipped");
@@ -132,6 +134,23 @@ export function WeekGrid() {
     );
   };
 
+  // Auf eine freie Stelle tippen: Lernblock dort anlegen (auf Blöcke tippen wählt sie nur aus)
+  const onGridClick = (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest('[role="button"]') || !gridRef.current) return;
+    const rect = gridRef.current.getBoundingClientRect();
+    const x = e.clientX - rect.left - GUTTER;
+    if (x < 0) return;
+    const di = Math.min(6, Math.floor(x / colWidth()));
+    const min = h0 * 60 + Math.floor((((e.clientY - rect.top) / HOUR_PX) * 60) / 30) * 30;
+    const s = addDays(monday, di);
+    s.setHours(0, min, 0, 0);
+    if (s <= new Date()) {
+      toast("Das liegt schon in der Vergangenheit.");
+      return;
+    }
+    setSheet({ block: null, start: s });
+  };
+
   const sel = visible.find((b) => b.id === selected);
   const hours = Array.from({ length: h1 - h0 }, (_, i) => h0 + i);
   const todayIdx = dayIdxOf(now);
@@ -175,6 +194,7 @@ export function WeekGrid() {
           onPointerMove={onMove}
           onPointerUp={(e) => void onUp(e)}
           onPointerCancel={() => setDrag(null)}
+          onClick={onGridClick}
         >
           {hours.map((h) => (
             <div key={h} style={{ position: "absolute", left: 0, right: 0, top: (h - h0) * HOUR_PX, borderTop: "1px solid var(--line)", height: HOUR_PX }}>
@@ -295,6 +315,7 @@ export function WeekGrid() {
       )}
 
       <WhySheet blockId={why} onClose={() => setWhy(null)} />
+      <BlockSheet open={sheet !== null} onClose={() => setSheet(null)} block={sheet?.block} start={sheet?.start} />
       <div className="small" style={{ padding: "10px 6px 0", minHeight: 40 }}>
         {sel ? (
           <div className="hstack between" style={{ flexWrap: "nowrap", gap: 8 }}>
@@ -302,10 +323,15 @@ export function WeekGrid() {
               <div style={{ fontWeight: 600 }}>{sel.title}</div>
               <div className="tiny muted">
                 {shortDate(sel.start_at)}, {hm(sel.start_at)}–{hm(sel.end_at)}
-                {sel.pinned ? " · von dir verschoben, bleibt beim Neuplanen" : ""}
+                {sel.pinned ? " · von dir festgelegt, bleibt beim Neuplanen" : ""}
                 {sel.status === "partial" ? ` · teilweise${sel.done_minutes ? ` (${sel.done_minutes} min)` : ""}, Rest kommt in den Plan` : ""}
               </div>
             </div>
+            {sel.status === "planned" && sel.kind === "learn" && new Date(sel.start_at) > now && (
+              <button className="btn ghost small" onClick={() => setSheet({ block: sel, start: null })}>
+                Ändern
+              </button>
+            )}
             <button className="btn ghost small" onClick={() => setWhy(sel.id)}>
               Warum?
             </button>
@@ -324,7 +350,9 @@ export function WeekGrid() {
             ) : null}
           </div>
         ) : (
-          <span className="tiny muted">Block antippen für Details und „Warum?“, mit dem Finger auf eine andere Zeit oder einen anderen Tag ziehen. Graue Flächen sind Termine aus dem Kalender.</span>
+          <span className="tiny muted">
+            Freie Stelle antippen, um einen Lernblock anzulegen. Block antippen für Details und „Warum?“, mit dem Finger auf eine andere Zeit oder einen anderen Tag ziehen. Graue Flächen sind Termine aus dem Kalender.
+          </span>
         )}
       </div>
     </div>
