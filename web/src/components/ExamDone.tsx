@@ -53,7 +53,7 @@ export function ExamDoneCard({ b }: { b: Briefing }) {
               <div className="list">
                 {e.openTasks.map((t) => (
                   <div key={t.id} className="row">
-                    <button className="check" aria-label="Erledigt" onClick={() => void act(() => post(`/tasks/${t.id}/complete`), "Erledigt")} />
+                    <button className="check" aria-label={`Erledigt: ${t.title}`} onClick={() => void act(() => post(`/tasks/${t.id}/complete`), "Erledigt")} />
                     <div className="grow">
                       <div className="title">{t.title}</div>
                     </div>
