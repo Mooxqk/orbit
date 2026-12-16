@@ -128,6 +128,9 @@ export function Library() {
               <p style={{ marginTop: 0 }}>
                 Orbit sagt dir, wann du für deine Lernblöcke einen Platz in der Bib brauchst, erinnert dich, sobald die Tage bei anny buchbar sind, und kurz vorher an den Check-in.
               </p>
+              <button className="btn primary block" style={{ marginBottom: 12 }} onClick={() => void act(() => put("/library/prefs", { ...data.prefs, enabled: true }), "Bib-Platz ist an").then(() => void reload())}>
+                Bib-Platz einschalten
+              </button>
               <p className="small muted" style={{ marginBottom: 0 }}>
                 Gebucht wird bei anny selbst mit deinem KIT-Konto. Mit „Hab gebucht“ merkt sich Orbit die Buchung. Steht die Buchung als „Lernplatz“ oder „Einzelarbeitsplatz“ in deinem Kalender, erkennt Orbit sie auch so.
               </p>
@@ -154,7 +157,7 @@ function SlotEditor({ slots, onChange }: { slots: SeatSlot[]; onChange: (s: Seat
     <div>
       <div style={{ marginBottom: 6 }}>Feste Bib-Zeiten pro Woche</div>
       <div className="small muted" style={{ marginBottom: 8 }}>
-        Wenn du hier Zeiten einträgst, richten sich Anzeige, Erinnerung und automatische Buchung nur nach ihnen und nicht mehr nach deinen Lernblöcken. Ein Platz lässt sich höchstens 5 Stunden buchen.
+        Wenn du hier Zeiten einträgst, richten sich Anzeige, Erinnerung und automatische Buchung nur nach ihnen und nicht mehr nach deinen Lernblöcken. Ein Platz lässt sich höchstens 5 Stunden buchen. Änderungen gelten sofort.
       </div>
       {sorted.length > 0 && (
         <div className="stack" style={{ gap: 6, marginBottom: 8 }}>
@@ -207,7 +210,14 @@ function LibrarySettings({ initial, onSaved }: { initial: LibraryPrefs; onSaved:
             label="Bib-Platz planen"
           />
         </div>
-        <SlotEditor slots={p.slots} onChange={(slots) => setP({ ...p, slots })} />
+        <SlotEditor
+          slots={p.slots}
+          onChange={(slots) => {
+            const next = { ...p, slots };
+            setP(next);
+            save(next);
+          }}
+        />
         {p.slots.length === 0 && (
         <div>
           <div className="small muted" style={{ marginBottom: 6 }}>
