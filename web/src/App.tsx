@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { api, flushOutbox, refreshAll } from "./lib/api";
 import { readOutbox } from "./lib/outbox";
+import { clearApiCache } from "./lib/useApi";
 import { useLocation } from "./lib/router";
 import { StoreProvider } from "./lib/store";
 import { Shell } from "./components/Shell";
@@ -144,6 +145,7 @@ export function App() {
     void check();
     const h = () => {
       localStorage.setItem("orbit.authed", "0");
+      clearApiCache();
       setAuth((a) => (a ? { ...a, authenticated: false } : a));
     };
     window.addEventListener("orbit:unauthorized", h);

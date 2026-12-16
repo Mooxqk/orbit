@@ -77,9 +77,19 @@ export function timeRoutes(db: Db) {
     // Vergleich mit dem gleichen Abschnitt davor (Woche: Vorwoche bis zur gleichen Uhrzeit)
     let previousMinutes: number | null = null;
     if (r === "week" || r === "7d" || r === "month") {
-      const span = r === "week" ? 7 * 86_400_000 : to.getTime() + 1 - from.getTime();
       const until = new Date(Math.min(now.getTime(), to.getTime()));
-      previousMinutes = Math.round(time.totalMinutes(db, new Date(from.getTime() - span), new Date(until.getTime() - span), now));
+      let prevFrom: Date;
+      let prevUntil: Date;
+      if (r === "week") {
+        // gleiche Uhrzeit eine Kalenderwoche davor, auch über die Zeitumstellung hinweg
+        prevFrom = addDays(from, -7);
+        prevUntil = addDays(until, -7);
+      } else {
+        const span = to.getTime() + 1 - from.getTime();
+        prevFrom = new Date(from.getTime() - span);
+        prevUntil = new Date(until.getTime() - span);
+      }
+      previousMinutes = Math.round(time.totalMinutes(db, prevFrom, prevUntil, now));
     }
     return c.json({ ...time.computeStats(db, from, to, now), previousMinutes });
   });

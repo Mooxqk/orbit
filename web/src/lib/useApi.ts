@@ -3,6 +3,12 @@ import { api, errorText } from "./api";
 
 const cache = new Map<string, unknown>();
 
+/** Leert den Zwischenspeicher (nach Abmelden oder abgelaufener Sitzung, damit kein fremder Stand sichtbar bleibt). */
+export function clearApiCache() {
+  cache.clear();
+  if (typeof caches !== "undefined") void caches.delete("orbit-api").catch(() => false);
+}
+
 /** Lädt einen API-Pfad, hält den letzten Stand im Speicher und lädt bei "orbit:refresh" oder beim Zurückkehren in die App neu. */
 export function useApi<T>(path: string | null) {
   const [data, setData] = useState<T | undefined>(() => (path ? (cache.get(path) as T | undefined) : undefined));
@@ -10,21 +16,25 @@ export function useApi<T>(path: string | null) {
   const [loading, setLoading] = useState(Boolean(path));
   const current = useRef(path);
   current.current = path;
+  // Läuft eine ältere Abfrage länger als eine neuere, darf sie deren Ergebnis nicht überschreiben
+  const latest = useRef(0);
 
   const reload = useCallback(async () => {
     if (!path) return;
     setLoading(true);
+    const mine = ++latest.current;
     try {
       const d = await api<T>(path);
+      if (mine !== latest.current) return;
       cache.set(path, d);
       if (current.current === path) {
         setData(d);
         setError(null);
       }
     } catch (e) {
-      if (current.current === path) setError(errorText(e));
+      if (mine === latest.current && current.current === path) setError(errorText(e));
     } finally {
-      if (current.current === path) setLoading(false);
+      if (mine === latest.current && current.current === path) setLoading(false);
     }
   }, [path]);
 

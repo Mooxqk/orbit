@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, post, refreshAll, toast, errorText, QueuedError } from "./api";
+import { api, flushOutbox, post, refreshAll, toast, errorText, QueuedError } from "./api";
 import { readOutbox } from "./outbox";
 import type { Subject, TimeEntry } from "./types";
 import { NO_SUBJECT_COLOR, dur } from "./format";
@@ -123,6 +123,8 @@ export function StoreProvider({ name, children }: { name: string; children: Reac
         }
       },
       stopTimer: async () => {
+        // Wurde der Timer offline gestartet, muss der Start zuerst beim Server ankommen, sonst läuft er dort danach unbemerkt weiter
+        if (readOutbox().length) await flushOutbox().catch(() => undefined);
         try {
           const r = await post<{ stopped: TimeEntry | null; discarded?: boolean; finishedTopics?: string[]; settled?: BlockDoneRequest & { status: "done" | "partial" } }>("/time/stop");
           setRunning(null);

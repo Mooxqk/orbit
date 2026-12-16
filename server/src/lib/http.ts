@@ -1,5 +1,16 @@
 import { z } from "zod";
 
+/**
+ * Adresse des Aufrufers für die Login-Bremse. Orbit läuft hinter Caddy (ohne Cloudflare), und Caddy setzt X-Forwarded-For
+ * selbst. Ein vom Aufrufer mitgeschickter Kopf wie cf-connecting-ip darf nicht zählen, sonst ließe sich die Bremse
+ * mit einer neuen Adresse pro Versuch umgehen. Bei mehreren Einträgen gilt der letzte, den der nächste Proxy angehängt hat.
+ */
+export function clientIp(headers: { get(name: string): string | null | undefined }): string {
+  const fwd = headers.get("x-forwarded-for");
+  const last = fwd?.split(",").pop()?.trim();
+  return last || "local";
+}
+
 export class HttpError extends Error {
   constructor(
     public status: number,
