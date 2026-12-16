@@ -60,7 +60,7 @@ export async function istFrei(saal, platz, job) {
   return { frei: a.available === true, grund: a.reason ?? "", art: a.unavailability_type ?? "" };
 }
 
-const NICHT_AKTIV = ["canceled", "expired", "rejected", "declined"];
+const NICHT_AKTIV = ["canceled", "cancelled", "expired", "rejected", "declined"];
 
 /** Deine kommenden, nicht stornierten Buchungen bei anny */
 export async function eigeneBuchungen(sitzung) {
@@ -113,6 +113,12 @@ export async function bucheZeitraum(sitzung, job, plaetze, config, saal) {
         body: { start_date: annyZeit(job.start), end_date: annyZeit(job.end), resource_id: platz.id, service_id: saal.dienstId },
       });
       const b = antwort?.data ?? antwort ?? {};
+      if (!b.id && !b.number && !b.booking_number) {
+        // Antwort ohne Buchungskennung: bei anny nachsehen, statt blind als gebucht zu melden
+        const da = (await eigeneBuchungen(sitzung).catch(() => [])).find((x) => deckt(x, job));
+        if (da) return { platz: da.platz || platz.code, nummer: da.nummer, id: da.id, nachgeprueft: true };
+        throw new Error(`Unklar, ob ${platz.code} am ${job.date} gebucht wurde (Antwort ohne Buchungsnummer). Es wird nicht weiter versucht, bitte bei anny nachsehen.`);
+      }
       if (wunschCodes.length && !wunschCodes.includes(platz.code)) console.log(`  Kein Wunschplatz frei, genommen wird ${platz.code}.`);
       return { platz: platz.code, nummer: b.number ?? b.booking_number ?? null, id: b.id ?? null, roh: antwort };
     } catch (e) {
