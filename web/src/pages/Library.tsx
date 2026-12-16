@@ -102,10 +102,11 @@ export function Library() {
       <PageHead title="Bib-Platz" sub="Lernplätze in der KIT-Bibliothek über anny" />
       <div className="grid grid-2" style={{ alignItems: "start" }}>
         <div className="grid">
+          {data.prefs.enabled && <BookingCard key={JSON.stringify([data.prefs.slots, data.prefs.autoBook, data.prefs.seats])} initial={data.prefs} onSaved={() => void reload()} />}
           {data.prefs.enabled ? (
             data.days.length === 0 ? (
               <div className="card">
-                <Empty>{data.prefs.slots.length ? "In den nächsten Tagen liegt keine deiner festen Bib-Zeiten an." : "In den nächsten Tagen liegen keine Lernblöcke an deinen Bib-Tagen."}</Empty>
+                <Empty>{data.prefs.slots.length ? "In den nächsten Tagen liegt keine deiner festen Bib-Zeiten an." : "Trage oben ein, wann du in der Bib sein willst, zum Beispiel Montag 9:45–14:00. Ohne feste Zeiten richtet sich Orbit nach deinen Lernblöcken."}</Empty>
               </div>
             ) : (
               data.days.map((d) => (
@@ -143,6 +144,45 @@ export function Library() {
         <LibrarySettings key={JSON.stringify(data.prefs)} initial={data.prefs} onSaved={() => void reload()} />
       </div>
     </>
+  );
+}
+
+/** Das Wichtigste gleich oben: feste Zeiten, Automatik und Wunschplätze, alles wird sofort gespeichert */
+function BookingCard({ initial, onSaved }: { initial: LibraryPrefs; onSaved: () => void }) {
+  const [p, setP] = useState(initial);
+  const [seatsText, setSeatsText] = useState(initial.seats.join("\n"));
+  const save = (next: LibraryPrefs, msg = "Gespeichert") => {
+    setP(next);
+    void act(() => put("/library/prefs", next), msg).then(onSaved);
+  };
+  const seats = seatsText.split("\n").map((x) => x.trim()).filter(Boolean);
+  const seatsChanged = seats.join("\n") !== p.seats.join("\n");
+  return (
+    <div className="card">
+      <div className="card-title">Wann brauchst du einen Platz?</div>
+      <SlotEditor slots={p.slots} onChange={(slots) => save({ ...p, slots })} />
+      <div className="hstack between mt" style={{ flexWrap: "nowrap" }}>
+        <span>
+          Automatisch buchen
+          <span className="small muted" style={{ display: "block" }}>
+            {p.slots.length ? "Das Skript auf dem Server bucht diese Zeiten, sobald anny sie freigibt." : "Trage oben feste Zeiten ein, sonst richtet sich die Buchung nach deinen Lernblöcken."}
+          </span>
+        </span>
+        <Toggle checked={p.autoBook} onChange={(v) => save({ ...p, autoBook: v }, v ? "Automatisch buchen ist an" : "Automatisch buchen ist aus")} label="Automatisch buchen" />
+      </div>
+      {p.autoBook && (
+        <label className="field mt">
+          Wunschplätze, der beliebteste zuerst
+          <textarea className="input" rows={4} value={seatsText} placeholder={"A2.186\nA2.141\nA2.162"} onChange={(e) => setSeatsText(e.target.value)} />
+          <span className="small muted">Ein Platz pro Zeile, so wie anny ihn anzeigt (die Raumnummer reicht). Das Skript nimmt den ersten, der frei ist. Ohne Angabe nimmt es den ersten freien Platz.</span>
+          {seatsChanged && (
+            <button type="button" className="btn small primary" style={{ alignSelf: "flex-start" }} onClick={() => save({ ...p, seats })}>
+              Plätze speichern
+            </button>
+          )}
+        </label>
+      )}
+    </div>
   );
 }
 
@@ -196,7 +236,7 @@ function LibrarySettings({ initial, onSaved }: { initial: LibraryPrefs; onSaved:
   const save = (next: LibraryPrefs) => void act(() => put("/library/prefs", next), "Gespeichert").then(onSaved);
   return (
     <div className="card">
-      <div className="card-title">Einstellungen</div>
+      <div className="card-title">Weitere Einstellungen</div>
       <div className="stack" style={{ gap: 14 }}>
         <div className="hstack between" style={{ flexWrap: "nowrap" }}>
           <span>Bib-Platz planen</span>
@@ -210,14 +250,6 @@ function LibrarySettings({ initial, onSaved }: { initial: LibraryPrefs; onSaved:
             label="Bib-Platz planen"
           />
         </div>
-        <SlotEditor
-          slots={p.slots}
-          onChange={(slots) => {
-            const next = { ...p, slots };
-            setP(next);
-            save(next);
-          }}
-        />
         {p.slots.length === 0 && (
         <div>
           <div className="small muted" style={{ marginBottom: 6 }}>
@@ -262,24 +294,6 @@ function LibrarySettings({ initial, onSaved }: { initial: LibraryPrefs; onSaved:
           <input className="input" value={p.url} onChange={(e) => setP({ ...p, url: e.target.value.trim() })} />
           <span className="small muted">Standard ist die KIT-Anmeldung bei anny. Du kannst hier auch direkt deine Lieblingsseite bei anny eintragen.</span>
         </label>
-        <div className="hstack between" style={{ flexWrap: "nowrap" }}>
-          <span>
-            Automatisch buchen
-            <span className="small muted" style={{ display: "block" }}>
-              Ein Skript auf deinem Rechner oder Server bucht die offenen Zeiten für dich (scripts/bib-buchen).
-            </span>
-          </span>
-          <Toggle checked={p.autoBook} onChange={(v) => setP({ ...p, autoBook: v })} label="Automatisch buchen" />
-        </div>
-        {p.autoBook && (
-          <>
-            <label className="field">
-              Wunschplätze, der beliebteste zuerst
-              <textarea className="input" rows={4} value={p.seats.join("\n")} placeholder={"A2.186\nA2.141\nA2.162"} onChange={(e) => setP({ ...p, seats: e.target.value.split("\n").map((s) => s.trim()).filter(Boolean) })} />
-              <span className="small muted">Ein Platz pro Zeile, so wie anny ihn anzeigt (die Raumnummer reicht). Das Skript nimmt den ersten, der frei ist. Ohne Angabe nimmt es den ersten freien Platz. Jede Buchung meldet es an Orbit zurück, dann gilt der Zeitraum als gebucht.</span>
-            </label>
-          </>
-        )}
         <button className="btn primary block" onClick={() => save(p)}>
           Speichern
         </button>

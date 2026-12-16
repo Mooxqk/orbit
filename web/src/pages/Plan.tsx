@@ -9,7 +9,8 @@ import { BlockList } from "../components/BlockList";
 import { BarRows, Legend, StackedColumns, TableView } from "../components/Charts";
 import { Empty, PageHead, Seg, Spinner } from "../components/ui";
 import { WeekGrid } from "../components/WeekGrid";
-import { IconRefresh, IconSliders, IconX } from "../components/Icons";
+import { IconPlus, IconRefresh, IconSliders, IconX } from "../components/Icons";
+import { BlockSheet } from "../components/BlockSheet";
 import { DayOffSheet, dayName, setDayOff, setDaysOff } from "../components/DayOff";
 import { RescueCard } from "../components/Rescue";
 
@@ -27,6 +28,7 @@ export function Plan({ embedded = false }: { embedded?: boolean }) {
   const { data: blocks } = useApi<StudyBlock[]>(`/plan/blocks?from=${from}&to=${to}`);
   const [preview, setPreview] = useState<PlanResult | null>(null);
   const [busy, setBusy] = useState<"preview" | "apply" | "sync" | null>(null);
+  const [newBlock, setNewBlock] = useState(false);
   const [dayOff, setDayOffAsk] = useState<{ day: string; blocks: number } | null>(null);
   const [view, setView] = useState<"woche" | "liste">(() => (localStorage.getItem("orbit.planView") === "liste" ? "liste" : "woche"));
 
@@ -96,6 +98,9 @@ export function Plan({ embedded = false }: { embedded?: boolean }) {
                 localStorage.setItem("orbit.planView", v);
               }}
             />
+            <button className="btn small" onClick={() => setNewBlock(true)}>
+              <IconPlus /> Lernblock
+            </button>
             <button
               className="btn ghost small"
               disabled={busy !== null}
@@ -121,6 +126,7 @@ export function Plan({ embedded = false }: { embedded?: boolean }) {
           ) : (
             <Spinner />
           )}
+          <BlockSheet open={newBlock} onClose={() => setNewBlock(false)} />
           <DayOffSheet date={dayOff?.day ?? null} blocks={dayOff?.blocks ?? 0} onClose={() => setDayOffAsk(null)} />
         </div>
         <div className="grid plan-side">
