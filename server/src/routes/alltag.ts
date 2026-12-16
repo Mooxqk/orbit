@@ -10,7 +10,7 @@ import * as google from "../services/google.js";
 import { eventsFor } from "../services/briefing.js";
 import { addCountdown, deleteCountdown, listCountdowns } from "../services/countdowns.js";
 import { addHabit, deleteHabit, listHabits, setHabitDone, updateHabit } from "../services/habits.js";
-import { bookingJobs, getLibraryPrefs, seatDays, setBooked, setLibraryPrefs } from "../services/library.js";
+import { bookingJobs, getLibraryPrefs, seatDays, setBooked, setLibraryPrefs, slotsProblem } from "../services/library.js";
 import { sendPush } from "../services/push.js";
 import { body } from "../lib/http.js";
 import { ymdSchema } from "./shared.js";
@@ -47,8 +47,14 @@ export function alltagRoutes(db: Db) {
         mergeGapMin: z.number().int().min(0).max(240).optional(),
         autoBook: z.boolean().optional(),
         seats: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+        slots: z
+          .array(z.object({ day: z.number().int().min(0).max(6), from: z.string().regex(/^\d{2}:\d{2}$/), to: z.string().regex(/^\d{2}:\d{2}$/) }))
+          .max(14)
+          .optional(),
       }),
     );
+    const problem = patch.slots ? slotsProblem(patch.slots) : null;
+    if (problem) return c.json({ error: problem }, 400);
     return c.json(setLibraryPrefs(db, patch));
   });
   api.post("/library/booked", async (c) => {

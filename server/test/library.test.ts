@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Db } from "../src/db.js";
 import { listSubjects, seedIfEmpty } from "../src/services/subjects.js";
-import { bookingJobs, bookingReminderText, DEFAULT_LIBRARY_PREFS, checkinsDue, isSeatBooking, rangeLabel, seatDays, seatRanges, setBooked, setLibraryPrefs } from "../src/services/library.js";
+import { bookingJobs, getLibraryPrefs, bookingReminderText, DEFAULT_LIBRARY_PREFS, checkinsDue, isSeatBooking, rangeLabel, seatDays, seatRanges, setBooked, setLibraryPrefs, slotsProblem } from "../src/services/library.js";
 import { buildBriefing } from "../src/services/briefing.js";
 
 const at = (d: string, h: number, m = 0) => new Date(`${d}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00+01:00`);
@@ -136,5 +136,56 @@ describe("Bib-Platz: Aufträge für das Buchungsskript", () => {
   it("überspringt Zeiten, die schon begonnen haben", () => {
     const r = bookingJobs(on, days, at("2027-01-12", 15));
     expect(r.jobs.map((j) => j.date)).toEqual(["2027-01-13", "2027-01-14"]);
+  });
+});
+
+describe("Bib-Platz: feste Wochenzeiten", () => {
+  const now = at("2027-01-11", 0, 5); // Montag
+  function setup() {
+    const db = new Db(":memory:");
+    seedIfEmpty(db);
+    // Lernblöcke sollen keine Rolle spielen
+    const os = listSubjects(db).find((s) => s.code === "OS")!;
+    db.run(
+      "INSERT INTO study_blocks(subject_id, kind, title, start_at, end_at, status, created_at) VALUES(?, 'learn', 'OS', ?, ?, 'planned', ?)",
+      os.id,
+      at("2027-01-12", 15).toISOString(),
+      at("2027-01-12", 16, 30).toISOString(),
+      now.toISOString(),
+    );
+    setLibraryPrefs(db, { enabled: true, daysAhead: 4, slots: [{ day: 1, from: "09:45", to: "14:00" }, { day: 3, from: "10:00", to: "12:00" }] });
+    return db;
+  }
+
+  it("zeigt nur die festen Zeiten und ignoriert Lernblöcke", () => {
+    const db = setup();
+    const days = seatDays(db, now, [], 7);
+    expect(days.map((d) => [d.date, d.bookable, d.ranges.map((r) => [r.start, r.end, r.blocks, r.status])])).toEqual([
+      ["2027-01-11", true, [[at("2027-01-11", 9, 45).toISOString(), at("2027-01-11", 14).toISOString(), 0, "open"]]],
+      ["2027-01-13", true, [[at("2027-01-13", 10).toISOString(), at("2027-01-13", 12).toISOString(), 0, "open"]]],
+    ]);
+  });
+  it("lässt Vergangenes weg und erkennt Buchungen", () => {
+    const db = setup();
+    expect(seatDays(db, at("2027-01-11", 15), [], 7).map((d) => d.date)).toEqual(["2027-01-13"]);
+    setBooked(db, at("2027-01-13", 10), at("2027-01-13", 12), true, now);
+    expect(seatDays(db, now, [], 7)[1].ranges[0].status).toBe("booked");
+  });
+  it("gibt dem Buchungsskript genau diese Zeiten", () => {
+    const db = setup();
+    setLibraryPrefs(db, { autoBook: true, seats: ["A2.186"] });
+    const r = bookingJobs(getLibraryPrefs(db), seatDays(db, now, [], 7), now);
+    expect(r.jobs.map((j) => [j.date, j.start, j.end])).toEqual([
+      ["2027-01-11", at("2027-01-11", 9, 45).toISOString(), at("2027-01-11", 14).toISOString()],
+      ["2027-01-13", at("2027-01-13", 10).toISOString(), at("2027-01-13", 12).toISOString()],
+    ]);
+  });
+  it("prüft die Zeiten", () => {
+    expect(slotsProblem([{ day: 1, from: "09:45", to: "14:00" }])).toBeNull();
+    expect(slotsProblem([{ day: 1, from: "14:00", to: "09:45" }])).toMatch(/Ende muss nach dem Beginn/);
+    expect(slotsProblem([{ day: 1, from: "08:00", to: "14:00" }])).toMatch(/höchstens 5 Stunden/);
+    expect(slotsProblem([{ day: 1, from: "25:00", to: "26:00" }])).toMatch(/Ungültige Uhrzeit/);
+    expect(slotsProblem([{ day: 1, from: "09:00", to: "12:00" }, { day: 1, from: "11:00", to: "13:00" }])).toMatch(/überschneiden sich/);
+    expect(slotsProblem([{ day: 1, from: "09:00", to: "12:00" }, { day: 2, from: "11:00", to: "13:00" }])).toBeNull();
   });
 });
