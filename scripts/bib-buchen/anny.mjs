@@ -1,108 +1,143 @@
-// Der anny-spezifische Teil: wie auf der Buchungsseite ein Platz für einen Zeitraum gebucht wird.
-// Alles andere (Aufträge holen, Rückmeldung an Orbit, Sperre) steht in bib-buchen.mjs.
+// Der anny-spezifische Teil: wie für einen Zeitraum ein Platz gebucht wird, über die dokumentierte Kunden-Schnittstelle
+// (https://docs.anny.co/developers/api-reference/customer). Kein Browser. Alles andere (Aufträge holen, Rückmeldung an Orbit,
+// Sperre) steht in bib-buchen.mjs, die Anmeldung in anny-api.mjs.
 //
-// Ablauf der Seite (Stand Dezember 2026, einmal von Hand durchgegangen):
-//  1. Die Buchungsseite nimmt Start und Ende als Adressparameter (?start=…&end=…, UTC) und ist dann schon auf den Zeitraum eingestellt.
-//  2. Die Schaltfläche „Desks“ öffnet eine Liste mit allen freien Plätzen (role=option, Text „A2.186 (Empore)“, id „list-item-<Nummer>“).
-//  3. „Book now“ im Buchungsfeld bucht SOFORT, es gibt keine zweite Bestätigung. Erfolg: „Thank you for your booking“ und die Nummer „#BB…“.
+// Ablauf:
+//  1. Saal, Plätze und Dienst werden öffentlich geladen (GET /resources/{slug}, …/children, …/services).
+//  2. Pro Platz in der Reihenfolge deiner Wünsche: Verfügbarkeit prüfen (GET /intervals/availability), den ersten freien buchen
+//     (POST /bookings/instant). Immer nacheinander, mit kurzer Pause, nie parallel.
+//  3. Eine Buchung gilt nur als gelungen, wenn anny sie in der Antwort bestätigt hat.
 
+import { api, pause, AnnyFehler, SitzungAbgelaufen } from "./anny-api.mjs";
+
+export { SitzungAbgelaufen };
+/** Das Skript ist nicht (richtig) eingerichtet; weitere Zeiträume zu versuchen hat keinen Sinn */
 export class NichtEingerichtet extends Error {}
-export class SitzungAbgelaufen extends NichtEingerichtet {}
+/** anny hat den Zeitraum noch nicht freigeschaltet: kein Fehler, später erneut versuchen */
+export class NochNichtOffen extends Error {}
 
-const WARTE = 20_000;
-
-/** Adresse der Buchungsseite für einen Zeitraum (ohne alte Parameter) */
-export function buchungsAdresse(basis, job) {
-  const u = new URL(basis);
-  u.search = "";
-  u.searchParams.set("start", new Date(job.start).toISOString().replace(".000Z", "+00:00"));
-  u.searchParams.set("end", new Date(job.end).toISOString().replace(".000Z", "+00:00"));
-  return u.toString();
-}
+const PAUSE_MS = 250;
 
 /** „A2.186 (Empore)“ → „A2.186“ */
-export const platzCode = (text) => text.trim().split(/\s+/)[0].toUpperCase();
+export const platzCode = (text) => String(text).trim().split(/\s+/)[0].toUpperCase();
 
-/** Reihenfolge der Wunschplätze: welcher der freien Plätze wird genommen? Gibt den Eintrag aus `frei` zurück oder null. */
-export function waehlePlatz(frei, wunsch, nurWunsch = false) {
+/** Reihenfolge der Plätze, die probiert werden: erst die Wunschplätze (in deiner Reihenfolge), dann der Rest, außer `nurWunsch`. */
+export function reihenfolge(plaetze, wunsch, nurWunsch = false) {
+  const geordnet = [];
   for (const w of wunsch) {
-    const treffer = frei.find((f) => f.code === w.trim().toUpperCase());
-    if (treffer) return treffer;
+    const treffer = plaetze.find((p) => p.code === w.trim().toUpperCase());
+    if (treffer && !geordnet.includes(treffer)) geordnet.push(treffer);
   }
-  if (nurWunsch && wunsch.length) return null;
-  return frei[0] ?? null;
+  if (nurWunsch && wunsch.length) return geordnet;
+  return [...geordnet, ...plaetze.filter((p) => !geordnet.includes(p))];
 }
+
+/** Zeit im Format, das anny annimmt: ohne Millisekunden, mit +00:00 (mit „.000Z“ antwortet anny mit einem Serverfehler) */
+export const annyZeit = (wert) => new Date(wert).toISOString().replace(/\.\d{3}Z$/, "+00:00");
 
 const hm = (iso) => new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" });
+const liste = (j) => (Array.isArray(j) ? j : (j?.data ?? []));
 
-/**
- * Bucht den Zeitraum job.start bis job.end, bevorzugt den ersten freien Platz aus `plaetze`
- * (Reihenfolge = Beliebtheit), ohne Wunschplätze den ersten freien. Gibt { platz, nummer } zurück oder wirft einen Fehler mit deutscher Meldung.
- * Eine Buchung gilt nur als gelungen, wenn anny sie bestätigt hat.
- */
-export async function bucheZeitraum(seite, job, plaetze, config) {
-  if (!config.annyUrl) throw new NichtEingerichtet("In der Konfiguration fehlt annyUrl (Link zur Buchungsseite des Lesesaals).");
-  await seite.goto(buchungsAdresse(config.annyUrl, job), { waitUntil: "domcontentloaded", timeout: WARTE });
-
-  const feld = seite.getByRole("region", { name: "Booking panel" });
-  const platzKnopf = feld.getByRole("button", { name: /Desks/ });
-  try {
-    await platzKnopf.waitFor({ timeout: WARTE });
-  } catch {
-    // Kein Buchungsfeld: entweder nicht angemeldet oder die Seite hat sich geändert
-    if (/auth\.anny\.eu|login|start-session|kit\.edu|shibboleth/i.test(seite.url()) || (await seite.getByRole("button", { name: /log ?in|anmelden|sign in/i }).count()) > 0) {
-      throw new SitzungAbgelaufen("Die Anmeldung bei anny ist abgelaufen. Auf dem Rechner `node bib-buchen.mjs --anmelden` ausführen und die Sitzungsdatei neu auf den Server legen.");
-    }
-    throw new Error(`Das Buchungsfeld ist nicht erschienen (${seite.url()}). Hat anny die Seite geändert, oder ist der Tag noch nicht buchbar?`);
-  }
-
-  // Der Zeitraum muss so eingestellt bleiben, wie er angefragt wurde (sonst hat anny ihn verworfen)
-  const aktuell = new URL(seite.url());
-  const nimm = (s) => new Date(s).getTime();
-  if (!aktuell.searchParams.get("start") || nimm(aktuell.searchParams.get("start")) !== nimm(job.start) || nimm(aktuell.searchParams.get("end")) !== nimm(job.end)) {
-    throw new Error(`anny hat den Zeitraum ${hm(job.start)}–${hm(job.end)} nicht übernommen (noch nicht buchbar oder außerhalb der Öffnungszeiten).`);
-  }
-
-  // Liste der freien Plätze lesen
-  await platzKnopf.click();
-  const optionen = seite.getByRole("dialog").getByRole("option");
-  await optionen.first().waitFor({ timeout: WARTE });
-  const frei = await optionen.evaluateAll((els) => els.map((e) => ({ id: e.id, text: e.innerText.trim() })));
-  const freiePlaetze = frei.map((f) => ({ ...f, code: platzCode(f.text) }));
-  if (!freiePlaetze.length) throw new Error(`Für ${job.date} ${hm(job.start)}–${hm(job.end)} ist kein Platz mehr frei.`);
-
-  const wahl = waehlePlatz(freiePlaetze, plaetze, config.nurWunschplaetze === true);
-  if (!wahl) throw new Error(`Von deinen Wunschplätzen (${plaetze.join(", ")}) ist für ${job.date} ${hm(job.start)}–${hm(job.end)} keiner frei.`);
-  if (plaetze.length && !plaetze.some((p) => p.trim().toUpperCase() === wahl.code)) console.log(`  Kein Wunschplatz frei, genommen wird ${wahl.code}.`);
-
-  await seite.locator(`[id="${wahl.id}"]`).click();
-  // Die Liste schließt sich, der gewählte Platz steht dann am Knopf
-  await seite.keyboard.press("Escape").catch(() => {});
-  await feld.getByRole("button", { name: /Desks/ }).filter({ hasText: wahl.code }).waitFor({ timeout: 5000 }).catch(() => {
-    throw new Error(`Der Platz ${wahl.code} ließ sich nicht auswählen. Es wurde nichts gebucht.`);
-  });
-
-  // Ab hier gibt es kein Zurück: „Book now“ bucht sofort
-  await feld.getByRole("button", { name: "Book now", exact: true }).click();
-  try {
-    await seite.getByText("Thank you for your booking").first().waitFor({ timeout: WARTE });
-  } catch {
-    // Unklar, ob gebucht wurde: in der Buchungsliste nachsehen, bevor ein Fehler gemeldet wird (sonst droht eine Doppelbuchung)
-    if (await istGebucht(seite, job, wahl.code)) return { platz: wahl.code, nummer: null };
-    throw new Error(`Unklar, ob ${wahl.code} am ${job.date} gebucht wurde: anny hat nichts bestätigt und die Buchung steht auch nicht in der Liste. Bitte bei anny nachsehen.`);
-  }
-  const text = await seite.locator("main").innerText();
-  return { platz: wahl.code, nummer: text.match(/#(BB\d+)/)?.[1] ?? null };
+/** Lädt Saal, Plätze und Dienst. `annyUrl` ist die Buchungsseite des Saals (…/book/<name>). */
+export async function ladeSaal(annyUrl) {
+  const slug = new URL(annyUrl).pathname.split("/").filter(Boolean).pop();
+  if (!slug) throw new NichtEingerichtet("In der Konfiguration fehlt annyUrl (Link zur Buchungsseite des Lesesaals).");
+  const saal = await api(null, "GET", `/resources/${slug}`);
+  const dienste = liste(await api(null, "GET", `/resources/${slug}/services`));
+  const dienst = dienste.find((d) => d.meta?.supports_instant_booking) ?? null;
+  if (!dienst) throw new NichtEingerichtet("Für diesen Saal gibt es keinen Dienst, den man sofort buchen kann. Hat anny die Buchung umgestellt?");
+  const kinder = liste(await api(null, "GET", `/resources/${slug}/children`, { query: { "page[size]": "100" } }));
+  const plaetze = kinder.map((k) => ({ id: k.id, name: k.name, code: platzCode(k.name) }));
+  if (!plaetze.length) throw new NichtEingerichtet("anny meldet keine Plätze für diesen Saal.");
+  return { slug, name: saal.name, dienstId: dienst.id, plaetze };
 }
 
-/** Steht in „Meine Buchungen“ schon eine Buchung dieses Platzes zu diesem Zeitraum? */
-async function istGebucht(seite, job, code) {
-  const base = new URL(seite.url());
-  await seite.goto(`${base.origin}/en/bookings`, { waitUntil: "domcontentloaded", timeout: WARTE });
-  await seite.waitForTimeout(4000);
-  const text = await seite.locator("main").innerText();
-  const von = hm(job.start);
-  const bis = hm(job.end);
-  const tag = new Date(job.start).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "Europe/Berlin" }).replace(/,/g, "");
-  return text.split(/\n(?=.*•)/).some((block) => block.includes(code) && block.replace(/,/g, "").includes(tag) && block.includes(`${von} – ${bis}`));
+/** Ist der Platz im Zeitraum frei? Gibt { frei, grund, art } zurück. */
+export async function istFrei(saal, platz, job) {
+  const a = await api(null, "GET", "/intervals/availability", {
+    query: { resource_id: String(platz.id), service_id: String(saal.dienstId), start_date: annyZeit(job.start), end_date: annyZeit(job.end) },
+  });
+  return { frei: a.available === true, grund: a.reason ?? "", art: a.unavailability_type ?? "" };
+}
+
+const NICHT_AKTIV = ["canceled", "expired", "rejected", "declined"];
+
+/** Deine kommenden, nicht stornierten Buchungen bei anny */
+export async function eigeneBuchungen(sitzung) {
+  const alle = [];
+  for (let seite = 1; seite <= 5; seite++) {
+    const l = liste(await api(sitzung, "GET", "/bookings", { query: { "filter[upcoming_only]": "1", include: "resource", "page[size]": "50", "page[number]": String(seite) } }));
+    alle.push(...l);
+    if (l.length < 50) break;
+  }
+  return alle
+    .filter((b) => !NICHT_AKTIV.includes(b.status))
+    .map((b) => ({ id: b.id, nummer: b.number, start: b.start_date, end: b.end_date, platz: platzCode(b.resource?.name ?? "") }));
+}
+export const ueberschneidet = (b, job) => Date.parse(b.start) < Date.parse(job.end) && Date.parse(b.end) > Date.parse(job.start);
+export const deckt = (b, job) => Date.parse(b.start) <= Date.parse(job.start) && Date.parse(b.end) >= Date.parse(job.end);
+
+/** Hinweise in der Ablehnung von anny, dass kein anderer Platz hilft (Limit, Regel) */
+const REGEL_HINWEIS = /booking_rule|rule_type|max_bookings|limit|maximum|quota/i;
+
+/**
+ * Bucht den Zeitraum job.start bis job.end. Gibt zurück:
+ *  - { platz, nummer, id }                 neu gebucht
+ *  - { bereits: true, platz, nummer, id }  der Zeitraum war schon von dir gebucht (nichts getan)
+ *  - { uebersprungen: true, grund }        überschneidet sich mit einer anderen Buchung von dir (nichts getan)
+ * oder wirft einen Fehler mit deutscher Meldung. NochNichtOffen heißt: anny hat den Zeitraum noch nicht freigeschaltet.
+ * Bei unklarem Ausgang (Zeitüberschreitung, Serverfehler) wird erst bei anny nachgesehen und nie blind ein zweiter Platz gebucht.
+ */
+export async function bucheZeitraum(sitzung, job, plaetze, config, saal) {
+  const vorher = (await eigeneBuchungen(sitzung)).filter((b) => ueberschneidet(b, job));
+  const voll = vorher.find((b) => deckt(b, job));
+  if (voll) return { bereits: true, platz: voll.platz, nummer: voll.nummer, id: voll.id };
+  if (vorher.length) return { uebersprungen: true, grund: `überschneidet sich mit deiner Buchung ${vorher[0].nummer ?? ""} (${hm(vorher[0].start)}–${hm(vorher[0].end)})` };
+
+  const kandidaten = reihenfolge(saal.plaetze, plaetze, config.nurWunschplaetze === true);
+  if (!kandidaten.length) throw new Error(`Von deinen Wunschplätzen (${plaetze.join(", ")}) gibt es keinen im Saal.`);
+  const wunschCodes = plaetze.map((p) => p.trim().toUpperCase());
+  const gruende = new Set();
+  let letzte = "";
+  let gleich = 0;
+  for (const platz of kandidaten) {
+    const f = await istFrei(saal, platz, job);
+    await pause(PAUSE_MS);
+    if (!f.frei) {
+      if (/advance/i.test(f.art) || /advance booking period/i.test(f.grund)) throw new NochNichtOffen(`anny hat ${job.date} ${hm(job.start)}–${hm(job.end)} noch nicht freigeschaltet (${f.grund}).`);
+      if (!/booked_out/i.test(f.art)) gruende.add(f.grund || f.art);
+      continue;
+    }
+    try {
+      const antwort = await api(sitzung, "POST", "/bookings/instant", {
+        body: { start_date: annyZeit(job.start), end_date: annyZeit(job.end), resource_id: platz.id, service_id: saal.dienstId },
+      });
+      const b = antwort?.data ?? antwort ?? {};
+      if (wunschCodes.length && !wunschCodes.includes(platz.code)) console.log(`  Kein Wunschplatz frei, genommen wird ${platz.code}.`);
+      return { platz: platz.code, nummer: b.number ?? b.booking_number ?? null, id: b.id ?? null, roh: antwort };
+    } catch (e) {
+      if (e instanceof SitzungAbgelaufen) throw e;
+      if (e instanceof AnnyFehler && [400, 409, 422].includes(e.status)) {
+        // anny hat klar abgelehnt: zwischendurch vergeben (nächster Platz) oder eine Regel greift (dann hilft kein anderer Platz)
+        if (REGEL_HINWEIS.test(JSON.stringify(e.body ?? ""))) throw new Error(`anny lehnt die Buchung ab: ${e.message}`);
+        gleich = e.message === letzte ? gleich + 1 : 1;
+        letzte = e.message;
+        if (gleich >= 2) throw new Error(`anny lehnt die Buchung wiederholt ab: ${e.message}`);
+        gruende.add(e.message);
+        await pause(PAUSE_MS);
+        continue;
+      }
+      // Unklar, ob gebucht wurde (Zeitüberschreitung, Netz, Serverfehler): bei anny nachsehen, nie blind weitermachen
+      const jetzt = (await eigeneBuchungen(sitzung).catch(() => [])).find((b) => deckt(b, job));
+      if (jetzt) return { platz: jetzt.platz || platz.code, nummer: jetzt.nummer, id: jetzt.id, nachgeprueft: true };
+      throw new Error(`Unklar, ob ${platz.code} am ${job.date} gebucht wurde (${e.message}). Es wird nicht weiter versucht, bitte bei anny nachsehen.`);
+    }
+  }
+  const zusatz = gruende.size ? ` (${[...gruende].join("; ")})` : "";
+  throw new Error(`Für ${job.date} ${hm(job.start)}–${hm(job.end)} ist kein Platz mehr frei${zusatz}.`);
+}
+
+/** Storniert eine Buchung (nur für den Testlauf und zum Aufräumen) */
+export async function storniere(sitzung, bookingId) {
+  await api(sitzung, "GET", `/bookings/${bookingId}/cancel`);
 }
