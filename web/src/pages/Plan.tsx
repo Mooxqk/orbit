@@ -19,7 +19,8 @@ interface Status {
   lastSync: { at: string } | null;
 }
 
-export function Plan() {
+/** Wochenplan und Planung. `embedded`: als Reiter „Woche“ in Lernen, ohne eigenen Seitenkopf. */
+export function Plan({ embedded = false }: { embedded?: boolean }) {
   const { data: status } = useApi<Status>("/plan/status");
   const from = ymd(startOfDay(new Date()));
   const to = ymd(addDays(new Date(), 13));
@@ -68,13 +69,17 @@ export function Plan() {
   const report = preview ? { exams: preview.exams, unplaced: preview.unplaced, calendarError: preview.calendarError } : status?.report;
   const showRescue = Boolean(!preview && status?.lastApplied && status.report?.exams.some((e) => e.status === "rueckstand"));
 
+  const stand = status?.lastApplied ? `Zuletzt verteilt: ${shortDate(status.lastApplied.at)} ${new Date(status.lastApplied.at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}` : "Noch kein Plan erstellt";
+
   return (
     <>
-      <PageHead title="Lernplan" sub={status?.lastApplied ? `Zuletzt verteilt: ${shortDate(status.lastApplied.at)} ${new Date(status.lastApplied.at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}` : "Noch kein Plan erstellt"} backTo="/lernen">
-        <Link to="/mehr/lernregeln" className="icon-btn" aria-label="Lernregeln">
-          <IconSliders />
-        </Link>
-      </PageHead>
+      {!embedded && (
+        <PageHead title="Lernplan" sub={stand} backTo="/lernen">
+          <Link to="/mehr/lernregeln" className="icon-btn" aria-label="Lernregeln">
+            <IconSliders />
+          </Link>
+        </PageHead>
+      )}
 
       {/* Am Handy zuerst die Woche (das braucht man am häufigsten), am Desktop steht der Stand links daneben */}
       <div className={`grid grid-2 plan-layout${status?.lastApplied ? "" : " plan-empty"}`} style={{ alignItems: "start" }}>
@@ -83,8 +88,8 @@ export function Plan() {
             <Seg
               value={view}
               options={[
-                { value: "woche", label: "Woche" },
-                { value: "liste", label: "14 Tage" },
+                { value: "woche", label: "Kalender" },
+                { value: "liste", label: "Liste" },
               ]}
               onChange={(v) => {
                 setView(v);
@@ -103,6 +108,11 @@ export function Plan() {
             >
               <IconRefresh /> Kalender abgleichen
             </button>
+            {embedded && (
+              <Link to="/mehr/lernregeln" className="icon-btn" aria-label="Lernregeln">
+                <IconSliders />
+              </Link>
+            )}
           </div>
           {view === "woche" ? (
             <WeekGrid />
@@ -116,6 +126,7 @@ export function Plan() {
         <div className="grid plan-side">
           <div className="card">
             <div className="card-title">{preview ? "Vorschau" : "Stand pro Klausur"}</div>
+            {embedded && !preview && <div className="tiny muted" style={{ marginTop: -6, marginBottom: 8 }}>{stand}</div>}
             {!report ? (
               <Empty>Erstelle eine Vorschau. Orbit verteilt deine offenen Themen auf freie Zeiten vor den Klausuren und lässt Termine aus Google Calendar frei.</Empty>
             ) : (

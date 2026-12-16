@@ -45,7 +45,7 @@ export interface NavGroup {
 /** Die Tabs am Handy, dazu Mensa am Desktop */
 export const TABS: NavItem[] = [
   { to: "/", label: "Heute", icon: IconToday },
-  { to: "/lernen", label: "Lernen", icon: IconLearn },
+  { to: "/lernen", label: "Lernen", sub: "Wochenplan, Fächer und Klausuren", icon: IconLearn },
   { to: "/zeit", label: "Zeit", icon: IconTime },
   { to: "/aufgaben", label: "Aufgaben", icon: IconTasks },
   { to: "/freunde", label: "Freunde", sub: "Status, Treffen und Gruppen", icon: IconUsers },
@@ -57,7 +57,6 @@ export const GROUPS: NavGroup[] = [
   {
     title: "Studium",
     items: [
-      { to: "/lernen/plan", label: "Lernplan", sub: "Woche, 14 Tage, Neu planen", icon: IconCalendar },
       { to: "/karten", label: "Karteikarten", short: "Karten", sub: "Wiederholen und verwalten", icon: IconCards },
       { to: "/blaetter", label: "Übungsblätter", short: "Blätter", sub: "Punkte, Schein und Abgaben im Kalender", icon: IconSheet },
       { to: "/bib", label: "Bib-Platz", sub: "Lernplätze bei anny planen und buchen", icon: IconSeat },

@@ -17,7 +17,6 @@ import { LongTimerSheetHost } from "./components/LongTimerSheet";
 // Seiten werden erst beim Öffnen geladen (die App startet schneller); offline liegen sie im Cache.
 const Learn = lazy(() => import("./pages/Learn").then((m) => ({ default: m.Learn })));
 const SubjectDetail = lazy(() => import("./pages/SubjectDetail").then((m) => ({ default: m.SubjectDetail })));
-const Plan = lazy(() => import("./pages/Plan").then((m) => ({ default: m.Plan })));
 const Time = lazy(() => import("./pages/Time").then((m) => ({ default: m.Time })));
 const Mensa = lazy(() => import("./pages/Mensa").then((m) => ({ default: m.Mensa })));
 const More = lazy(() => import("./pages/More").then((m) => ({ default: m.More })));
@@ -58,7 +57,7 @@ interface AuthState {
 const routes: [RegExp, (m: RegExpMatchArray) => ReactNode][] = [
   [/^\/$/, () => <Today />],
   [/^\/lernen$/, () => <Learn />],
-  [/^\/lernen\/plan$/, () => <Plan />],
+  [/^\/lernen\/plan$/, () => <Learn tab="woche" />],
   [/^\/lernen\/fach\/(\d+)$/, (m) => <SubjectDetail id={Number(m[1])} />],
   [/^\/zeit$/, () => <Time />],
   [/^\/aufgaben$/, () => <Tasks />],

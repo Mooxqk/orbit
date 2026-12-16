@@ -488,8 +488,8 @@ a.bar-row { border-radius: 8px; }
 .block-legend span { display: inline-flex; align-items: center; gap: 4px; }
 .block-legend svg { width: 13px; height: 13px; }
 @media (min-width: 820px) {
-  .plan-layout > .plan-side { order: -1; }
-  .plan-layout.grid-2 { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.3fr); }
+  /* Der Kalender ist die Hauptsache und steht links und breit, der Stand pro Klausur daneben */
+  .plan-layout.grid-2 { grid-template-columns: minmax(0, 1.7fr) minmax(0, 0.9fr); }
 }
 @media (max-width: 819px) { .plan-layout > .plan-main { margin-bottom: 6px; } }
 .plan-layout.plan-empty > .plan-side { order: -1; }
