@@ -17,6 +17,6 @@ graphify-out/
 
 # Bib-Buchungsskript: Konfiguration, Browserprofil mit der KIT-Sitzung, Sperre
 scripts/bib-buchen/config.json
-scripts/bib-buchen/sitzung.json
+scripts/bib-buchen/sitzung.json*
 scripts/bib-buchen/.lauf.lock
 scripts/bib-buchen/node_modules/

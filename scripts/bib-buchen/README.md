@@ -1,76 +1,84 @@
 # Bib-Platz automatisch buchen
 
-Das Skript holt von Orbit, welche Bib-Zeiten noch offen sind, bucht sie bei anny und meldet jede Buchung an Orbit zurück. Orbit markiert den Tag dann als gebucht und lässt die Lernblöcke darin beim Neuplanen liegen. Es läuft nachts auf dem Server, auch wenn dein Rechner aus ist.
-
-**Stand:** Der anny-Ablauf ist nach einem Durchlauf von Hand eingebaut (Zeitraum über die Adresse, Platzliste, „Book now“, Bestätigung). Die Auswahl der Plätze ist getestet (`npm test` in diesem Ordner). Der erste echte nächtliche Lauf ist noch offen, siehe „Erster Lauf“.
+Das Skript holt von Orbit, welche Bib-Zeiten noch offen sind, bucht sie bei anny und meldet jede Buchung an Orbit zurück. Orbit markiert den Tag dann als gebucht und lässt die Lernblöcke darin beim Neuplanen liegen. Es läuft auf dem Server, auch wenn dein Rechner aus ist.
 
 ## So funktioniert es
 
-1. Orbit kennt deine Lernplanung und sagt über `GET /api/library/jobs`, welche Zeiträume der schon buchbaren Tage noch offen sind.
-2. Das Skript öffnet pro Zeitraum die anny-Buchungsseite (Start und Ende stehen in der Adresse), liest die freien Plätze und nimmt den ersten aus deiner Wunschliste. Ist keiner frei, nimmt es den ersten freien Platz (mit `"nurWunschplaetze": true` bucht es dann gar nichts).
-3. „Book now“ bucht bei anny sofort. Erst wenn anny „Thank you for your booking“ zeigt, meldet das Skript die Buchung an Orbit (`POST /api/library/booked`). Zeigt anny nichts, sieht es in „Meine Buchungen“ nach, bevor es einen Fehler meldet, damit nichts doppelt gebucht wird.
-4. Klappt etwas nicht (Anmeldung abgelaufen, Platz weg, Seite geändert), schickt Orbit dir eine Mitteilung „Bib-Platz nicht gebucht“ aufs Handy.
+- **Kein Browser, kein Passwort.** Das Skript spricht die dokumentierte Kunden-Schnittstelle von anny an (`b.anny.eu`, [docs.anny.co](https://docs.anny.co/developers/api-reference/customer)). Ein Browser-Roboter wird von anny gesperrt („403 – blocked“). Das Skript braucht ihn nicht und versucht auch nicht, die Sperre zu umgehen.
+- **Anmeldung einmal von Hand.** `node bib-buchen.mjs --anmelden` öffnet einen Browser, du meldest dich mit deinem KIT-Konto an (auch Zwei-Faktor), und die Sitzung landet in `sitzung.json`. Darin stehen Zugangs- und Erneuerungsschlüssel von anny, **nicht** dein KIT-Passwort. Der Zugangsschlüssel gilt nur eine Stunde. Das Skript erneuert ihn selbst und verlängert den Erneuerungsschlüssel dabei um 7 Tage. Solange es mindestens einmal pro Woche läuft, bleibt die Sitzung gültig. Die Datei ist wie ein Passwort zu behandeln (steht in der `.gitignore`).
+- **Ablauf pro Zeitraum:** Orbit liefert über `GET /api/library/jobs` die offenen Zeiträume und deine Wunschplätze. Das Skript fragt für jeden Platz in deiner Reihenfolge ab, ob er frei ist, und bucht den ersten freien per Sofortbuchung (`POST /bookings/instant`). Das geschieht immer nacheinander, mit kurzer Pause. Ist kein Wunschplatz frei, nimmt es den ersten freien Platz (mit `"nurWunschplaetze": true` bucht es dann nichts). Erst wenn anny die Buchung bestätigt hat, meldet das Skript sie an Orbit (`POST /api/library/booked`).
+- **Probleme** (Anmeldung abgelaufen, Regel von anny, kein Platz mehr frei) kommen als Push „Bib-Platz nicht gebucht“ aufs Handy.
 
-Das Skript kennt dein Passwort nie. Es nutzt eine Sitzungsdatei (`sitzung.json`), die du einmal selbst per Anmeldung erzeugst. Sie steht in der `.gitignore`, behandle sie wie ein Passwort.
+## Wann öffnen die Plätze?
+
+Beim Lesesaal Naturwissenschaften steht bei anny `advance_booking_period = 3` Tage und `advance_start_time = 20:00`. Die Plätze öffnen also **abends um 20 Uhr**, nicht um Mitternacht (Stand 16.12.2026 nachmittags: bis zum 19.12. frei, den 20.12. sperrt anny noch). Ab 20 Uhr ist wahrscheinlich der Tag in 4 Tagen dran. Das zeigt dir
+
+```sh
+node bib-buchen.mjs --pruefen
+```
+
+mit den Zeilen „in 4 Tagen: von anny freigeschaltet / noch nicht freigeschaltet“. Darum in Orbit (Bib-Platz → Einstellungen):
+
+- **Tage vorher: 4.** Dann meldet Orbit den Tag in 4 Tagen schon als offen. Vor 20 Uhr sagt anny „noch nicht freigeschaltet“. Das Skript wertet das nicht als Fehler und versucht es später wieder.
+- **Erinnerung zum Buchen: 20:00** statt 08:30.
 
 ## Einrichten
 
-1. In Orbit unter Bib-Platz → Einstellungen „Bib-Platz planen“ und „Automatisch buchen“ einschalten und die Wunschplätze eintragen (einer pro Zeile, der beliebteste zuerst).
-2. In Orbit unter Einstellungen → API-Tokens einen eigenen Token „Bib-Skript“ anlegen.
+1. In Orbit unter Bib-Platz → Einstellungen „Bib-Platz planen“ und „Automatisch buchen“ einschalten und die Wunschplätze eintragen (einer pro Zeile, der beliebteste zuerst). „Tage vorher“ 4 und Erinnerung 20:00, siehe oben.
+2. In Orbit unter Mehr → Siri und Kurzbefehle → „1. Zugangsschlüssel“ auf „Neuen Schlüssel erstellen“ tippen und den Schlüssel (beginnt mit `orb_`) sofort kopieren, er wird nur einmal angezeigt.
 3. Auf deinem Rechner im Ordner `scripts/bib-buchen`:
    ```sh
    npm install
    cp config.example.json config.json
    ```
-   In `config.json` die Orbit-Adresse und den Token eintragen (den Token kannst du auch in die Umgebungsvariable `ORBIT_TOKEN` legen). `annyUrl` ist die Buchungsseite deines Lesesaals ohne Parameter. Mit `"browserKanal": "chrome"` nimmt das Skript dein installiertes Chrome, sonst Playwrights eigenes Chromium (`npx playwright-core install chromium`).
-4. Einmal anmelden:
+   In `config.json` die Orbit-Adresse und den Schlüssel eintragen (den Schlüssel kannst du auch in die Umgebungsvariable `ORBIT_TOKEN` legen). **Trage nichts in `config.example.json` ein**, die Vorlage ist im Repo, nur `config.json` ist geschützt. `annyUrl` ist die Buchungsseite deines Lesesaals ohne Parameter. Mit `"browserKanal": "msedge"` oder `"chrome"` nimmt `--anmelden` dein installiertes Edge oder Chrome, sonst Playwrights Chromium (`npx playwright-core install chromium`).
+4. Einmal anmelden: `node bib-buchen.mjs --anmelden`. Browserfenster, KIT-Anmeldung, bis die Buchungsseite zu sehen ist, dann im Terminal Enter.
+5. Prüfen: `node bib-buchen.mjs --pruefen` (bucht nichts) und `node bib-buchen.mjs --trockenlauf` (zeigt, was gebucht würde).
+6. Ein Testlauf mit echter Buchung, die gleich wieder storniert wird (30 Minuten):
    ```sh
-   node bib-buchen.mjs --anmelden
+   node bib-buchen.mjs --testbuchung 2026-12-19T23:15:00+01:00
    ```
-   Es öffnet sich ein Browser. Mit dem KIT-Konto anmelden (auch Zwei-Faktor), bis die Buchungsseite mit dem Buchungsfeld erscheint, dann im Terminal Enter drücken. Die Sitzung liegt jetzt in `sitzung.json`.
-5. Ausprobieren, ohne zu buchen:
-   ```sh
-   node bib-buchen.mjs --trockenlauf
-   ```
+   Den Zeitpunkt wählst du so, dass er frei und schon buchbar ist.
 
 ## Auf den Server bringen
 
-Auf der Azure-VM läuft Orbit in Docker, das Skript läuft daneben direkt auf dem Server (es braucht Node 22 und Chromium, beides gehört nicht in den Orbit-Container).
+Auf der Azure-VM braucht das Skript nur Node (ab Version 20, bei dir 22) und diesen Ordner. **Kein Browser, kein Chromium.**
 
 ```sh
-# einmalig auf dem Server
-git pull
+cd ~/orbit-git && git pull
 cd scripts/bib-buchen
-npm install
-npx playwright-core install --with-deps chromium
-cp config.example.json config.json   # Orbit-Adresse, Token eintragen
+cp config.example.json config.json
+nano config.json    # orbitUrl und orbitToken eintragen
 ```
 
-Die Sitzungsdatei vom Rechner auf den Server kopieren (dort liegt sie neben dem Skript):
+Die Sitzungsdatei vom Rechner hochladen (`DEIN-SERVER` ersetzen, bei dir `orbit@orbit.belgiumcentral.cloudapp.azure.com`):
 
 ```sh
 scp scripts/bib-buchen/sitzung.json DEIN-SERVER:~/orbit-git/scripts/bib-buchen/
 ```
 
-Zeitplan (`crontab -e`). Die Plätze werden um 0 Uhr für den Tag in drei Tagen buchbar (Orbit-Einstellung „Tage vorher“), darum kurz nach Mitternacht, mit einem zweiten Versuch, falls anny gerade hakt:
+Auf dem Server prüfen:
+
+```sh
+cd ~/orbit-git/scripts/bib-buchen && node bib-buchen.mjs --pruefen
+```
+
+Zeitplan (`crontab -e`), kurz nach 20 Uhr mit mehreren Versuchen, falls anny gerade hakt oder eine Etage etwas später freischaltet. Was schon gebucht ist, kennt Orbit und bucht der nächste Lauf nicht noch einmal:
 
 ```
-2 0 * * * cd ~/orbit-git/scripts/bib-buchen && node bib-buchen.mjs >> lauf.log 2>&1
-17 0 * * * cd ~/orbit-git/scripts/bib-buchen && node bib-buchen.mjs >> lauf.log 2>&1
+1 20 * * * cd ~/orbit-git/scripts/bib-buchen && node bib-buchen.mjs >> lauf.log 2>&1
+6 20 * * * cd ~/orbit-git/scripts/bib-buchen && node bib-buchen.mjs >> lauf.log 2>&1
+21 20 * * * cd ~/orbit-git/scripts/bib-buchen && node bib-buchen.mjs >> lauf.log 2>&1
+2 7 * * * cd ~/orbit-git/scripts/bib-buchen && node bib-buchen.mjs >> lauf.log 2>&1
 ```
 
-Der zweite Lauf bucht nur, was nach dem ersten noch offen ist, weil Orbit bereits gemeldete Zeiträume nicht mehr schickt. Zwei Läufe gleichzeitig verhindert eine Sperrdatei (`.lauf.lock`). Die Zeitzone des Servers sollte `Europe/Berlin` sein (`timedatectl`), sonst die Uhrzeiten in der crontab umrechnen.
+Die letzte Zeile hält die Sitzung am Leben und fängt Tage ab, die verspätet frei wurden. Die Zeitzone des Servers sollte `Europe/Berlin` sein (`timedatectl`), sonst die Uhrzeiten umrechnen.
 
-Läuft die Sitzung irgendwann ab, kommt die Mitteilung aufs Handy. Dann auf dem Rechner `--anmelden` wiederholen und `sitzung.json` neu auf den Server kopieren. Nach jedem fehlerfreien Lauf speichert das Skript die frische Sitzung zurück, das verlängert sie.
-
-## Erster Lauf
-
-- Am Tag vorher `--trockenlauf` auf dem Server ausführen: zeigt, was gebucht würde, und dass Orbit und Token stimmen.
-- Den ersten echten Lauf besser selbst anstoßen (nicht erst um 0 Uhr), mit einem einzelnen Zeitraum, und danach bei anny und in Orbit nachsehen. Ein falsch gebuchter Platz lässt sich bei anny über „Meine Buchungen“ stornieren.
+Läuft die Sitzung ab (zum Beispiel nach mehr als einer Woche Pause), kommt die Mitteilung aufs Handy. Dann auf dem Rechner `--anmelden` wiederholen und `sitzung.json` neu hochladen. Bei jeder Erneuerung entsteht `sitzung.json.bak` als Sicherung, die ebenfalls in der `.gitignore` steht.
 
 ## Grenzen und Hinweise
 
-- anny begrenzt Buchungen auf 5 Stunden, 12 pro Tag und 20 offene. Orbit schneidet die Zeiträume entsprechend.
-- Zeiträume, die schon teilweise gebucht sind, überspringt das Skript und nennt sie in der Ausgabe, damit nichts doppelt gebucht wird.
-- Prüfe, ob die Nutzungsbedingungen von anny automatisches Buchen erlauben. Das Skript bucht nur, was Orbit anfordert, nacheinander und nie parallel.
-- Ändert anny die Seite, scheitert das Skript mit einer Meldung und bucht nichts. Die Stellen stehen oben in `anny.mjs`.
+- anny begrenzt Buchungen auf 5 Stunden, 12 pro Tag und 20 offene. Orbit schneidet die Zeiträume entsprechend. Zeiträume, die schon teilweise gebucht sind, überspringt das Skript und nennt sie in der Ausgabe.
+- Zwei Läufe gleichzeitig verhindert eine Sperrdatei (`.lauf.lock`). Alle Anfragen laufen nacheinander mit Pause, nie parallel.
+- Die [AGB von anny](https://anny.eu/en/terms) richten sich an Anbieter (die Bibliothek), zu automatischem Buchen steht dort nichts. Die Regeln für Nutzer macht die KIT-Bibliothek. Das Skript bucht nur, was du auch von Hand buchen dürftest, und einen Platz pro Zeitraum.
+- Ändert anny die Schnittstelle, scheitert das Skript mit einer Meldung und bucht nichts. Alle Aufrufe stehen in `anny.mjs` und `anny-api.mjs`.
