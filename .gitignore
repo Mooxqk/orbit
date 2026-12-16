@@ -19,4 +19,6 @@ graphify-out/
 scripts/bib-buchen/config.json
 scripts/bib-buchen/sitzung.json*
 scripts/bib-buchen/.lauf.lock
+scripts/bib-buchen/lauf.log
+scripts/bib-buchen/gebucht.json*
 scripts/bib-buchen/node_modules/

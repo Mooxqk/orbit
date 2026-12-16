@@ -3,6 +3,7 @@
 // es nutzt den Zugangsschlüssel der Sitzung und erneuert ihn selbst mit dem Erneuerungsschlüssel (OAuth „refresh_token“).
 
 import { readFileSync, writeFileSync, renameSync, copyFileSync, existsSync } from "node:fs";
+import { sperren, entsperren } from "./sperre.mjs";
 
 export const API = "https://b.anny.eu/api/v1";
 export const TOKEN_URL = "https://auth.anny.eu/oauth/token";
@@ -38,11 +39,27 @@ export class Sitzung {
   constructor(pfad) {
     this.pfad = pfad;
     if (!existsSync(pfad)) throw new SitzungAbgelaufen(`Keine Sitzung gefunden (${pfad}). Zuerst \`node bib-buchen.mjs --anmelden\` ausführen.`);
-    this.daten = JSON.parse(readFileSync(pfad, "utf8"));
+    this.neuLaden();
+  }
+
+  neuLaden() {
+    this.daten = JSON.parse(readFileSync(this.pfad, "utf8"));
+    if (!Array.isArray(this.daten.cookies)) this.daten.cookies = [];
   }
 
   cookie(name) {
     return this.daten.cookies.find((c) => c.name === name && /(^|\.)anny\.eu$/.test(c.domain) && !c.domain.includes("auth."));
+  }
+
+  /** Setzt oder legt ein Cookie an (Wert wird kodiert, Ablauf in Sekunden seit 1970) */
+  setzeCookie(name, wert, ablaufSek) {
+    let c = this.cookie(name);
+    if (!c) {
+      c = { name, value: "", domain: "anny.eu", path: "/", expires: -1, httpOnly: false, secure: true, sameSite: "Lax" };
+      this.daten.cookies.push(c);
+    }
+    c.value = encodeURIComponent(wert);
+    c.expires = ablaufSek;
   }
 
   get zugang() {
@@ -58,6 +75,9 @@ export class Sitzung {
     const c = this.cookie(ERNEUERN_COOKIE);
     return c && c.expires > 0 ? c.expires * 1000 : 0;
   }
+  zugangGueltig(jetzt = Date.now()) {
+    return !!this.zugang && jwtAblauf(this.zugang) - jetzt > 120_000;
+  }
 
   speichern() {
     // Erst in eine Nebendatei, dann umbenennen: eine halb geschriebene Sitzung darf es nie geben
@@ -68,8 +88,30 @@ export class Sitzung {
 
   /** Gültiger Zugangsschlüssel; erneuert ihn bei Bedarf (läuft in weniger als 2 Minuten ab, oder `erzwingen`). */
   async token({ erzwingen = false } = {}) {
+    if (!erzwingen && this.zugangGueltig()) return this.zugang;
+    // Nur einer erneuert: anny gibt bei jeder Erneuerung einen neuen Erneuerungsschlüssel aus und entwertet den alten
+    const sperrPfad = `${this.pfad}.lock`;
+    const bis = Date.now() + 30_000;
+    for (;;) {
+      try {
+        sperren(sperrPfad, { alterMs: 60_000 });
+        break;
+      } catch (e) {
+        if (Date.now() > bis) throw e;
+        await pause(500);
+      }
+    }
+    try {
+      this.neuLaden(); // vielleicht hat ein anderer Lauf gerade erneuert
+      if (!erzwingen && this.zugangGueltig()) return this.zugang;
+      return await this.erneuernUndSpeichern();
+    } finally {
+      entsperren(sperrPfad);
+    }
+  }
+
+  async erneuernUndSpeichern() {
     const jetzt = Date.now();
-    if (!erzwingen && this.zugang && jwtAblauf(this.zugang) - jetzt > 120_000) return this.zugang;
     const rt = this.erneuern;
     if (!rt) throw new SitzungAbgelaufen("In der Sitzung fehlt der Erneuerungsschlüssel. Bitte `node bib-buchen.mjs --anmelden` ausführen.");
     if (this.erneuernBis && this.erneuernBis < jetzt) throw new SitzungAbgelaufen("Der Erneuerungsschlüssel der Sitzung ist abgelaufen. Bitte `node bib-buchen.mjs --anmelden` ausführen und die Sitzungsdatei neu auf den Server legen.");
@@ -87,18 +129,22 @@ export class Sitzung {
     if (!r.ok) throw new AnnyFehler(`Erneuerung der Anmeldung fehlgeschlagen (HTTP ${r.status})`, r.status);
     const j = await r.json();
     if (!j.access_token) throw new AnnyFehler("Erneuerung der Anmeldung ohne Zugangsschlüssel beantwortet", r.status);
-    // Sicherung vor dem Überschreiben: der alte Erneuerungsschlüssel ist danach womöglich ungültig
-    if (existsSync(this.pfad)) copyFileSync(this.pfad, `${this.pfad}.bak`);
-    const z = this.cookie(ZUGANG_COOKIE);
-    z.value = encodeURIComponent(j.access_token);
-    z.expires = Math.floor((jetzt + (j.expires_in ?? 3600) * 1000) / 1000);
-    if (j.refresh_token) {
-      const e = this.cookie(ERNEUERN_COOKIE);
-      e.value = encodeURIComponent(j.refresh_token);
-      e.expires = Math.floor((jetzt + ERNEUERN_TAGE * 86_400_000) / 1000);
+    this.setzeCookie(ZUGANG_COOKIE, j.access_token, Math.floor((jetzt + (j.expires_in ?? 3600) * 1000) / 1000));
+    if (j.refresh_token) this.setzeCookie(ERNEUERN_COOKIE, j.refresh_token, Math.floor((jetzt + ERNEUERN_TAGE * 86_400_000) / 1000));
+    try {
+      this.speichern();
+    } catch (e) {
+      // Der alte Erneuerungsschlüssel ist jetzt womöglich ungültig: den neuen wenigstens daneben retten
+      try {
+        writeFileSync(`${this.pfad}.rettung`, JSON.stringify(this.daten, null, 2), { mode: 0o600 });
+      } catch {}
+      throw new SitzungAbgelaufen(`Die erneuerte Sitzung konnte nicht gespeichert werden (${e.message}). Der neue Stand liegt in ${this.pfad}.rettung, sonst bitte \`--anmelden\` wiederholen.`);
     }
-    this.speichern();
-    return j.access_token;
+    // Sicherung des NEUEN Stands (der alte ist nach der Erneuerung ohnehin ungültig)
+    try {
+      copyFileSync(this.pfad, `${this.pfad}.bak`);
+    } catch {}
+    return this.zugang;
   }
 }
 

@@ -42,7 +42,7 @@ mit den Zeilen „in 4 Tagen: von anny freigeschaltet / noch nicht freigeschalte
 
 ## Auf den Server bringen
 
-Auf der Azure-VM braucht das Skript nur Node (ab Version 20, bei dir 22) und diesen Ordner. **Kein Browser, kein Chromium.**
+Auf der Azure-VM ist kein Node installiert, und das ist auch nicht nötig: `lauf.sh` startet das Skript in einem Node-Container (Docker ist ohnehin da). **Kein Browser, kein Chromium.**
 
 ```sh
 cd ~/orbit-git && git pull
@@ -51,34 +51,34 @@ cp config.example.json config.json
 nano config.json    # orbitUrl und orbitToken eintragen
 ```
 
-Die Sitzungsdatei vom Rechner hochladen (`DEIN-SERVER` ersetzen, bei dir `orbit@orbit.belgiumcentral.cloudapp.azure.com`):
+Die Sitzungsdatei **vom Rechner** (nicht auf dem Server) hochladen, in PowerShell im Orbit-Ordner:
 
-```sh
-scp scripts/bib-buchen/sitzung.json DEIN-SERVER:~/orbit-git/scripts/bib-buchen/
+```powershell
+scp scripts/bib-buchen/sitzung.json mooxqk@orbit.belgiumcentral.cloudapp.azure.com:~/orbit-git/scripts/bib-buchen/
 ```
 
 Auf dem Server prüfen:
 
 ```sh
-cd ~/orbit-git/scripts/bib-buchen && node bib-buchen.mjs --pruefen
+cd ~/orbit-git/scripts/bib-buchen && sh lauf.sh --pruefen
 ```
 
-Zeitplan (`crontab -e`), kurz nach 20 Uhr mit mehreren Versuchen, falls anny gerade hakt oder eine Etage etwas später freischaltet. Was schon gebucht ist, kennt Orbit und bucht der nächste Lauf nicht noch einmal:
+Zeitplan (`crontab -e`). Die Server-Uhr läuft auf UTC. 20 Uhr deutscher Zeit sind im Winter 19 Uhr UTC und im Sommer 18 Uhr UTC. Darum laufen die Aufrufe zu beiden Zeiten. Vor der Freischaltung antwortet anny „noch nicht freigeschaltet“, das ist kein Fehler, und es gibt keine Mitteilung. Was schon gebucht ist, kennt Orbit und bucht der nächste Lauf nicht noch einmal:
 
 ```
-1 20 * * * cd ~/orbit-git/scripts/bib-buchen && node bib-buchen.mjs >> lauf.log 2>&1
-6 20 * * * cd ~/orbit-git/scripts/bib-buchen && node bib-buchen.mjs >> lauf.log 2>&1
-21 20 * * * cd ~/orbit-git/scripts/bib-buchen && node bib-buchen.mjs >> lauf.log 2>&1
-2 7 * * * cd ~/orbit-git/scripts/bib-buchen && node bib-buchen.mjs >> lauf.log 2>&1
+1,6,21,36 18,19 * * * cd ~/orbit-git/scripts/bib-buchen && sh lauf.sh >> lauf.log 2>&1
+2 6 * * * cd ~/orbit-git/scripts/bib-buchen && sh lauf.sh >> lauf.log 2>&1
 ```
 
-Die letzte Zeile hält die Sitzung am Leben und fängt Tage ab, die verspätet frei wurden. Die Zeitzone des Servers sollte `Europe/Berlin` sein (`timedatectl`), sonst die Uhrzeiten umrechnen.
+Die zweite Zeile (morgens) hält die Sitzung am Leben und fängt Tage ab, die verspätet frei wurden. Der Lauf um 20:36 ist der letzte vor der Warnung: Ist ein Tag dann noch nicht freigeschaltet, bekommst du eine Mitteilung (dann stimmt „Tage vorher“ nicht oder anny hat die Zeit geändert).
 
 Läuft die Sitzung ab (zum Beispiel nach mehr als einer Woche Pause), kommt die Mitteilung aufs Handy. Dann auf dem Rechner `--anmelden` wiederholen und `sitzung.json` neu hochladen. Bei jeder Erneuerung entsteht `sitzung.json.bak` als Sicherung, die ebenfalls in der `.gitignore` steht.
 
 ## Grenzen und Hinweise
 
 - anny begrenzt Buchungen auf 5 Stunden, 12 pro Tag und 20 offene. Orbit schneidet die Zeiträume entsprechend. Zeiträume, die schon teilweise gebucht sind, überspringt das Skript und nennt sie in der Ausgabe.
-- Zwei Läufe gleichzeitig verhindert eine Sperrdatei (`.lauf.lock`). Alle Anfragen laufen nacheinander mit Pause, nie parallel.
+- **Keine Doppelbuchungen:** Vor jeder Buchung gleicht das Skript mit deinen Buchungen bei anny ab. Nach jeder bestätigten Buchung steht sie sofort in `gebucht.json` (noch vor der Meldung an Orbit). Scheitert die Meldung, wird sie beim nächsten Lauf nachgeholt und nichts noch einmal gebucht. Bleibt nach dem Absenden unklar, ob gebucht wurde (Zeitüberschreitung, Serverfehler), sieht das Skript bei anny nach und probiert keinen zweiten Platz.
+- Zwei Läufe gleichzeitig verhindert eine Sperrdatei (`.lauf.lock`, nach 6 Minuten gilt sie als übrig geblieben). Alle Anfragen laufen nacheinander mit Pause, nie parallel.
+- Lehnt anny wegen einer Regel oder eines Limits ab (zum Beispiel zu viele offene Buchungen), bricht das Skript ab und meldet es, statt alle Plätze durchzuprobieren.
 - Die [AGB von anny](https://anny.eu/en/terms) richten sich an Anbieter (die Bibliothek), zu automatischem Buchen steht dort nichts. Die Regeln für Nutzer macht die KIT-Bibliothek. Das Skript bucht nur, was du auch von Hand buchen dürftest, und einen Platz pro Zeitraum.
 - Ändert anny die Schnittstelle, scheitert das Skript mit einer Meldung und bucht nichts. Alle Aufrufe stehen in `anny.mjs` und `anny-api.mjs`.

@@ -8,12 +8,14 @@
 //   --anmelden          öffnet einen Browser für die KIT-Anmeldung und speichert die Sitzung (sitzung.json), nur dafür wird ein Browser gebraucht
 // Einrichtung und Zeitplan: siehe README.md in diesem Ordner.
 
-import { readFileSync, writeFileSync, existsSync, unlinkSync } from "node:fs";
+import { readFileSync, existsSync, chmodSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { bucheZeitraum, ladeSaal, istFrei, storniere, NichtEingerichtet, NochNichtOffen, SitzungAbgelaufen } from "./anny.mjs";
-import { Sitzung, api } from "./anny-api.mjs";
+import { bucheZeitraum, ladeSaal, istFrei, storniere, eigeneBuchungen, NichtEingerichtet, NochNichtOffen, SitzungAbgelaufen } from "./anny.mjs";
+import { Sitzung } from "./anny-api.mjs";
+import { sperren as sperreAnlegen, entsperren as sperreLoesen } from "./sperre.mjs";
+import { Gebucht } from "./gebucht.mjs";
 
 const hier = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -62,6 +64,9 @@ async function anmelden(c) {
   eingabe.close();
   await ctx.storageState({ path: c.sitzungsDatei, indexedDB: true });
   await browser.close();
+  try {
+    chmodSync(c.sitzungsDatei, 0o600);
+  } catch {}
   log(`Sitzung gespeichert: ${c.sitzungsDatei}. Die Datei ist wie ein Passwort zu behandeln (steht nicht im Repo).`);
 }
 
@@ -73,26 +78,24 @@ async function meldeProblem(c, text) {
   }
 }
 
-// Nie zwei Läufe gleichzeitig (sonst doppelte Buchungen)
-const sperre = resolve(hier, ".lauf.lock");
+// Nie zwei Läufe gleichzeitig (sonst droht eine Doppelbuchung)
+const sperrDatei = resolve(hier, ".lauf.lock");
 let gesperrt = false;
 function sperren() {
-  if (existsSync(sperre) && Date.now() - Number(readFileSync(sperre, "utf8")) < 30 * 60_000) throw new Error("Es läuft schon ein Buchungslauf (.lauf.lock, jünger als 30 Minuten).");
-  writeFileSync(sperre, String(Date.now()));
+  sperreAnlegen(sperrDatei);
   gesperrt = true;
 }
 const entsperren = () => {
-  if (gesperrt && existsSync(sperre)) unlinkSync(sperre);
+  if (gesperrt) sperreLoesen(sperrDatei);
   gesperrt = false;
 };
 
 async function pruefen(c) {
   const sitzung = new Sitzung(c.sitzungsDatei);
   await sitzung.token({ erzwingen: flag("--erneuern") });
-  const b = await api(sitzung, "GET", "/bookings", { query: { "page[size]": "50" } });
-  const n = (Array.isArray(b) ? b : (b?.data ?? [])).length;
+  const n = (await eigeneBuchungen(sitzung)).length;
   const bis = sitzung.erneuernBis ? new Date(sitzung.erneuernBis).toLocaleDateString("de-DE") : "unbekannt";
-  log(`Sitzung ist gültig. Zugriff auf deine Buchungen geht (${n} Einträge gelesen). Erneuerung gilt bis ${bis}, wird bei jedem Lauf verlängert. Gebucht wurde nichts.`);
+  log(`Sitzung ist gültig. Zugriff auf deine Buchungen geht (${n} kommende Buchungen). Erneuerung gilt bis ${bis}, wird bei jedem Lauf verlängert. Gebucht wurde nichts.`);
   const saal = await ladeSaal(c.annyUrl);
   log(`Saal: ${saal.name}, ${saal.plaetze.length} Plätze.`);
   // Bis zu welchem Tag schaltet anny gerade frei? (Platz 1, 10:00–10:30, nur lesend)
@@ -117,6 +120,8 @@ async function testbuchung(c, startIso) {
   try {
     log(`Testbuchung: ${job.date} ${zeit(job.start)}–${zeit(job.end)}`);
     const r = await bucheZeitraum(sitzung, job, c.testPlaetze ?? [], c, saal);
+    // Nie eine Buchung stornieren, die nicht von dieser Testbuchung stammt
+    if (r.bereits || r.uebersprungen) throw new Error(`Für diesen Zeitraum besteht schon eine Buchung von dir (${r.nummer ?? r.grund ?? "?"}). Gebucht und storniert wurde nichts. Bitte einen anderen Zeitpunkt wählen.`);
     log(`Gebucht: Platz ${r.platz}, Nummer ${r.nummer ?? "?"}, Kennung ${r.id ?? "?"}. Antwort-Felder: ${Object.keys(r.roh?.data ?? r.roh ?? {}).slice(0, 12).join(", ")}`);
     if (!r.id) throw new Error("anny hat keine Kennung der Buchung geliefert, stornieren geht so nicht. Bitte bei anny von Hand stornieren: " + (r.nummer ?? "?"));
     await storniere(sitzung, r.id);
@@ -147,16 +152,42 @@ async function main() {
   const sitzung = new Sitzung(c.sitzungsDatei);
   const saal = await ladeSaal(c.annyUrl);
   sperren();
+  const gebucht = new Gebucht(resolve(hier, "gebucht.json"));
   let fehler = 0;
   let nochNichtOffen = 0;
   const probleme = [];
+  const meldeGebucht = async (e) => {
+    try {
+      await orbit(c, "/library/booked", { method: "POST", body: JSON.stringify({ start: e.start, end: e.end, booked: true }) });
+      gebucht.markiereGemeldet(e);
+      return true;
+    } catch (err) {
+      log(`Gebucht, aber Orbit nicht erreicht (${err.message}). Die Meldung wird beim nächsten Lauf nachgeholt, gebucht wird nichts doppelt.`);
+      return false;
+    }
+  };
   try {
+    gebucht.bereinigen();
+    // Meldungen nachholen, die beim letzten Lauf an Orbit gescheitert sind
+    for (const e of gebucht.offeneMeldungen()) if (await meldeGebucht(e)) log(`Nachgemeldet: ${zeit(e.start)}–${zeit(e.end)}, Platz ${e.platz ?? "?"}.`);
+
     for (const j of offen) {
+      const bekannt = gebucht.deckt(j);
+      if (bekannt) {
+        log(`Schon gebucht (${bekannt.nummer ?? "ohne Nummer"}), übersprungen: ${j.date} ${zeit(j.start)}–${zeit(j.end)}.`);
+        if (!bekannt.gemeldet) await meldeGebucht(bekannt);
+        continue;
+      }
       try {
-        const ergebnis = await bucheZeitraum(sitzung, j, plaetze, c, saal);
-        // Erst melden, wenn anny bestätigt hat. Scheitert die Meldung, steht die Buchung trotzdem, darum nicht als Buchungsfehler zählen.
-        await orbit(c, "/library/booked", { method: "POST", body: JSON.stringify({ start: j.start, end: j.end, booked: true }) }).catch((e) => log(`Gebucht, aber Orbit nicht erreicht (${e.message}). Der Tag bleibt dort offen.`));
-        log(`Gebucht: ${j.date} ${zeit(j.start)}–${zeit(j.end)}, Platz ${ergebnis.platz}${ergebnis.nummer ? ` (${ergebnis.nummer})` : ""}.`);
+        const r = await bucheZeitraum(sitzung, j, plaetze, c, saal);
+        if (r.uebersprungen) {
+          log(`Übersprungen: ${j.date} ${zeit(j.start)}–${zeit(j.end)} ${r.grund}. Bitte von Hand prüfen.`);
+          continue;
+        }
+        // Zuerst lokal festhalten, dann an Orbit melden: scheitert die Meldung, wird trotzdem nicht noch einmal gebucht
+        const eintrag = gebucht.eintragen({ start: j.start, end: j.end, id: r.id, nummer: r.nummer, platz: r.platz });
+        await meldeGebucht(eintrag);
+        log(`${r.bereits ? "War schon gebucht" : "Gebucht"}: ${j.date} ${zeit(j.start)}–${zeit(j.end)}, Platz ${r.platz}${r.nummer ? ` (${r.nummer})` : ""}.`);
       } catch (e) {
         if (e instanceof NochNichtOffen) {
           nochNichtOffen++;
@@ -172,7 +203,12 @@ async function main() {
   } finally {
     entsperren();
   }
-  if (nochNichtOffen) log(`${nochNichtOffen} Zeitraum/Zeiträume noch nicht freigeschaltet. Der nächste Lauf versucht es wieder.`);
+  if (nochNichtOffen) {
+    log(`${nochNichtOffen} Zeitraum/Zeiträume noch nicht freigeschaltet. Der nächste Lauf versucht es wieder.`);
+    // Nach 20:30 Uhr sollte der Tag offen sein. Ist er es nicht, hat anny die Zeit geändert oder die Einstellung in Orbit passt nicht
+    const berlin = new Date().toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin", hour12: false, hour: "2-digit", minute: "2-digit" });
+    if (berlin >= "20:30") probleme.push(`anny hat ${nochNichtOffen} Tag(e) um ${berlin} Uhr noch nicht freigeschaltet. Stimmt „Tage vorher“ in Orbit (4)?`);
+  }
   if (probleme.length) await meldeProblem(c, probleme[0].slice(0, 280));
   if (fehler) process.exitCode = 1;
 }

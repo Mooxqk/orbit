@@ -60,15 +60,46 @@ export async function istFrei(saal, platz, job) {
   return { frei: a.available === true, grund: a.reason ?? "", art: a.unavailability_type ?? "" };
 }
 
+const NICHT_AKTIV = ["canceled", "expired", "rejected", "declined"];
+
+/** Deine kommenden, nicht stornierten Buchungen bei anny */
+export async function eigeneBuchungen(sitzung) {
+  const alle = [];
+  for (let seite = 1; seite <= 5; seite++) {
+    const l = liste(await api(sitzung, "GET", "/bookings", { query: { "filter[upcoming_only]": "1", include: "resource", "page[size]": "50", "page[number]": String(seite) } }));
+    alle.push(...l);
+    if (l.length < 50) break;
+  }
+  return alle
+    .filter((b) => !NICHT_AKTIV.includes(b.status))
+    .map((b) => ({ id: b.id, nummer: b.number, start: b.start_date, end: b.end_date, platz: platzCode(b.resource?.name ?? "") }));
+}
+export const ueberschneidet = (b, job) => Date.parse(b.start) < Date.parse(job.end) && Date.parse(b.end) > Date.parse(job.start);
+export const deckt = (b, job) => Date.parse(b.start) <= Date.parse(job.start) && Date.parse(b.end) >= Date.parse(job.end);
+
+/** Hinweise in der Ablehnung von anny, dass kein anderer Platz hilft (Limit, Regel) */
+const REGEL_HINWEIS = /booking_rule|rule_type|max_bookings|limit|maximum|quota/i;
+
 /**
- * Bucht den Zeitraum job.start bis job.end. Gibt { platz, nummer, id } zurück oder wirft einen Fehler mit deutscher Meldung.
- * NochNichtOffen heißt: anny hat den Zeitraum noch nicht freigeschaltet (später erneut versuchen).
+ * Bucht den Zeitraum job.start bis job.end. Gibt zurück:
+ *  - { platz, nummer, id }                 neu gebucht
+ *  - { bereits: true, platz, nummer, id }  der Zeitraum war schon von dir gebucht (nichts getan)
+ *  - { uebersprungen: true, grund }        überschneidet sich mit einer anderen Buchung von dir (nichts getan)
+ * oder wirft einen Fehler mit deutscher Meldung. NochNichtOffen heißt: anny hat den Zeitraum noch nicht freigeschaltet.
+ * Bei unklarem Ausgang (Zeitüberschreitung, Serverfehler) wird erst bei anny nachgesehen und nie blind ein zweiter Platz gebucht.
  */
 export async function bucheZeitraum(sitzung, job, plaetze, config, saal) {
+  const vorher = (await eigeneBuchungen(sitzung)).filter((b) => ueberschneidet(b, job));
+  const voll = vorher.find((b) => deckt(b, job));
+  if (voll) return { bereits: true, platz: voll.platz, nummer: voll.nummer, id: voll.id };
+  if (vorher.length) return { uebersprungen: true, grund: `überschneidet sich mit deiner Buchung ${vorher[0].nummer ?? ""} (${hm(vorher[0].start)}–${hm(vorher[0].end)})` };
+
   const kandidaten = reihenfolge(saal.plaetze, plaetze, config.nurWunschplaetze === true);
   if (!kandidaten.length) throw new Error(`Von deinen Wunschplätzen (${plaetze.join(", ")}) gibt es keinen im Saal.`);
   const wunschCodes = plaetze.map((p) => p.trim().toUpperCase());
   const gruende = new Set();
+  let letzte = "";
+  let gleich = 0;
   for (const platz of kandidaten) {
     const f = await istFrei(saal, platz, job);
     await pause(PAUSE_MS);
@@ -85,14 +116,21 @@ export async function bucheZeitraum(sitzung, job, plaetze, config, saal) {
       if (wunschCodes.length && !wunschCodes.includes(platz.code)) console.log(`  Kein Wunschplatz frei, genommen wird ${platz.code}.`);
       return { platz: platz.code, nummer: b.number ?? b.booking_number ?? null, id: b.id ?? null, roh: antwort };
     } catch (e) {
-      // Zwischendurch von jemand anderem gebucht, oder eine Regel von anny greift: nächster Platz
+      if (e instanceof SitzungAbgelaufen) throw e;
       if (e instanceof AnnyFehler && [400, 409, 422].includes(e.status)) {
+        // anny hat klar abgelehnt: zwischendurch vergeben (nächster Platz) oder eine Regel greift (dann hilft kein anderer Platz)
+        if (REGEL_HINWEIS.test(JSON.stringify(e.body ?? ""))) throw new Error(`anny lehnt die Buchung ab: ${e.message}`);
+        gleich = e.message === letzte ? gleich + 1 : 1;
+        letzte = e.message;
+        if (gleich >= 2) throw new Error(`anny lehnt die Buchung wiederholt ab: ${e.message}`);
         gruende.add(e.message);
-        if (/booking_rule|rule/i.test(JSON.stringify(e.body ?? ""))) throw new Error(`anny lehnt die Buchung wegen einer Regel ab: ${e.message}`);
         await pause(PAUSE_MS);
         continue;
       }
-      throw e;
+      // Unklar, ob gebucht wurde (Zeitüberschreitung, Netz, Serverfehler): bei anny nachsehen, nie blind weitermachen
+      const jetzt = (await eigeneBuchungen(sitzung).catch(() => [])).find((b) => deckt(b, job));
+      if (jetzt) return { platz: jetzt.platz || platz.code, nummer: jetzt.nummer, id: jetzt.id, nachgeprueft: true };
+      throw new Error(`Unklar, ob ${platz.code} am ${job.date} gebucht wurde (${e.message}). Es wird nicht weiter versucht, bitte bei anny nachsehen.`);
     }
   }
   const zusatz = gruende.size ? ` (${[...gruende].join("; ")})` : "";
