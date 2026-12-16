@@ -62,6 +62,16 @@ describe("Aufgaben", () => {
     expect(new Date(r.next!.due_at!).getDate()).toBe(18);
     expect(listTasks(d)).toHaveLength(1);
   });
+  it("legt beim zweiten Abhaken derselben Aufgabe keine zweite Folgeaufgabe an", () => {
+    const d = db();
+    const t = createTask(d, { title: "Übungsblatt TGI", due_at: new Date(2026, 11, 11, 12).toISOString(), all_day: false, recurrence: "weekly" });
+    const first = completeTask(d, t.id, new Date(2026, 11, 10, 20))!;
+    const again = completeTask(d, t.id, new Date(2026, 11, 10, 21))!;
+    expect(first.next).toBeDefined();
+    expect(again.next).toBeUndefined();
+    expect(again.task.done_at).toBe(first.task.done_at);
+    expect(listTasks(d)).toHaveLength(1);
+  });
 });
 
 describe("Prognose bis zur Klausur", () => {

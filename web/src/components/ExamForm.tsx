@@ -18,7 +18,17 @@ export function ExamSheet({ open, onClose, exam, subjectId }: { open: boolean; o
     notes: exam?.notes ?? "",
   }));
   const set = (k: keyof typeof f, v: string | number) => setF((x) => ({ ...x, [k]: v }));
+  const [saving, setSaving] = useState(false);
   const save = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await saveExam();
+    } finally {
+      setSaving(false);
+    }
+  };
+  const saveExam = async () => {
     const payload = {
       subject_id: Number(f.subject_id),
       title: f.title || `${subjects.find((s) => s.id === Number(f.subject_id))?.code ?? ""} Klausur`,
@@ -72,8 +82,8 @@ export function ExamSheet({ open, onClose, exam, subjectId }: { open: boolean; o
           <input className="input" value={f.notes} placeholder="z. B. ein Blatt A4 handschriftlich, kein Taschenrechner" onChange={(e) => set("notes", e.target.value)} />
         </Field>
         <div className="small muted">Der Aufwand wird nur genutzt, solange das Fach keine Themenliste hat.</div>
-        <button className="btn primary block" disabled={!f.starts_at} onClick={() => void save()}>
-          Speichern
+        <button className="btn primary block" disabled={!f.starts_at || saving} onClick={() => void save()}>
+          {saving ? "Speichere…" : "Speichern"}
         </button>
         {exam && (
           <button

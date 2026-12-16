@@ -186,6 +186,7 @@ function QuickAdd() {
   }, [q]);
   const subj = subjects.find((s) => s.code === parsed?.subjectCode);
   const inputRef = useRef<HTMLInputElement>(null);
+  const adding = useRef(false);
   useEffect(() => {
     const f = () => inputRef.current?.focus();
     window.addEventListener("orbit:focus-quickadd", f);
@@ -196,11 +197,17 @@ function QuickAdd() {
       className="card"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (!text.trim()) return;
-        const r = await act(() => post("/tasks", { text }), "Aufgabe angelegt");
-        if (r) {
-          setText("");
-          setParsed(null);
+        if (!text.trim() || adding.current) return;
+        // Doppeltes Enter oder Tippen legt sonst zwei gleiche Aufgaben an
+        adding.current = true;
+        try {
+          const r = await act(() => post("/tasks", { text }), "Aufgabe angelegt");
+          if (r) {
+            setText("");
+            setParsed(null);
+          }
+        } finally {
+          adding.current = false;
         }
       }}
     >

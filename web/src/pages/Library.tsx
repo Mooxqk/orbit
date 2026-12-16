@@ -141,7 +141,7 @@ export function Library() {
             Einzelplätze in der KIT-Bibliothek Süd: ab 3 Tage vorher buchbar und schnell weg, deshalb erinnert Orbit dich an dem Tag, an dem sie buchbar werden. Höchstens 5 Stunden pro Buchung. Gebuchte Lernblöcke bleiben beim Neuplanen liegen. Check-in am Terminal im Erdgeschoss (Neubau) mit dem QR-Code aus der anny-Mail, sonst verfällt der Platz 15 Minuten nach Beginn.
           </div>
         </div>
-        <LibrarySettings key={JSON.stringify(data.prefs)} initial={data.prefs} onSaved={() => void reload()} />
+        <LibrarySettings key={JSON.stringify([data.prefs.enabled, data.prefs.days, data.prefs.url, data.prefs.remindAt, data.prefs.checkinMin, data.prefs.mergeGapMin, data.prefs.slots.length > 0])} initial={data.prefs} onSaved={() => void reload()} />
       </div>
     </>
   );
@@ -151,16 +151,17 @@ export function Library() {
 function BookingCard({ initial, onSaved }: { initial: LibraryPrefs; onSaved: () => void }) {
   const [p, setP] = useState(initial);
   const [seatsText, setSeatsText] = useState(initial.seats.join("\n"));
-  const save = (next: LibraryPrefs, msg = "Gespeichert") => {
-    setP(next);
-    void act(() => put("/library/prefs", next), msg).then(onSaved);
+  // Nur die eigenen Felder senden: der Server führt sie mit dem Rest zusammen, so überschreibt die Karte nichts, was in „Weitere Einstellungen“ gespeichert wurde
+  const save = (patch: Partial<Pick<LibraryPrefs, "slots" | "autoBook" | "seats">>, msg = "Gespeichert") => {
+    setP({ ...p, ...patch });
+    void act(() => put("/library/prefs", patch), msg).then(onSaved);
   };
   const seats = seatsText.split("\n").map((x) => x.trim()).filter(Boolean);
   const seatsChanged = seats.join("\n") !== p.seats.join("\n");
   return (
     <div className="card">
       <div className="card-title">Wann brauchst du einen Platz?</div>
-      <SlotEditor slots={p.slots} onChange={(slots) => save({ ...p, slots })} />
+      <SlotEditor slots={p.slots} onChange={(slots) => save({ slots })} />
       <div className="hstack between mt" style={{ flexWrap: "nowrap" }}>
         <span>
           Automatisch buchen
@@ -168,7 +169,7 @@ function BookingCard({ initial, onSaved }: { initial: LibraryPrefs; onSaved: () 
             {p.slots.length ? "Das Skript auf dem Server bucht diese Zeiten, sobald anny sie freigibt." : "Trage oben feste Zeiten ein, sonst richtet sich die Buchung nach deinen Lernblöcken."}
           </span>
         </span>
-        <Toggle checked={p.autoBook} onChange={(v) => save({ ...p, autoBook: v }, v ? "Automatisch buchen ist an" : "Automatisch buchen ist aus")} label="Automatisch buchen" />
+        <Toggle checked={p.autoBook} onChange={(v) => save({ autoBook: v }, v ? "Automatisch buchen ist an" : "Automatisch buchen ist aus")} label="Automatisch buchen" />
       </div>
       {p.autoBook && (
         <label className="field mt">
@@ -176,7 +177,7 @@ function BookingCard({ initial, onSaved }: { initial: LibraryPrefs; onSaved: () 
           <textarea className="input" rows={4} value={seatsText} placeholder={"A2.186\nA2.141\nA2.162"} onChange={(e) => setSeatsText(e.target.value)} />
           <span className="small muted">Ein Platz pro Zeile, so wie anny ihn anzeigt (die Raumnummer reicht). Das Skript nimmt den ersten, der frei ist. Ohne Angabe nimmt es den ersten freien Platz.</span>
           {seatsChanged && (
-            <button type="button" className="btn small primary" style={{ alignSelf: "flex-start" }} onClick={() => save({ ...p, seats })}>
+            <button type="button" className="btn small primary" style={{ alignSelf: "flex-start" }} onClick={() => save({ seats })}>
               Plätze speichern
             </button>
           )}
@@ -233,7 +234,10 @@ function SlotEditor({ slots, onChange }: { slots: SeatSlot[]; onChange: (s: Seat
 
 function LibrarySettings({ initial, onSaved }: { initial: LibraryPrefs; onSaved: () => void }) {
   const [p, setP] = useState(initial);
-  const save = (next: LibraryPrefs) => void act(() => put("/library/prefs", next), "Gespeichert").then(onSaved);
+  const save = (next: LibraryPrefs) => {
+    const { enabled, days, url, remindAt, checkinMin, mergeGapMin } = next;
+    void act(() => put("/library/prefs", { enabled, days, url, remindAt, checkinMin, mergeGapMin }), "Gespeichert").then(onSaved);
+  };
   return (
     <div className="card">
       <div className="card-title">Weitere Einstellungen</div>
@@ -270,7 +274,7 @@ function LibrarySettings({ initial, onSaved }: { initial: LibraryPrefs; onSaved:
         <div className="hstack between" style={{ flexWrap: "nowrap" }}>
           <span>Erinnerung zum Buchen</span>
           <span className="hstack" style={{ flexWrap: "nowrap" }}>
-            {p.remindAt !== null && <input className="input" type="time" style={{ width: 110 }} value={p.remindAt} onChange={(e) => setP({ ...p, remindAt: e.target.value })} />}
+            {p.remindAt !== null && <input className="input" type="time" style={{ width: 110 }} value={p.remindAt} onChange={(e) => setP({ ...p, remindAt: e.target.value || "08:30" })} />}
             <Toggle checked={p.remindAt !== null} onChange={(v) => setP({ ...p, remindAt: v ? "08:30" : null })} label="Erinnerung zum Buchen" />
           </span>
         </div>
