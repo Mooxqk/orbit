@@ -25,6 +25,10 @@ export interface LibraryPrefs {
   checkinMin: number | null;
   /** Lücken bis zu so vielen Minuten (z. B. Mittag) bleiben in einer Buchung */
   mergeGapMin: number;
+  /** Ein Buchungsskript (scripts/bib-buchen) darf die offenen Zeiten für dich buchen */
+  autoBook: boolean;
+  /** Wunschplätze in Reihenfolge der Beliebtheit, so wie anny sie anzeigt (z. B. „A2.186“); leer = erster freier */
+  seats: string[];
 }
 
 /** KIT-Anmeldung bei anny (Link von der Reservierungsseite der KIT-Bibliothek) */
@@ -32,7 +36,7 @@ export const KIT_ANNY_URL = "https://auth.anny.eu/start-session?entityId=https:/
 /** Einzelplätze: höchstens 5 Stunden pro Buchung */
 export const MAX_BOOKING_MIN = 300;
 
-export const DEFAULT_LIBRARY_PREFS: LibraryPrefs = { enabled: false, days: [1, 2, 3, 4, 5], url: KIT_ANNY_URL, daysAhead: 3, remindAt: "08:30", checkinMin: 15, mergeGapMin: 105 };
+export const DEFAULT_LIBRARY_PREFS: LibraryPrefs = { enabled: false, days: [1, 2, 3, 4, 5], url: KIT_ANNY_URL, daysAhead: 3, remindAt: "08:30", checkinMin: 15, mergeGapMin: 105, autoBook: false, seats: [] };
 
 export function getLibraryPrefs(db: Db): LibraryPrefs {
   return { ...DEFAULT_LIBRARY_PREFS, ...db.getSetting<Partial<LibraryPrefs>>("library.prefs", {}) };
@@ -175,6 +179,35 @@ const WD_LONG = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Fre
 export function dayLabel(date: string): string {
   const d = new Date(`${date}T12:00:00`);
   return `${WD_LONG[d.getDay()]}, ${d.getDate()}.${d.getMonth() + 1}.`;
+}
+
+export interface BookingJob {
+  date: string;
+  start: string;
+  end: string;
+  codes: string[];
+  /** Der Tag wird genau heute buchbar: jetzt buchen, sonst sind die Plätze weg */
+  opensToday: boolean;
+  /** Teilweise gebucht: das Skript überspringt solche Zeiträume, damit nichts doppelt gebucht wird */
+  partly: boolean;
+}
+
+/**
+ * Was das Buchungsskript buchen soll: alle noch offenen Zeiträume der schon buchbaren Tage.
+ * Ohne eingeschaltetes „Automatisch buchen“ ist die Liste leer.
+ */
+export function bookingJobs(prefs: LibraryPrefs, days: SeatDay[], now: Date): { autoBook: boolean; seats: string[]; jobs: BookingJob[] } {
+  const base = { autoBook: prefs.autoBook, seats: prefs.seats };
+  if (!prefs.enabled || !prefs.autoBook) return { ...base, jobs: [] };
+  const jobs: BookingJob[] = [];
+  for (const d of days) {
+    if (!d.bookable) continue;
+    for (const r of d.ranges) {
+      if (r.status === "booked" || new Date(r.start) <= now) continue;
+      jobs.push({ date: d.date, start: r.start, end: r.end, codes: r.codes, opensToday: d.opensToday, partly: r.status === "partly" });
+    }
+  }
+  return { ...base, jobs };
 }
 
 /** Offene Buchungen des Tages, der heute buchbar wird. */

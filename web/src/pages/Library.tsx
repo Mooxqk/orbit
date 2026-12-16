@@ -14,6 +14,8 @@ export interface LibraryPrefs {
   remindAt: string | null;
   checkinMin: number | null;
   mergeGapMin: number;
+  autoBook: boolean;
+  seats: string[];
 }
 
 export interface SeatRange {
@@ -194,6 +196,24 @@ function LibrarySettings({ initial, onSaved }: { initial: LibraryPrefs; onSaved:
           <input className="input" value={p.url} onChange={(e) => setP({ ...p, url: e.target.value.trim() })} />
           <span className="small muted">Standard ist die KIT-Anmeldung bei anny. Du kannst hier auch direkt deine Lieblingsseite bei anny eintragen.</span>
         </label>
+        <div className="hstack between" style={{ flexWrap: "nowrap" }}>
+          <span>
+            Automatisch buchen
+            <span className="small muted" style={{ display: "block" }}>
+              Ein Skript auf deinem Rechner oder Server bucht die offenen Zeiten für dich (scripts/bib-buchen).
+            </span>
+          </span>
+          <Toggle checked={p.autoBook} onChange={(v) => setP({ ...p, autoBook: v })} label="Automatisch buchen" />
+        </div>
+        {p.autoBook && (
+          <>
+            <label className="field">
+              Wunschplätze, der beliebteste zuerst
+              <textarea className="input" rows={4} value={p.seats.join("\n")} placeholder={"A2.186\nA2.141\nA2.162"} onChange={(e) => setP({ ...p, seats: e.target.value.split("\n").map((s) => s.trim()).filter(Boolean) })} />
+              <span className="small muted">Ein Platz pro Zeile, so wie anny ihn anzeigt (die Raumnummer reicht). Das Skript nimmt den ersten, der frei ist. Ohne Angabe nimmt es den ersten freien Platz. Jede Buchung meldet es an Orbit zurück, dann gilt der Zeitraum als gebucht.</span>
+            </label>
+          </>
+        )}
         <button className="btn primary block" onClick={() => save(p)}>
           Speichern
         </button>

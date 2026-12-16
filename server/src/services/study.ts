@@ -380,6 +380,136 @@ export async function moveBlock(db: Db, id: number, start: Date, now = new Date(
   return { block: getBlock(db, id)!, conflicts };
 }
 
+export const MIN_MANUAL_BLOCK_MIN = 15;
+export const MAX_MANUAL_BLOCK_MIN = 480;
+
+/** Titel eines Lernblocks wie im Planer: „Fachkürzel: Thema“. */
+function manualTitle(db: Db, subjectId: number, topicId: number | null): string {
+  const code = db.get<{ code: string }>("SELECT code FROM subjects WHERE id = ?", subjectId)?.code ?? "";
+  const topic = topicId ? db.get<{ title: string }>("SELECT title FROM topics WHERE id = ?", topicId) : undefined;
+  return `${code}: ${topic?.title ?? "Lernen"}`;
+}
+
+/** Prüft Fach und Thema und gibt das Thema zurück (404 und 400 mit deutscher Meldung). */
+function checkSubjectTopic(db: Db, subjectId: number, topicId: number | null): void {
+  if (!db.get("SELECT id FROM subjects WHERE id = ?", subjectId)) throw new HttpError(404, "Fach nicht gefunden");
+  if (topicId !== null) {
+    const topic = db.get<{ subject_id: number }>("SELECT subject_id FROM topics WHERE id = ?", topicId);
+    if (!topic) throw new HttpError(404, "Thema nicht gefunden");
+    if (topic.subject_id !== subjectId) throw new HttpError(400, "Das Thema gehört zu einem anderen Fach.");
+  }
+}
+
+function checkManualMinutes(minutes: number) {
+  if (!Number.isInteger(minutes) || minutes < MIN_MANUAL_BLOCK_MIN || minutes > MAX_MANUAL_BLOCK_MIN) {
+    throw new HttpError(400, `Ein Lernblock dauert zwischen ${MIN_MANUAL_BLOCK_MIN} Minuten und ${MAX_MANUAL_BLOCK_MIN / 60} Stunden.`);
+  }
+}
+
+function clashingBlock(db: Db, ignoreId: number, start: Date, end: Date): string | undefined {
+  return db.get<{ title: string }>(
+    "SELECT title FROM study_blocks WHERE id != ? AND status IN ('planned','done','partial') AND start_at < ? AND end_at > ?",
+    ignoreId,
+    end.toISOString(),
+    start.toISOString(),
+  )?.title;
+}
+
+/** Termine aus dem Kalender, die sich mit dem Zeitraum überschneiden (nur als Hinweis, kein Hindernis). */
+async function calendarConflicts(db: Db, start: Date, end: Date): Promise<string[]> {
+  if (!google.googleStatus(db).connected) return [];
+  try {
+    const events = dropFreeLectures(db, await google.listEvents(db, startOfDay(start), addDays(startOfDay(start), 1), { maxAgeMin: 10 }));
+    return events.filter((e) => !e.allDay && new Date(e.start) < end && new Date(e.end) > start).map((e) => e.title);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Lernblock von Hand anlegen: Fach, optional Thema, Start und Dauer. Er ist von Anfang an fixiert,
+ * bleibt also beim Neuplanen liegen, und sein Stoff zählt im Plan als schon verplant.
+ */
+export async function createBlock(
+  db: Db,
+  input: { subjectId: number; topicId?: number | null; start: Date; minutes: number; title?: string },
+  now = new Date(),
+): Promise<{ block: StudyBlock; conflicts: string[] }> {
+  const topicId = input.topicId ?? null;
+  checkSubjectTopic(db, input.subjectId, topicId);
+  checkManualMinutes(input.minutes);
+  if (input.start <= now) throw new HttpError(400, "Dahin geht es nicht mehr, die Zeit ist vorbei.");
+  const end = new Date(input.start.getTime() + input.minutes * 60_000);
+  const clash = clashingBlock(db, 0, input.start, end);
+  if (clash) throw new HttpError(409, `Da liegt schon „${clash}“.`);
+  const conflicts = await calendarConflicts(db, input.start, end);
+  const title = input.title?.trim() || manualTitle(db, input.subjectId, topicId);
+  const r = db.run(
+    "INSERT INTO study_blocks(subject_id, topic_id, kind, title, start_at, end_at, status, pinned, created_at) VALUES(?, ?, 'learn', ?, ?, ?, 'planned', 1, ?)",
+    input.subjectId,
+    topicId,
+    title,
+    input.start.toISOString(),
+    end.toISOString(),
+    new Date().toISOString(),
+  );
+  void syncBlocksToGoogle(db);
+  return { block: getBlock(db, Number(r.lastInsertRowid))!, conflicts };
+}
+
+/**
+ * Thema, Titel oder Dauer eines offenen Lernblocks ändern. Der Block wird dabei fixiert,
+ * damit der Planer die Änderung nicht beim Neuplanen überschreibt.
+ */
+export async function editBlock(
+  db: Db,
+  id: number,
+  patch: { topicId?: number | null; minutes?: number; title?: string },
+  now = new Date(),
+): Promise<{ block: StudyBlock; conflicts: string[] }> {
+  const b = getBlock(db, id);
+  if (!b) throw new HttpError(404, "Block nicht gefunden");
+  if (b.status !== "planned") throw new HttpError(400, "Nur offene Blöcke lassen sich ändern.");
+  if (b.kind !== "learn") throw new HttpError(400, "Nur Lernblöcke lassen sich ändern. Wiederholungen und Klausurvorbereitung plant Orbit selbst.");
+  if (new Date(b.start_at) <= now) throw new HttpError(400, "Der Block hat schon angefangen.");
+  const topicId = patch.topicId !== undefined ? patch.topicId : b.topic_id;
+  if (patch.topicId !== undefined) checkSubjectTopic(db, b.subject_id, topicId);
+  const start = new Date(b.start_at);
+  let end = new Date(b.end_at);
+  let conflicts: string[] = [];
+  if (patch.minutes !== undefined) {
+    checkManualMinutes(patch.minutes);
+    end = new Date(start.getTime() + patch.minutes * 60_000);
+    const clash = clashingBlock(db, id, start, end);
+    if (clash) throw new HttpError(409, `Dann überschneidet er sich mit „${clash}“.`);
+    conflicts = await calendarConflicts(db, start, end);
+  }
+  // Mehrere Themen in einem Block (parts) werden durch die Wahl eines Themas ersetzt
+  const topicChanged = patch.topicId !== undefined && (patch.topicId !== b.topic_id || b.parts !== null);
+  const title = patch.title?.trim() || (topicChanged ? manualTitle(db, b.subject_id, topicId) : b.title);
+  db.run(
+    "UPDATE study_blocks SET topic_id = ?, parts = ?, title = ?, end_at = ?, pinned = 1, reminded = 0, gcal_event_id = NULL WHERE id = ?",
+    topicId,
+    topicChanged ? null : b.parts,
+    title,
+    end.toISOString(),
+    id,
+  );
+  void syncBlocksToGoogle(db, b.gcal_event_id ? [b.gcal_event_id] : []);
+  return { block: getBlock(db, id)!, conflicts };
+}
+
+/** Von Hand angelegten oder fixierten Block löschen. Was Orbit selbst plant, wird mit „Später“ verschoben. */
+export function deleteBlock(db: Db, id: number, now = new Date()): void {
+  const b = getBlock(db, id);
+  if (!b) throw new HttpError(404, "Block nicht gefunden");
+  if (b.status !== "planned") throw new HttpError(400, "Nur offene Blöcke lassen sich löschen.");
+  if (!b.pinned) throw new HttpError(400, "Diesen Block plant Orbit selbst. Mit „Später“ verschiebst du ihn, oder verschieb ihn erst selbst, dann lässt er sich löschen.");
+  if (new Date(b.start_at) <= now) throw new HttpError(400, "Der Block hat schon angefangen.");
+  db.run("DELETE FROM study_blocks WHERE id = ?", id);
+  if (b.gcal_event_id) void syncBlocksToGoogle(db, [b.gcal_event_id]);
+}
+
 /** Fixierung lösen: beim nächsten Neuplanen darf Orbit den Block wieder verschieben. */
 export function setPinned(db: Db, id: number, pinned: boolean): StudyBlock | undefined {
   db.run("UPDATE study_blocks SET pinned = ? WHERE id = ?", pinned ? 1 : 0, id);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Db } from "../src/db.js";
 import { listSubjects, seedIfEmpty } from "../src/services/subjects.js";
-import { bookingReminderText, checkinsDue, isSeatBooking, rangeLabel, seatDays, seatRanges, setBooked, setLibraryPrefs } from "../src/services/library.js";
+import { bookingJobs, bookingReminderText, DEFAULT_LIBRARY_PREFS, checkinsDue, isSeatBooking, rangeLabel, seatDays, seatRanges, setBooked, setLibraryPrefs } from "../src/services/library.js";
 import { buildBriefing } from "../src/services/briefing.js";
 
 const at = (d: string, h: number, m = 0) => new Date(`${d}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00+01:00`);
@@ -106,5 +106,35 @@ describe("Bib-Platz: Stand und Erinnerungen", () => {
     setBooked(db, at("2027-01-13", 9, 45), at("2027-01-13", 13, 45), true, now);
     const e = await buildBriefing(db, "evening", at("2027-01-12", 21));
     expect(e.story?.join(" ")).toContain("Dein Bib-Platz morgen ab 9:45 ist gebucht.");
+  });
+});
+
+describe("Bib-Platz: Aufträge für das Buchungsskript", () => {
+  const now = at("2027-01-11", 0, 5);
+  const range = (date: string, status: "booked" | "partly" | "open", h = 9) => ({ start: at(date, h).toISOString(), end: at(date, h + 4).toISOString(), codes: ["OS"], blocks: 2, status });
+  const days = [
+    { date: "2027-01-12", bookable: true, opensToday: false, ranges: [range("2027-01-12", "booked"), range("2027-01-12", "open", 14)] },
+    { date: "2027-01-13", bookable: true, opensToday: false, ranges: [range("2027-01-13", "partly")] },
+    { date: "2027-01-14", bookable: true, opensToday: true, ranges: [range("2027-01-14", "open")] },
+    { date: "2027-01-15", bookable: false, opensToday: false, ranges: [range("2027-01-15", "open")] },
+  ];
+  const on = { ...DEFAULT_LIBRARY_PREFS, enabled: true, autoBook: true, seats: ["A2.186", "A2.141", "A2.165"] };
+
+  it("liefert nur offene Zeiten schon buchbarer Tage und den gewünschten Platz", () => {
+    const r = bookingJobs(on, days, now);
+    expect(r.seats).toEqual(["A2.186", "A2.141", "A2.165"]);
+    expect(r.jobs.map((j) => [j.date, j.partly, j.opensToday])).toEqual([
+      ["2027-01-12", false, false],
+      ["2027-01-13", true, false],
+      ["2027-01-14", false, true],
+    ]);
+  });
+  it("ist leer, solange Automatisch buchen oder die Bib-Planung aus ist", () => {
+    expect(bookingJobs({ ...on, autoBook: false }, days, now).jobs).toEqual([]);
+    expect(bookingJobs({ ...on, enabled: false }, days, now).jobs).toEqual([]);
+  });
+  it("überspringt Zeiten, die schon begonnen haben", () => {
+    const r = bookingJobs(on, days, at("2027-01-12", 15));
+    expect(r.jobs.map((j) => j.date)).toEqual(["2027-01-13", "2027-01-14"]);
   });
 });

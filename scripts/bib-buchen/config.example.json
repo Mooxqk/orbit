@@ -1,0 +1,7 @@
+{
+  "orbitUrl": "https://dein-orbit.example.de",
+  "orbitToken": "orb_… (in Orbit: Einstellungen → API-Tokens, am besten ein eigener Token „Bib-Skript“)",
+  "annyUrl": "https://anny.eu/en/book/2-lesesaal-naturwissenschaften-2-og-und-empore-kopie-nnlimpvbvg",
+  "sitzungsDatei": "sitzung.json",
+  "nurWunschplaetze": false
+}

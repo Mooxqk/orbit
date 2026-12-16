@@ -149,6 +149,29 @@ export function planRoutes(db: Db) {
     const { start } = await body(c, z.object({ start: isoDate }));
     return c.json(await study.moveBlock(db, id(c.req.param("id")), new Date(start)));
   });
+  // Lernblock von Hand: anlegen, Thema oder Dauer ändern, löschen
+  api.post("/plan/blocks", async (c) => {
+    const b = await body(
+      c,
+      z.object({
+        subjectId: z.number().int().positive(),
+        topicId: z.number().int().positive().nullable().optional(),
+        start: isoDate,
+        minutes: z.number().int().min(1).max(24 * 60),
+        title: z.string().max(120).optional(),
+      }),
+    );
+    const r = await study.createBlock(db, { subjectId: b.subjectId, topicId: b.topicId ?? null, start: new Date(b.start), minutes: b.minutes, title: b.title });
+    return c.json(r, 201);
+  });
+  api.put("/plan/blocks/:id/details", async (c) => {
+    const b = await body(c, z.object({ topicId: z.number().int().positive().nullable().optional(), minutes: z.number().int().min(1).max(24 * 60).optional(), title: z.string().max(120).optional() }));
+    return c.json(await study.editBlock(db, id(c.req.param("id")), b));
+  });
+  api.delete("/plan/blocks/:id", (c) => {
+    study.deleteBlock(db, id(c.req.param("id")));
+    return c.json({ ok: true });
+  });
   api.put("/plan/blocks/:id/pin", async (c) => {
     const { pinned } = await body(c, z.object({ pinned: z.boolean() }));
     const b = study.setPinned(db, id(c.req.param("id")), pinned);
