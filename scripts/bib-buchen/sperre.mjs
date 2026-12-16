@@ -17,6 +17,8 @@ export function sperren(pfad, { jetzt = Date.now(), alterMs = ALTER_STANDARD_MS 
       try {
         seit = Number(readFileSync(pfad, "utf8"));
       } catch {}
+      // Leere Datei: der andere Lauf legt sie gerade erst an, also nicht als veraltet löschen
+      if (!seit) seit = jetzt;
       if (jetzt - seit < alterMs) throw new Error(`Es läuft schon ein Lauf (${pfad}, jünger als ${Math.round(alterMs / 60_000)} Minuten).`);
       try {
         unlinkSync(pfad);
