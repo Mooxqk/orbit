@@ -4,7 +4,7 @@
 // Gebucht wird bei anny selbst: dort meldet man sich mit dem KIT-Konto an, das bleibt außerhalb von Orbit.
 
 import type { Db } from "../db.js";
-import { addDays, andList, endOfDay, hm, startOfDay, ymd } from "../lib/time.js";
+import { addDays, andList, atMinutes, endOfDay, hm, parseHm, startOfDay, ymd } from "../lib/time.js";
 import { listBlocks } from "./study.js";
 import { listSubjects } from "./subjects.js";
 import { isSeatBooking } from "./lectures.js";
@@ -29,6 +29,19 @@ export interface LibraryPrefs {
   autoBook: boolean;
   /** Wunschplätze in Reihenfolge der Beliebtheit, so wie anny sie anzeigt (z. B. „A2.186“); leer = erster freier */
   seats: string[];
+  /**
+   * Feste Wochenzeiten für den Bib-Platz, unabhängig von den Lernblöcken (zum Beispiel Montag 9:45–14:00).
+   * Sobald es welche gibt, richten sich Anzeige, Erinnerung und Buchungsskript nur noch danach.
+   */
+  slots: SeatSlot[];
+}
+
+export interface SeatSlot {
+  /** Wochentag, 0 = Sonntag */
+  day: number;
+  /** HH:MM */
+  from: string;
+  to: string;
 }
 
 /** KIT-Anmeldung bei anny (Link von der Reservierungsseite der KIT-Bibliothek) */
@@ -36,7 +49,25 @@ export const KIT_ANNY_URL = "https://auth.anny.eu/start-session?entityId=https:/
 /** Einzelplätze: höchstens 5 Stunden pro Buchung */
 export const MAX_BOOKING_MIN = 300;
 
-export const DEFAULT_LIBRARY_PREFS: LibraryPrefs = { enabled: false, days: [1, 2, 3, 4, 5], url: KIT_ANNY_URL, daysAhead: 3, remindAt: "08:30", checkinMin: 15, mergeGapMin: 105, autoBook: false, seats: [] };
+const WD = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
+const HM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** Prüft die festen Wochenzeiten: gültige Uhrzeiten, Ende nach Beginn, höchstens 5 Stunden, keine Überschneidung am selben Tag. Gibt den Fehlertext zurück oder null. */
+export function slotsProblem(slots: SeatSlot[]): string | null {
+  const label = (s: SeatSlot) => `${WD[s.day]} ${s.from}–${s.to}`;
+  for (const s of slots) {
+    if (!HM_RE.test(s.from) || !HM_RE.test(s.to)) return `Ungültige Uhrzeit bei ${label(s)}.`;
+    const len = parseHm(s.to) - parseHm(s.from);
+    if (len <= 0) return `${label(s)}: Das Ende muss nach dem Beginn liegen.`;
+    if (len > MAX_BOOKING_MIN) return `${label(s)}: Ein Einzelplatz lässt sich höchstens 5 Stunden buchen. Lege dafür zwei Zeiten an.`;
+  }
+  for (const a of slots)
+    for (const b of slots)
+      if (a !== b && a.day === b.day && parseHm(a.from) < parseHm(b.to) && parseHm(b.from) < parseHm(a.to)) return `${label(a)} und ${label(b)} überschneiden sich.`;
+  return null;
+}
+
+export const DEFAULT_LIBRARY_PREFS: LibraryPrefs = { enabled: false, days: [1, 2, 3, 4, 5], url: KIT_ANNY_URL, daysAhead: 3, remindAt: "08:30", checkinMin: 15, mergeGapMin: 105, autoBook: false, seats: [], slots: [] };
 
 export function getLibraryPrefs(db: Db): LibraryPrefs {
   return { ...DEFAULT_LIBRARY_PREFS, ...db.getSetting<Partial<LibraryPrefs>>("library.prefs", {}) };
@@ -148,6 +179,17 @@ export function seatDays(
   const out: SeatDay[] = [];
   for (let i = 0; i < days; i++) {
     const day = addDays(startOfDay(now), i);
+    if (prefs.slots.length) {
+      // Feste Wochenzeiten statt Lernblöcke: nur, was noch nicht vorbei ist
+      const ranges = prefs.slots
+        .filter((s) => s.day === day.getDay())
+        .sort((a, b) => parseHm(a.from) - parseHm(b.from))
+        .map((s) => ({ start: atMinutes(day, parseHm(s.from)), end: atMinutes(day, parseHm(s.to)) }))
+        .filter((r) => r.end > now)
+        .map((r) => ({ start: r.start.toISOString(), end: r.end.toISOString(), codes: [] as string[], blocks: 0, status: statusOf(r, bookings) }));
+      if (ranges.length) out.push({ date: ymd(day), bookable: i <= prefs.daysAhead, opensToday: i === prefs.daysAhead, ranges });
+      continue;
+    }
     if (!prefs.days.includes(day.getDay())) continue;
     const blocks = listBlocks(db, day, endOfDay(day))
       .filter((b) => b.status === "planned" && new Date(b.end_at) > now)

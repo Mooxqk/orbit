@@ -2,6 +2,8 @@
 
 Das Skript holt von Orbit, welche Bib-Zeiten noch offen sind, bucht sie bei anny und meldet jede Buchung an Orbit zurück. Orbit markiert den Tag dann als gebucht und lässt die Lernblöcke darin beim Neuplanen liegen. Es läuft auf dem Server, auch wenn dein Rechner aus ist.
 
+Welche Zeiten gebucht werden, legst du in Orbit unter **Bib-Platz → Einstellungen → Feste Bib-Zeiten pro Woche** fest, zum Beispiel Montag 9:45–14:00 (höchstens 5 Stunden je Zeit). Ohne feste Zeiten richtet sich das Skript nach deinen Lernblöcken.
+
 ## So funktioniert es
 
 - **Kein Browser, kein Passwort.** Das Skript spricht die dokumentierte Kunden-Schnittstelle von anny an (`b.anny.eu`, [docs.anny.co](https://docs.anny.co/developers/api-reference/customer)). Ein Browser-Roboter wird von anny gesperrt („403 – blocked“). Das Skript braucht ihn nicht und versucht auch nicht, die Sperre zu umgehen.

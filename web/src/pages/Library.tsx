@@ -16,6 +16,14 @@ export interface LibraryPrefs {
   mergeGapMin: number;
   autoBook: boolean;
   seats: string[];
+  /** Feste Wochenzeiten, unabhängig von den Lernblöcken */
+  slots: SeatSlot[];
+}
+
+export interface SeatSlot {
+  day: number;
+  from: string;
+  to: string;
 }
 
 export interface SeatRange {
@@ -65,7 +73,7 @@ export function SeatRow({ r, bookable, url, onChange, from }: { r: SeatRange; bo
           <span className={`chip seat-${booked ? "booked" : bookable ? "open" : "later"}`}>{chip}</span>
         </div>
         <div className="meta">
-          {r.codes.join(", ")} · {r.blocks === 1 ? "1 Lernblock" : `${r.blocks} Lernblöcke`}
+          {r.blocks === 0 ? "Feste Zeit" : `${r.codes.join(", ")} · ${r.blocks === 1 ? "1 Lernblock" : `${r.blocks} Lernblöcke`}`}
         </div>
       </div>
       <div className="seat-actions">
@@ -97,7 +105,7 @@ export function Library() {
           {data.prefs.enabled ? (
             data.days.length === 0 ? (
               <div className="card">
-                <Empty>In den nächsten Tagen liegen keine Lernblöcke an deinen Bib-Tagen.</Empty>
+                <Empty>{data.prefs.slots.length ? "In den nächsten Tagen liegt keine deiner festen Bib-Zeiten an." : "In den nächsten Tagen liegen keine Lernblöcke an deinen Bib-Tagen."}</Empty>
               </div>
             ) : (
               data.days.map((d) => (
@@ -135,6 +143,51 @@ export function Library() {
   );
 }
 
+/** Feste Wochenzeiten für den Bib-Platz, zum Beispiel Montag 9:45–14:00 */
+function SlotEditor({ slots, onChange }: { slots: SeatSlot[]; onChange: (s: SeatSlot[]) => void }) {
+  const [day, setDay] = useState(1);
+  const [from, setFrom] = useState("09:45");
+  const [to, setTo] = useState("14:00");
+  const sorted = [...slots].sort((a, b) => ((a.day + 6) % 7) - ((b.day + 6) % 7) || a.from.localeCompare(b.from));
+  const label = (d: number) => WEEKDAYS.find(([n]) => n === d)?.[1] ?? "";
+  return (
+    <div>
+      <div style={{ marginBottom: 6 }}>Feste Bib-Zeiten pro Woche</div>
+      <div className="small muted" style={{ marginBottom: 8 }}>
+        Wenn du hier Zeiten einträgst, richten sich Anzeige, Erinnerung und automatische Buchung nur nach ihnen und nicht mehr nach deinen Lernblöcken. Ein Platz lässt sich höchstens 5 Stunden buchen.
+      </div>
+      {sorted.length > 0 && (
+        <div className="stack" style={{ gap: 6, marginBottom: 8 }}>
+          {sorted.map((s) => (
+            <div key={`${s.day}-${s.from}`} className="hstack between" style={{ flexWrap: "nowrap" }}>
+              <span>
+                {label(s.day)} {s.from}–{s.to}
+              </span>
+              <button type="button" className="btn small" aria-label={`${label(s.day)} ${s.from} bis ${s.to} entfernen`} onClick={() => onChange(slots.filter((x) => x !== s))}>
+                Entfernen
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="hstack" style={{ flexWrap: "wrap", gap: 6 }}>
+        <select className="input" style={{ width: "auto" }} value={day} onChange={(e) => setDay(Number(e.target.value))} aria-label="Wochentag">
+          {WEEKDAYS.map(([d, l]) => (
+            <option key={d} value={d}>
+              {l}
+            </option>
+          ))}
+        </select>
+        <input className="input" type="time" style={{ width: 110 }} value={from} onChange={(e) => setFrom(e.target.value)} aria-label="Beginn" />
+        <input className="input" type="time" style={{ width: 110 }} value={to} onChange={(e) => setTo(e.target.value)} aria-label="Ende" />
+        <button type="button" className="btn small" disabled={!from || !to || slots.some((s) => s.day === day && s.from === from && s.to === to)} onClick={() => onChange([...slots, { day, from, to }])}>
+          Hinzufügen
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function LibrarySettings({ initial, onSaved }: { initial: LibraryPrefs; onSaved: () => void }) {
   const [p, setP] = useState(initial);
   const save = (next: LibraryPrefs) => void act(() => put("/library/prefs", next), "Gespeichert").then(onSaved);
@@ -154,6 +207,8 @@ function LibrarySettings({ initial, onSaved }: { initial: LibraryPrefs; onSaved:
             label="Bib-Platz planen"
           />
         </div>
+        <SlotEditor slots={p.slots} onChange={(slots) => setP({ ...p, slots })} />
+        {p.slots.length === 0 && (
         <div>
           <div className="small muted" style={{ marginBottom: 6 }}>
             An diesen Tagen lernst du in der Bib
@@ -169,6 +224,7 @@ function LibrarySettings({ initial, onSaved }: { initial: LibraryPrefs; onSaved:
             })}
           </div>
         </div>
+        )}
         <div className="hstack between" style={{ flexWrap: "nowrap" }}>
           <span>Erinnerung zum Buchen</span>
           <span className="hstack" style={{ flexWrap: "nowrap" }}>
