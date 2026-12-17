@@ -48,6 +48,14 @@ export interface SessionData {
   [k: string]: unknown;
 }
 
+function safeDecode(v: string): string {
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return v;
+  }
+}
+
 function jwtClaims(jwt: string): { exp?: number; aud?: string } {
   try {
     return JSON.parse(Buffer.from(jwt.split(".")[1], "base64url").toString("utf8"));
@@ -70,8 +78,24 @@ export function parseSessionFile(text: string): { data?: SessionData; error?: st
   const refresh = (cookies as Cookie[]).find((c) => isAnny(c, REFRESH_COOKIE));
   if (!refresh?.value) return { error: "In der Datei fehlt die anny-Anmeldung. Bitte das Anmelde-Skript bis zur Buchungsseite durchlaufen lassen." };
   if (refresh.expires > 0 && refresh.expires * 1000 < Date.now()) return { error: "Die Anmeldung in der Datei ist abgelaufen. Bitte neu anmelden." };
-  // nur was gebraucht wird: anny-Cookies, nichts von anderen Seiten
-  return { data: { cookies: (cookies as Cookie[]).filter((c) => /(^|\.)anny\.eu$/.test(String(c?.domain))) } };
+  // nur was gebraucht wird: die beiden Schlüssel der Buchungsseite. Nichts von auth.anny.eu (dort liegt ein Jahr lang gültiges „angemeldet bleiben“) und nichts von anderen Seiten
+  return { data: { cookies: (cookies as Cookie[]).filter(isShopCookie) } };
+}
+
+const isShopCookie = (c: Cookie) => (c?.name === ACCESS_COOKIE || c?.name === REFRESH_COOKIE) && /(^|\.)anny\.eu$/.test(String(c.domain)) && !String(c.domain).includes("auth.");
+
+/**
+ * Nur der Wert des Cookies „anny_shop_refresh_token“ (aus den Entwicklerwerkzeugen des Browsers), ohne Skript und ohne Datei.
+ * Gilt als Sitzung, die Orbit sofort erneuert; der Zugangsschlüssel kommt dann von anny.
+ */
+export function parseRefreshToken(text: string): { data?: SessionData; error?: string } {
+  const v = text.trim().replace(/^anny_shop_refresh_token\s*[=\t]\s*/i, "").replace(/^["\x27]|["\x27;]+$/g, "").trim();
+  if (!v) return { error: "Das Feld ist leer." };
+  if (/\s/.test(v) || v.startsWith("{") || v.length < 20 || v.length > 4000 || !/^[A-Za-z0-9._~+/=%-]+$/.test(v)) {
+    return { error: "Das sieht nicht nach dem Wert des Cookies „anny_shop_refresh_token“ aus. Es ist eine lange Zeichenfolge ohne Leerzeichen. Alternativ geht die Datei sitzung.json." };
+  }
+  const expires = Math.floor((Date.now() + REFRESH_DAYS * 86_400_000) / 1000);
+  return { data: { cookies: [{ name: REFRESH_COOKIE, value: v, domain: "anny.eu", path: "/", expires, httpOnly: true, secure: true, sameSite: "Lax" }] } };
 }
 
 /** In-Prozess-Sperre pro Schlüssel: anny entwertet bei jeder Erneuerung den alten Erneuerungsschlüssel, es darf also nur einer erneuern. */
@@ -103,11 +127,11 @@ export class Session {
   }
   private get access(): string | null {
     const c = this.cookie(ACCESS_COOKIE);
-    return c ? decodeURIComponent(c.value) : null;
+    return c ? safeDecode(c.value) : null;
   }
   private get refresh(): string | null {
     const c = this.cookie(REFRESH_COOKIE);
-    return c ? decodeURIComponent(c.value) : null;
+    return c ? safeDecode(c.value) : null;
   }
   /** Bis wann gilt der Erneuerungsschlüssel (ms), 0 = unbekannt */
   get refreshUntil(): number {
@@ -158,6 +182,8 @@ export class Session {
     if (!j.access_token) throw new AnnyError("Erneuerung der Anmeldung ohne Zugangsschlüssel beantwortet", r.status);
     this.setCookie(ACCESS_COOKIE, j.access_token, Math.floor((now + (j.expires_in ?? 3600) * 1000) / 1000));
     if (j.refresh_token) this.setCookie(REFRESH_COOKIE, j.refresh_token, Math.floor((now + REFRESH_DAYS * 86_400_000) / 1000));
+    // aufräumen: ältere Uploads enthielten mehr Cookies als nötig
+    this.data.cookies = this.data.cookies.filter(isShopCookie);
     // sofort festhalten: der alte Erneuerungsschlüssel ist jetzt ungültig
     this.db.setSetting(SESSION_KEY, this.data);
     return this.access!;

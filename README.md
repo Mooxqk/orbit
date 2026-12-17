@@ -64,8 +64,10 @@ Jedes Konto kann mit der eigenen anny-Anmeldung direkt in Orbit buchen lassen, o
 
 1. In den Bib-Einstellungen „Bib-Platz planen“ und „Automatisch buchen“ einschalten und die Wunschplätze eintragen.
 2. Unter **Anmeldung bei anny** den Link der Buchungsseite deines Lesesaals eintragen.
-3. Auf deinem Rechner im Ordner `scripts/bib-buchen`: `npm install`, dann `node bib-buchen.mjs --anmelden --annyurl <Link der Buchungsseite>`. Du meldest dich im Browserfenster mit deinem KIT-Konto an, danach liegt eine `sitzung.json` im Ordner.
-4. Die `sitzung.json` in Orbit hochladen. Mit **Jetzt nachsehen und buchen** kannst du es gleich ausprobieren.
+3. Am Computer in einem **privaten Browserfenster** bei anny mit dem KIT-Konto anmelden. Mit F12 unter Anwendung (Firefox: Speicher) → Cookies → anny.eu den Wert von `anny_shop_refresh_token` kopieren, in Orbit einfügen und speichern. Das Fenster danach schließen, ohne dich bei anny abzumelden. Mehr braucht es nicht, auch kein Skript. Am Handy geht das nicht.
+4. Mit **Jetzt nachsehen und buchen** kannst du es gleich ausprobieren.
+
+Für Entwickler gibt es als zweiten Weg das Skript: im Ordner `scripts/bib-buchen` `npm install`, dann `node bib-buchen.mjs --anmelden --annyurl "<Link der Buchungsseite>"`. Die entstehende `sitzung.json` lädst du in Orbit hoch.
 
 Die Datei enthält nur anny-Zugangsschlüssel, nie dein KIT-Passwort. Orbit legt sie in der Datenbank deines Kontos ab, zeigt sie nie wieder an und nimmt sie nicht in die Sicherung zum Herunterladen auf. Wer Zugriff auf den Server hat, kann damit aber in deinem Namen buchen. Läuft die Anmeldung ab (Push „Bib-Platz nicht gebucht“), melde dich auf dem Rechner neu an und lade die Datei erneut hoch. Hat ein Konto die Anmeldung in Orbit hinterlegt, tut das Skript `bib-buchen.mjs` nichts mehr; den Cron-Job dafür kannst du abschalten.
 

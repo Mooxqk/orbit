@@ -12,7 +12,7 @@ vi.mock("../src/services/push.js", () => ({
 const { Db } = await import("../src/db.js");
 const { setLibraryPrefs, seatDays, getScriptStatus, manualBookings } = await import("../src/services/library.js");
 const { setBookDecision } = await import("../src/services/library.js");
-const { SESSION_KEY, parseSessionFile } = await import("../src/services/anny.js");
+const { SESSION_KEY, parseRefreshToken, parseSessionFile } = await import("../src/services/anny.js");
 const { annyBookingsView, autoBook, annyConfigured, annyStatus, dueRunTime, removeAnnySession, saveAnnySession } = await import("../src/services/bib-run.js");
 const { tick } = await import("../src/services/jobs.js");
 
@@ -103,6 +103,34 @@ describe("Bib-Platz in Orbit: Anmeldung bei anny", () => {
     expect(stored).not.toContain("rt1");
     expect(annyStatus(db)).toMatchObject({ configured: true });
     expect(JSON.stringify(annyStatus(db))).not.toContain("rt2");
+  });
+
+  it("nimmt nur die beiden Schlüssel der Buchungsseite aus der Datei, nichts von auth.anny.eu", () => {
+    const file = JSON.stringify({
+      cookies: [
+        { name: "anny_shop_refresh_token", value: "rt1", domain: "anny.eu", path: "/", expires: inDays(7) },
+        { name: "anny_shop_jwt", value: jwt(1), domain: "anny.eu", path: "/", expires: 1 },
+        { name: "remember_web_x", value: "lang", domain: "auth.anny.eu", path: "/", expires: inDays(300) },
+        { name: "JSESSIONID", value: "kit", domain: "idp.scc.kit.edu", path: "/", expires: -1 },
+      ],
+    });
+    expect(parseSessionFile(file).data?.cookies.map((c) => c.name)).toEqual(["anny_shop_refresh_token", "anny_shop_jwt"]);
+  });
+
+  it("nimmt auch nur den Wert des Cookies aus dem Browser und erneuert ihn sofort", async () => {
+    const db = new Db(":memory:");
+    const token = "def50200abcdef0123456789abcdef0123456789";
+    expect(parseRefreshToken(`anny_shop_refresh_token=${token}`).data?.cookies[0].value).toBe(token);
+    expect(parseRefreshToken(`"${token}"`).data?.cookies[0].value).toBe(token);
+    expect(parseRefreshToken("zu kurz").error).toMatch(/nicht nach dem Wert/);
+    expect(parseRefreshToken("das hat Leerzeichen und ist viel zu lang für einen Schlüssel").error).toMatch(/nicht nach dem Wert/);
+    expect(parseRefreshToken("   ").error).toMatch(/leer/);
+    expect(await saveAnnySession(db, token)).toEqual({ bookings: 0 });
+    const stored = JSON.stringify(db.getSetting(SESSION_KEY, null));
+    expect(stored).toContain("rt2");
+    expect(stored).not.toContain(token);
+    const bad = await saveAnnySession(new Db(":memory:"), "kein Schlüssel!").catch((e: Error) => e.message);
+    expect(bad).toMatch(/nicht nach dem Wert/);
   });
 
   it("verwirft die Datei, wenn anny ablehnt, und lässt eine alte Anmeldung stehen", async () => {

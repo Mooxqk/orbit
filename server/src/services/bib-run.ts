@@ -5,7 +5,7 @@
 import type { Db } from "../db.js";
 import { HttpError } from "../lib/http.js";
 import { addDays, hm, parseHm, ymd } from "../lib/time.js";
-import { NotConfigured, NotYetOpen, Session, SESSION_KEY, SessionExpired, bookRange, loadRoom, ownBookings, parseSessionFile, withLock } from "./anny.js";
+import { NotConfigured, NotYetOpen, Session, SESSION_KEY, SessionExpired, bookRange, loadRoom, ownBookings, parseRefreshToken, parseSessionFile, withLock } from "./anny.js";
 import { eventsFor } from "./briefing.js";
 import { bookingJobs, getLibraryPrefs, rangeLabel, seatDays, setBooked, setScriptStatus, type SeatDay } from "./library.js";
 import { sendPush } from "./push.js";
@@ -41,7 +41,8 @@ export function dueRunTime(time: string, done: (t: string) => boolean): string |
 
 /** Speichert die hochgeladene Sitzungsdatei, erst nachdem anny sie angenommen hat (Erneuerung und Abfrage der Buchungen). */
 export async function saveAnnySession(db: Db, fileText: string): Promise<{ bookings: number }> {
-  const parsed = parseSessionFile(fileText);
+  // entweder der Inhalt der Datei sitzung.json oder nur der Wert des Cookies „anny_shop_refresh_token“
+  const parsed = fileText.trim().startsWith("{") ? parseSessionFile(fileText) : parseRefreshToken(fileText);
   if (!parsed.data) throw new HttpError(400, parsed.error!);
   const old = db.getSetting(SESSION_KEY, null);
   db.setSetting(SESSION_KEY, parsed.data);
