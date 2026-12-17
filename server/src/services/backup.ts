@@ -84,10 +84,10 @@ export function backupBeforeMigration(raw: { exec(sql: string): void }, dbPath: 
 export function exportCopy(db: Db): string {
   const target = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "orbit-export-")), "orbit.db");
   copyDatabase(db, target);
-  // Der KI-Schlüssel gehört nicht in eine Datei, die man herunterlädt und weitergibt
+  // Der KI-Schlüssel und die anny-Anmeldung gehören nicht in eine Datei, die man herunterlädt und weitergibt
   const copy = new DatabaseSync(target);
   try {
-    copy.exec("PRAGMA secure_delete = ON; DELETE FROM settings WHERE key = 'ai.key'; VACUUM"); // VACUUM, damit der Schlüssel auch nicht in freien Seiten der Datei bleibt
+    copy.exec("PRAGMA secure_delete = ON; DELETE FROM settings WHERE key IN ('ai.key', 'library.anny.session'); VACUUM"); // VACUUM, damit der Schlüssel auch nicht in freien Seiten der Datei bleibt
   } finally {
     copy.close();
   }

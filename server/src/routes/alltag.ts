@@ -14,6 +14,8 @@ import { bookingJobs, getLibraryPrefs, getScriptStatus, scriptView, setScriptSta
 import { sendPush } from "../services/push.js";
 import { body } from "../lib/http.js";
 import { ymdSchema } from "./shared.js";
+import { HttpError } from "../lib/http.js";
+import { annyConfigured, annyStatus, autoBookNow, removeAnnySession, saveAnnySession } from "../services/bib-run.js";
 
 export function alltagRoutes(db: Db) {
   const api = new Hono();
@@ -23,14 +25,16 @@ export function alltagRoutes(db: Db) {
     const now = new Date();
     const prefs = getLibraryPrefs(db);
     const script = scriptView(getScriptStatus(db), now);
-    if (!prefs.enabled) return c.json({ prefs, days: [], script });
+    if (!prefs.enabled) return c.json({ prefs, days: [], script, anny: annyStatus(db) });
     const events = (await Promise.all([0, 1, 2, 3, 4, 5, 6].map((i) => eventsFor(db, addDays(now, i), [])))).flat();
-    return c.json({ prefs, days: seatDays(db, now, events, 7), script });
+    return c.json({ prefs, days: seatDays(db, now, events, 7), script, anny: annyStatus(db) });
   });
   // Für das Buchungsskript (scripts/bib-buchen): was ist noch zu buchen, und welcher Platz soll es sein
   api.get("/library/jobs", async (c) => {
     const now = new Date();
     const prefs = getLibraryPrefs(db);
+    // Bucht Orbit selbst (eigene anny-Anmeldung hinterlegt), darf das Skript nicht zusätzlich buchen: zwei Erneuerer entwerten sich gegenseitig die Anmeldung
+    if (annyConfigured(db)) return c.json({ ...bookingJobs(prefs, [], now), inApp: true });
     if (!prefs.enabled || !prefs.autoBook) return c.json(bookingJobs(prefs, [], now));
     const events = (await Promise.all([0, 1, 2, 3, 4, 5, 6].map((i) => eventsFor(db, addDays(now, i), [])))).flat();
     return c.json(bookingJobs(prefs, seatDays(db, now, events, 7), now));
@@ -48,6 +52,19 @@ export function alltagRoutes(db: Db) {
         mergeGapMin: z.number().int().min(0).max(240).optional(),
         autoBook: z.boolean().optional(),
         seats: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+        annyRoom: z
+          .string()
+          .trim()
+          .max(300)
+          .refine((v) => {
+            if (v === "") return true;
+            try {
+              return /^https:\/\//.test(v) && /(^|\.)anny\.eu$/.test(new URL(v).hostname);
+            } catch {
+              return false;
+            }
+          }, "Der Link muss die Buchungsseite bei anny sein (https://…anny.eu/…)")
+          .optional(),
         slots: z
           .array(z.object({ day: z.number().int().min(0).max(6), from: z.string().regex(/^\d{2}:\d{2}$/), to: z.string().regex(/^\d{2}:\d{2}$/) }))
           .max(14)
@@ -57,6 +74,21 @@ export function alltagRoutes(db: Db) {
     const problem = patch.slots ? slotsProblem(patch.slots) : null;
     if (problem) return c.json({ error: problem }, 400);
     return c.json(setLibraryPrefs(db, patch));
+  });
+  // Anmeldung bei anny für das Buchen in Orbit: die Datei sitzung.json aus dem Anmelde-Skript hochladen
+  api.put("/library/anny/session", async (c) => {
+    const { file } = await body(c, z.object({ file: z.string().min(2).max(400_000) }));
+    const r = await saveAnnySession(db, file);
+    return c.json({ ...annyStatus(db), bookings: r.bookings });
+  });
+  api.delete("/library/anny/session", (c) => {
+    removeAnnySession(db);
+    return c.json(annyStatus(db));
+  });
+  // „Jetzt nachsehen“: bucht sofort, was offen und buchbar ist, und sagt, was passiert ist
+  api.post("/library/anny/run", async (c) => {
+    if (!annyConfigured(db)) throw new HttpError(400, "Die Anmeldung bei anny ist nicht eingerichtet.");
+    return c.json(await autoBookNow(db, new Date(), { push: false }));
   });
   api.post("/library/booked", async (c) => {
     const b = await body(c, z.object({ start: z.string().datetime({ offset: true }), end: z.string().datetime({ offset: true }), booked: z.boolean() }));

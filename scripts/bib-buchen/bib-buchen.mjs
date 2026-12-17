@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Bucht die offenen Bib-Zeiten aus Orbit bei anny und meldet jede Buchung an Orbit zurück.
 // Aufruf:  node bib-buchen.mjs [--trockenlauf] [--anmelden] [--pruefen] [--testbuchung <Start>] [--config pfad/zur/config.json]
+//   Nur für die Anmeldung reicht:  node bib-buchen.mjs --anmelden --annyurl <Buchungsseite des Lesesaals>
+//   (ohne config.json). Die entstehende sitzung.json lädst du in Orbit hoch (Bib-Platz → Anmeldung bei anny), dann bucht Orbit selbst.
 //   (ohne Option)       bucht, was Orbit als offen meldet
 //   --trockenlauf       zeigt nur, was gebucht würde
 //   --pruefen           prüft die gespeicherte Sitzung und fragt deine Buchungen ab (bucht nichts)
@@ -26,6 +28,12 @@ const zeit = (iso) => new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit
 const log = (...a) => console.log(new Date().toLocaleString("de-DE"), ...a);
 
 function ladeConfig() {
+  // Anmelden braucht nur die Buchungsseite: ohne config.json genügt --annyurl (für Orbit-Konten, die in Orbit selbst buchen lassen)
+  if (flag("--anmelden") && !existsSync(configPfad)) {
+    const url = wert("--annyurl");
+    if (!url) throw new Error("Gib die Buchungsseite des Lesesaals an: node bib-buchen.mjs --anmelden --annyurl https://… (oder lege eine config.json an).");
+    return { annyUrl: url, sitzungsDatei: resolve(wert("--ausgabe") ?? "sitzung.json") };
+  }
   if (!existsSync(configPfad)) throw new Error(`Keine Konfiguration gefunden: ${configPfad}. Kopiere config.example.json nach config.json und trage deine Werte ein.`);
   const c = JSON.parse(readFileSync(configPfad, "utf8"));
   c.orbitToken = process.env.ORBIT_TOKEN || c.orbitToken;
@@ -163,6 +171,7 @@ async function main() {
   if (flag("--testbuchung")) return testbuchung(c, wert("--testbuchung"));
 
   const antwort = await orbit(c, "/library/jobs");
+  if (antwort.inApp) return log("Orbit bucht für dieses Konto selbst (Anmeldung bei anny in Orbit hinterlegt). Das Skript tut nichts und sollte aus dem Zeitplan (cron) genommen werden.");
   if (!antwort.autoBook) return log("„Automatisch buchen“ ist in Orbit aus (Bib-Platz → Einstellungen). Nichts zu tun.");
   const offen = antwort.jobs.filter((j) => !j.partly);
   const teilweise = antwort.jobs.filter((x) => x.partly);

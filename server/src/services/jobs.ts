@@ -19,6 +19,7 @@ import { notionConfigured, syncNotion } from "./notion.js";
 import { buildWeekReview, reviewPushText } from "./review.js";
 import { makeBackup } from "./backup.js";
 import { aiEnabled } from "./ai.js";
+import { annyConfigured, autoBookNow, dueRunTime } from "./bib-run.js";
 import { writeAiStory } from "./ai-briefing.js";
 import { bookingReminderText, checkinsDue, getLibraryPrefs, getScriptStatus, scriptView, seatDays } from "./library.js";
 
@@ -203,6 +204,11 @@ export async function tick(db: Db, now = new Date()) {
         const text = bookingReminderText(days, now, lib.enabled && lib.autoBook);
         if (text) await sendPush(db, { title: "Bib-Platz buchen", body: text, url: "/bib", tag: "library-book" });
       });
+    }
+    // Automatisch buchen in Orbit (eigene anny-Anmeldung des Kontos): morgens und rund um 20 Uhr nachsehen
+    if (lib.autoBook && annyConfigured(db)) {
+      const t = dueRunTime(time, (x) => db.getSetting<string | null>(`jobs.anny-${x}`, null) === today);
+      if (t && once(db, `anny-${t}`, today)) await safe("Bib-Buchung", () => autoBookNow(db, now));
     }
     // Buchungsskript: seit über einem Tag stumm oder Anmeldung läuft bald ab, einmal am Tag ab 9 Uhr (mit der Meldung, nicht erst beim Scheitern)
     const script = lib.autoBook ? scriptView(getScriptStatus(db), now) : null;

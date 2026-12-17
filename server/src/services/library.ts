@@ -34,6 +34,8 @@ export interface LibraryPrefs {
    * Sobald es welche gibt, richten sich Anzeige, Erinnerung und Buchungsskript nur noch danach.
    */
   slots: SeatSlot[];
+  /** Buchungsseite des Lesesaals bei anny (…/book/<name>), für das Buchen in Orbit selbst */
+  annyRoom: string;
 }
 
 export interface SeatSlot {
@@ -67,7 +69,7 @@ export function slotsProblem(slots: SeatSlot[]): string | null {
   return null;
 }
 
-export const DEFAULT_LIBRARY_PREFS: LibraryPrefs = { enabled: false, days: [1, 2, 3, 4, 5], url: KIT_ANNY_URL, daysAhead: 3, remindAt: "08:30", checkinMin: 15, mergeGapMin: 105, autoBook: false, seats: [], slots: [] };
+export const DEFAULT_LIBRARY_PREFS: LibraryPrefs = { enabled: false, days: [1, 2, 3, 4, 5], url: KIT_ANNY_URL, daysAhead: 3, remindAt: "08:30", checkinMin: 15, mergeGapMin: 105, autoBook: false, seats: [], slots: [], annyRoom: "" };
 
 export function getLibraryPrefs(db: Db): LibraryPrefs {
   return { ...DEFAULT_LIBRARY_PREFS, ...db.getSetting<Partial<LibraryPrefs>>("library.prefs", {}) };
@@ -323,6 +325,8 @@ export interface ScriptStatus {
   errors: number;
   /** Bis wann die Anmeldung bei anny gilt (ISO), null = unbekannt */
   sessionUntil: string | null;
+  /** Gebucht hat Orbit selbst (nicht das Skript auf dem Server) */
+  inApp?: boolean;
 }
 
 export function getScriptStatus(db: Db): ScriptStatus | null {
@@ -365,18 +369,19 @@ export function scriptView(st: ScriptStatus | null, now: Date): ScriptView | nul
   if (st.errors) parts.push(st.errors === 1 ? "1 Fehler" : `${st.errors} Fehler`);
   const lastRun = `Zuletzt gelaufen ${when} ${hm(at).replace(/^0/, "")} Uhr${parts.length ? `: ${parts.join(", ")}` : ": nichts zu buchen"}`;
   const warnings: string[] = [];
-  if (now.getTime() - at.getTime() > SCRIPT_STALE_HOURS * 3_600_000) warnings.push("Das Skript hat sich seit mehr als einem Tag nicht gemeldet. Läuft der Zeitplan auf dem Server noch?");
-  if (st.errors) warnings.push("Beim letzten Lauf gab es ein Problem. Die Einzelheiten stehen im Protokoll (lauf.log) auf dem Server.");
+  if (now.getTime() - at.getTime() > SCRIPT_STALE_HOURS * 3_600_000) warnings.push(st.inApp ? "Orbit hat seit mehr als einem Tag nicht nachgesehen. Läuft der Server noch?" : "Das Skript hat sich seit mehr als einem Tag nicht gemeldet. Läuft der Zeitplan auf dem Server noch?");
+  if (st.errors) warnings.push(st.inApp ? "Beim letzten Lauf gab es ein Problem. Tippe auf „Jetzt nachsehen“, dann steht der Grund dort." : "Beim letzten Lauf gab es ein Problem. Die Einzelheiten stehen im Protokoll (lauf.log) auf dem Server.");
+  const renew = st.inApp ? "Melde dich neu an (unten bei „Anmeldung bei anny“)." : "Am Rechner `node bib-buchen.mjs --anmelden` ausführen und sitzung.json neu auf den Server legen.";
   let session: string | null = null;
   if (st.sessionUntil) {
     const until = new Date(st.sessionUntil);
     const days = daysBetween(now, until);
     if (until <= now) {
       session = "Die Anmeldung bei anny ist abgelaufen.";
-      warnings.push("Die Anmeldung bei anny ist abgelaufen. Am Rechner `node bib-buchen.mjs --anmelden` ausführen und sitzung.json neu auf den Server legen.");
+      warnings.push(`Die Anmeldung bei anny ist abgelaufen. ${renew}`);
     } else {
       session = `Anmeldung bei anny gilt noch ${days <= 0 ? "bis heute" : days === 1 ? "bis morgen" : `${days} Tage`}`;
-      if (days <= SESSION_WARN_DAYS) warnings.push(`Die Anmeldung bei anny läuft ${daysText(days)} ab. Am Rechner \`node bib-buchen.mjs --anmelden\` ausführen und sitzung.json neu auf den Server legen.`);
+      if (days <= SESSION_WARN_DAYS) warnings.push(`Die Anmeldung bei anny läuft ${daysText(days)} ab. ${renew}`);
     }
   }
   return { lastRun, session, warnings };
