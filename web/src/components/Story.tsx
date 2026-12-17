@@ -339,7 +339,7 @@ export function SeatCard() {
       )}
       {data.prefs.autoBook && !booked && <AutoBookAsk d={show.d} onChange={() => void reload()} />}
       <div className="list">
-        <SeatRow r={show.r} bookable={show.d.bookable} auto={data.prefs.autoBook ? { declined: show.d.decision === "no" } : undefined} url={data.prefs.url} onChange={() => void reload()} />
+        <SeatRow r={show.r} bookable={show.d.bookable} auto={data.prefs.autoBook ? { decision: show.d.decision } : undefined} url={data.prefs.url} onChange={() => void reload()} />
       </div>
     </div>
   );
