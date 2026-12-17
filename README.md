@@ -62,7 +62,7 @@ Unter **Mehr → KI** trägt jedes Konto seinen eigenen Anthropic-Schlüssel ein
 
 Jedes Konto kann mit der eigenen anny-Anmeldung direkt in Orbit buchen lassen, ohne Skript und ohne Cron. Orbit sieht morgens um 6:02 und abends ab 20:01 nach den offenen Bib-Zeiten (Wochentage, Zeiten und Wunschplätze stellst du unter **Bib-Platz → Einstellungen** ein) und bucht sie. Tage, die du am Abend mit „Ablehnen“ abwählst, bucht Orbit nie.
 
-1. In den Bib-Einstellungen „Bib-Platz planen“ und „Automatisch buchen“ einschalten und die Wunschplätze eintragen.
+1. In den Bib-Einstellungen „Bib-Platz nutzen“ und „Automatisch buchen“ einschalten und die Wunschplätze eintragen.
 2. Unter **Anmeldung bei anny** den Link der Buchungsseite deines Lesesaals eintragen.
 3. Am Computer in einem **privaten Browserfenster** bei anny mit dem KIT-Konto anmelden. Mit F12 unter Anwendung (Firefox: Speicher) → Cookies → anny.eu den Wert von `anny_shop_refresh_token` kopieren, in Orbit einfügen und speichern. Das Fenster danach schließen, ohne dich bei anny abzumelden. Mehr braucht es nicht, auch kein Skript. Am Handy geht das nicht.
 4. Mit **Jetzt nachsehen und buchen** kannst du es gleich ausprobieren.

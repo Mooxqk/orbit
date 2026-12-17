@@ -312,7 +312,7 @@ export function StoryTeaser({ b, sentences = TEASER_SENTENCES }: { b: Briefing; 
 
 /** Auf Heute: Bib-Platz von heute (Check-in) oder der nächste noch offene, der schon buchbar ist. */
 export function SeatCard() {
-  const { data, reload } = useApi<{ prefs: { enabled: boolean; autoBook?: boolean; url: string }; days: SeatDay[] }>("/library");
+  const { data, reload } = useApi<{ prefs: { enabled: boolean; autoBook?: boolean; url: string; annyRoom?: string }; days: SeatDay[] }>("/library");
   if (!data?.prefs.enabled) return null;
   const today = ymd(new Date());
   const todays = data.days.find((d) => d.date === today)?.ranges.filter((r) => new Date(r.end) > new Date()) ?? [];
@@ -339,7 +339,7 @@ export function SeatCard() {
       )}
       {data.prefs.autoBook && !booked && <AutoBookAsk d={show.d} onChange={() => void reload()} />}
       <div className="list">
-        <SeatRow r={show.r} bookable={show.d.bookable} auto={data.prefs.autoBook ? { decision: show.d.decision } : undefined} url={data.prefs.url} onChange={() => void reload()} />
+        <SeatRow r={show.r} bookable={show.d.bookable} auto={data.prefs.autoBook ? { decision: show.d.decision } : undefined} url={data.prefs.annyRoom || data.prefs.url} onChange={() => void reload()} />
       </div>
     </div>
   );
