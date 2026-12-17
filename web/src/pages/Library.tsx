@@ -1,7 +1,7 @@
 // Bib-Platz (anny): wann ein Platz gebraucht wird, was schon gebucht ist, und die Einstellungen dazu.
 import { useState } from "react";
 import { useApi } from "../lib/useApi";
-import { act, post, put } from "../lib/api";
+import { act, del, post, put } from "../lib/api";
 import { addDays, hm, parseYmd, shortDate, weekdayShort } from "../lib/format";
 import { Empty, Field, PageHead, Spinner, Toggle } from "../components/ui";
 import { IconCheck, IconExternal } from "../components/Icons";
@@ -166,7 +166,48 @@ export interface AnnyStatus {
   room: string;
 }
 
-/** Automatisch buchen in Orbit: eigene anny-Anmeldung pro Konto (sitzung.json hochladen), Orbit bucht dann selbst. */
+/** Anmelden ohne Skript: der Wert eines Cookies aus dem Browser. Skript und sitzung.json bleiben als zweiter Weg. */
+function AnnyLogin({ room, busy, token, setToken, send, upload }: { room: string; busy: boolean; token: string; setToken: (v: string) => void; send: (t: string) => Promise<void>; upload: (f: File | undefined) => Promise<void> }) {
+  const link = room.trim().replace(/[?#].*$/, "") || "https://anny.eu/book/…";
+  return (
+    <div className="stack" style={{ gap: 10 }}>
+      <div>
+        <strong>Anmelden im Browser (am Computer)</strong>
+        <ol style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+          <li>
+            Öffne ein <strong>privates Fenster</strong> (Strg+Umschalt+N, in Firefox Strg+Umschalt+P) und gehe zur{" "}
+            <a href={link} target="_blank" rel="noopener noreferrer">Buchungsseite bei anny</a>. Melde dich mit deinem KIT-Konto an (auch Zwei-Faktor).
+          </li>
+          <li>
+            Drücke F12, öffne <strong>Anwendung</strong> (Chrome, Edge) oder <strong>Speicher</strong> (Firefox), dann <strong>Cookies → anny.eu</strong>. Kopiere den <strong>Wert</strong> des Cookies <code>anny_shop_refresh_token</code> (Doppelklick auf den Wert, dann Strg+C).
+          </li>
+          <li>
+            Füge ihn hier ein und speichere. Schließe das private Fenster danach, <strong>ohne dich bei anny abzumelden</strong>.
+          </li>
+        </ol>
+      </div>
+      <input className="input" value={token} placeholder="Wert von anny_shop_refresh_token" autoComplete="off" spellCheck={false} onChange={(e) => setToken(e.target.value)} />
+      <button className="btn primary block" disabled={busy || !token.trim()} onClick={() => void send(token)}>
+        {busy ? "Prüfe bei anny …" : "Anmeldung speichern"}
+      </button>
+      <div className="muted">Am Handy geht das nicht, dort fehlen die Entwicklerwerkzeuge. Nimm dafür einmal einen Computer.</div>
+      <details>
+        <summary>Alternative für Entwickler: Skript und Datei sitzung.json</summary>
+        <div className="stack" style={{ gap: 8, marginTop: 8 }}>
+          <div>
+            Im Ordner <code>scripts/bib-buchen</code> des Orbit-Projekts (nur wer den Quellcode hat): <code>npm install</code>, dann <code>node bib-buchen.mjs --anmelden --annyurl "{link}"</code>. Es entsteht die Datei <code>sitzung.json</code>, die du hier hochlädst.
+          </div>
+          <label className="btn block" style={{ textAlign: "center" }}>
+            sitzung.json hochladen
+            <input type="file" accept=".json,application/json" hidden disabled={busy} onChange={(e) => void upload(e.target.files?.[0])} />
+          </label>
+        </div>
+      </details>
+    </div>
+  );
+}
+
+/** Automatisch buchen in Orbit: eigene anny-Anmeldung pro Konto (Cookie-Wert oder sitzung.json), Orbit bucht dann selbst. */
 function AnnyCard({ anny, onChange }: { anny: AnnyStatus; onChange: () => void }) {
   const [room, setRoom] = useState(anny.room);
   const [busy, setBusy] = useState(false);
@@ -174,23 +215,33 @@ function AnnyCard({ anny, onChange }: { anny: AnnyStatus; onChange: () => void }
   const saveRoom = () => {
     if (room.trim() !== anny.room) void act(() => put("/library/prefs", { annyRoom: room.trim() }), "Link gespeichert").then(onChange);
   };
-  const upload = async (file: File | undefined) => {
-    if (!file) return;
+  const [token, setToken] = useState("");
+  const [renew, setRenew] = useState(false);
+  // Entweder der Wert des Cookies (aus dem Browser) oder der Inhalt der Datei sitzung.json
+  const send = async (text: string) => {
+    if (!text.trim()) return;
     setBusy(true);
     try {
-      const text = await file.text();
       const r = await act(() => put<{ bookings: number }>("/library/anny/session", { file: text }), "Anmeldung bei anny gespeichert");
-      if (r) onChange();
+      if (r) {
+        setToken("");
+        setRenew(false);
+        onChange();
+      }
     } finally {
       setBusy(false);
     }
   };
+  const upload = async (file: File | undefined) => {
+    if (file) await send(await file.text());
+  };
+  const login = <AnnyLogin room={room} busy={busy} token={token} setToken={setToken} send={send} upload={upload} />;
   return (
     <div className="card">
       <div className="card-title">Anmeldung bei anny (für „Automatisch buchen“)</div>
       <div className="stack small" style={{ gap: 10 }}>
         <div className="muted">
-          Orbit bucht mit deiner eigenen anny-Anmeldung, jedes Konto mit seiner. Gespeichert wird keine KIT-Passwort, sondern die Sitzung von anny (nur in der Datenbank dieses Kontos, nie wieder angezeigt, nicht in der Sicherung zum Herunterladen). Wer Zugriff auf den Server hat, könnte damit in deinem Namen buchen.
+          Orbit bucht mit deiner eigenen anny-Anmeldung, jedes Konto mit seiner. Gespeichert wird kein KIT-Passwort, sondern die Sitzung von anny (nur in der Datenbank dieses Kontos, nie wieder angezeigt, nicht in der Sicherung zum Herunterladen). Wer Zugriff auf den Server hat, könnte damit in deinem Namen buchen.
         </div>
         <Field label="Buchungsseite des Lesesaals" hint="Der Link, den du bei anny zum Buchen öffnest (…anny.eu/book/…).">
           <input className="input" value={room} placeholder="https://anny.eu/book/…" inputMode="url" onChange={(e) => setRoom(e.target.value)} onBlur={saveRoom} />
@@ -219,28 +270,18 @@ function AnnyCard({ anny, onChange }: { anny: AnnyStatus; onChange: () => void }
               >
                 {busy ? "Einen Moment …" : "Jetzt nachsehen und buchen"}
               </button>
-              <label className="btn">
+              <button className="btn" aria-expanded={renew} onClick={() => setRenew(!renew)}>
                 Neu anmelden
-                <input type="file" accept=".json,application/json" hidden onChange={(e) => void upload(e.target.files?.[0])} />
-              </label>
-              <button className="btn danger" onClick={() => confirm("Anmeldung bei anny aus Orbit entfernen? Dann bucht Orbit nicht mehr.") && void act(() => put("/library/anny/session", {}).catch(() => post("/library/anny/remove", {})), "").then(onChange)}>
+              </button>
+              <button className="btn danger" onClick={() => confirm("Anmeldung bei anny aus Orbit entfernen? Dann bucht Orbit nicht mehr.") && void act(() => del("/library/anny/session"), "Anmeldung entfernt").then(onChange)}>
                 Entfernen
               </button>
             </div>
+            {renew && login}
             {lines && <pre className="small" style={{ whiteSpace: "pre-wrap", margin: 0 }}>{lines.join("\n")}</pre>}
           </>
         ) : (
-          <>
-            <ol style={{ margin: 0, paddingLeft: 18 }}>
-              <li>Auf deinem Rechner im Orbit-Ordner <code>scripts/bib-buchen</code>: <code>npm install</code>, dann <code>node bib-buchen.mjs --anmelden --annyurl {room || "https://anny.eu/book/…"}</code></li>
-              <li>Im Browserfenster mit deinem KIT-Konto anmelden (auch Zwei-Faktor), bis die Buchungsseite zu sehen ist, dann im Terminal Enter. Es entsteht die Datei <code>sitzung.json</code>.</li>
-              <li>Die Datei hier hochladen. Danach schaltest du „Automatisch buchen“ ein.</li>
-            </ol>
-            <label className="btn primary block" style={{ textAlign: "center" }}>
-              {busy ? "Prüfe bei anny …" : "sitzung.json hochladen"}
-              <input type="file" accept=".json,application/json" hidden disabled={busy} onChange={(e) => void upload(e.target.files?.[0])} />
-            </label>
-          </>
+          login
         )}
       </div>
     </div>

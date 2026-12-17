@@ -25,7 +25,7 @@ mit den Zeilen „in 4 Tagen: von anny freigeschaltet / noch nicht freigeschalte
 - **Tage vorher: 4.** Dann meldet Orbit den Tag in 4 Tagen schon als offen. Vor 20 Uhr sagt anny „noch nicht freigeschaltet“. Das Skript wertet das nicht als Fehler und versucht es später wieder.
 - **Erinnerung zum Buchen: 20:00** statt 08:30.
 
-> **Neu:** Orbit kann selbst buchen, mit der Anmeldung des Kontos in Orbit (siehe Haupt-README, „Bib-Platz automatisch buchen“). Dieses Skript brauchst du dann nur noch, um die `sitzung.json` zu erzeugen (`node bib-buchen.mjs --anmelden --annyurl <Link>`). Ist die Anmeldung in Orbit hinterlegt, bricht das Skript ab, und der Cron-Job kann weg.
+> **Neu:** Orbit kann selbst buchen, mit der Anmeldung des Kontos in Orbit (siehe Haupt-README, „Bib-Platz automatisch buchen“). Für die Anmeldung braucht es dieses Skript nicht: In Orbit fügst du den Wert des anny-Cookies `anny_shop_refresh_token` aus dem Browser ein. Das Skript bleibt als zweiter Weg (`node bib-buchen.mjs --anmelden --annyurl "<Link>"` erzeugt `sitzung.json` zum Hochladen). Ist die Anmeldung in Orbit hinterlegt, bricht das Skript ab, und der Cron-Job kann weg.
 
 ## Einrichten
 

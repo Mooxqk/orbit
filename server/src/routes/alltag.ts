@@ -56,6 +56,17 @@ export function alltagRoutes(db: Db) {
           .string()
           .trim()
           .max(300)
+          .transform((v) => {
+            // ohne Abfrage und Anker: nur die Seite selbst zählt (und im Aufruf des Skripts stört `&` nicht)
+            try {
+              const u = new URL(v);
+              u.search = "";
+              u.hash = "";
+              return u.toString();
+            } catch {
+              return v;
+            }
+          })
           .refine((v) => {
             if (v === "") return true;
             try {
