@@ -93,12 +93,14 @@ Vorbild: Super Productivity (freie Software) hat eine Plugin-Schnittstelle, eine
 5. **Lernwirkung:** FSRS, Selbsttest, Karten aus Folien.
 6. **Betrieb:** automatisches Update per GitHub-Aktion.
 
-## Offene Fragen an dich
+## Entscheidungen (17.12.2026)
 
-1. Nutzt du Google Kalender oder iCloud? Davon hängt ab, wie wichtig ICS-Links sind.
-2. Soll Orbit umplanen: von allein, erst fragen oder nie? Heute geschieht es von allein.
-3. Würdest du einen eigenen API-Schlüssel für KI-Funktionen eintragen (Karten aus Folien)? Oder lieber ganz ohne KI?
-4. Sollen Freunde die Gruppen-Zeitfindung bekommen, oder bleibt Orbit privat?
+1. **Kalender:** nur Google Kalender. ICS-Links lesen rutscht in der Reihenfolge nach hinten, ist aber für Uni-Termine und ILIAS weiter nützlich.
+2. **Umplanen:** von allein und Bescheid geben. Das gibt es schon: Nachtlauf und Kalender-Überwachung planen neu und schicken eine Mitteilung (`jobs.ts`, `calendarWatch`). Offen bleibt nur der Schalter „erst fragen“ für alle, die es anders wollen.
+3. **KI:** nur im kleinen Rahmen und nur auf Wunsch. **Jedes Konto trägt seinen eigenen API-Schlüssel ein**, auch Freundes-Konten. Der Schlüssel liegt in der Datenbank des jeweiligen Kontos, wird nie zurückgegeben (nur „gesetzt“ oder „nicht gesetzt“), nie ins Log geschrieben und nicht in die Sicherung für andere sichtbar gemacht. Ohne Schlüssel bleibt die KI-Funktion unsichtbar und alles andere läuft wie bisher.
+4. **Gruppen:** Gruppenfunktionen sind erwünscht (gemeinsame freie Zeit, Bib-Zeiten vergleichen).
+5. **Bib-Skript:** läuft; die ersten Antworten von anny zeigen, dass die Plätze rollierend freigeschaltet werden. Der erste echte Buchungsversuch ist der Abendlauf um 20:01 Uhr (siehe README des Skripts).
+6. **Server aktualisieren:** automatisch per GitHub-Aktion ist möglich (eigener Deploy-Schlüssel nur für `update.sh`), siehe Betrieb.
 
 ## Quellen (Stand der Recherche)
 
