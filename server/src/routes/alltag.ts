@@ -15,7 +15,7 @@ import { sendPush } from "../services/push.js";
 import { body } from "../lib/http.js";
 import { ymdSchema } from "./shared.js";
 import { HttpError } from "../lib/http.js";
-import { annyConfigured, annyStatus, autoBookNow, removeAnnySession, saveAnnySession } from "../services/bib-run.js";
+import { annyBookingsView, annyConfigured, annyStatus, autoBookNow, removeAnnySession, saveAnnySession } from "../services/bib-run.js";
 
 export function alltagRoutes(db: Db) {
   const api = new Hono();
@@ -81,6 +81,8 @@ export function alltagRoutes(db: Db) {
     const r = await saveAnnySession(db, file);
     return c.json({ ...annyStatus(db), bookings: r.bookings });
   });
+  // Deine Buchungen bei anny mit Platz, Zeit und Check-in-Code (nur für das eigene Konto)
+  api.get("/library/anny/bookings", async (c) => c.json(await annyBookingsView(db)));
   api.delete("/library/anny/session", (c) => {
     removeAnnySession(db);
     return c.json(annyStatus(db));

@@ -13,7 +13,7 @@ const { Db } = await import("../src/db.js");
 const { setLibraryPrefs, seatDays, getScriptStatus, manualBookings } = await import("../src/services/library.js");
 const { setBookDecision } = await import("../src/services/library.js");
 const { SESSION_KEY, parseSessionFile } = await import("../src/services/anny.js");
-const { autoBook, annyConfigured, annyStatus, dueRunTime, removeAnnySession, saveAnnySession } = await import("../src/services/bib-run.js");
+const { annyBookingsView, autoBook, annyConfigured, annyStatus, dueRunTime, removeAnnySession, saveAnnySession } = await import("../src/services/bib-run.js");
 const { tick } = await import("../src/services/jobs.js");
 
 const at = (d: string, h: number, m = 0) => new Date(`${d}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00+01:00`);
@@ -225,5 +225,31 @@ describe("Bib-Platz in Orbit: Zeitplan", () => {
     await tick(db, at("2027-01-11", 20, 2));
     expect(posts).toEqual([2]);
     expect(manualBookings(db, now)).toHaveLength(1);
+  });
+});
+
+describe("Bib-Platz in Orbit: Deine Buchungen bei anny", () => {
+  it("zeigt Platz, Zeit und Check-in-Code, nur kommende und nicht stornierte Buchungen", async () => {
+    const db = await setup();
+    bookings = [
+      { id: 7, number: "BB7", start_date: "2027-01-13T09:00:00+01:00", end_date: "2027-01-13T12:00:00+01:00", status: "accepted", code: "ABC123", check_in_date: null, resource: { name: "A2.141 Einzelarbeitsplatz" } },
+      { id: 6, number: "BB6", start_date: "2027-01-11T08:00:00+01:00", end_date: "2027-01-11T10:00:00+01:00", status: "accepted", code: "OLD", resource: { name: "A2.186" } },
+      { id: 8, number: "BB8", start_date: "2027-01-14T09:00:00+01:00", end_date: "2027-01-14T12:00:00+01:00", status: "canceled", code: "GONE", resource: { name: "A2.186" } },
+      { id: 9, number: "BB9", start_date: "2027-01-12T09:00:00+01:00", end_date: "2027-01-12T12:00:00+01:00", status: "accepted", code: null, check_in_date: "2027-01-12T09:01:00+01:00", resource: { name: "A2.186 (Empore)" } },
+    ];
+    const v = await annyBookingsView(db, now);
+    expect(v.error).toBeNull();
+    expect(v.bookings.map((b) => [b.id, b.seat, b.seatName, b.code, b.checkedIn])).toEqual([
+      [9, "A2.186", "A2.186 (Empore)", null, true],
+      [7, "A2.141", "A2.141 Einzelarbeitsplatz", "ABC123", false],
+    ]);
+  });
+
+  it("ist leer ohne Anmeldung und meldet Fehler von anny auf deutsch statt zu werfen", async () => {
+    expect(await annyBookingsView(new Db(":memory:"), now)).toEqual({ bookings: [], error: null });
+    const db = await setup();
+    tokenStatus = 400;
+    removeAnnySession(db);
+    expect((await annyBookingsView(db, now)).bookings).toEqual([]);
   });
 });

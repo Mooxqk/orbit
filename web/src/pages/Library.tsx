@@ -5,6 +5,7 @@ import { act, post, put } from "../lib/api";
 import { addDays, hm, parseYmd, shortDate, weekdayShort } from "../lib/format";
 import { Empty, Field, PageHead, Spinner, Toggle } from "../components/ui";
 import { IconCheck, IconExternal } from "../components/Icons";
+import { AnnyBookings } from "../components/AnnyBookings";
 
 export interface LibraryPrefs {
   enabled: boolean;
@@ -255,6 +256,7 @@ export function Library() {
       <div className="grid grid-2" style={{ alignItems: "start" }}>
         <div className="grid">
           {data.prefs.enabled && data.prefs.autoBook && <ScriptCard script={data.script ?? null} />}
+          {data.anny?.configured && <AnnyBookings reloadKey={String(data.anny.until)} />}
           {data.prefs.enabled && data.anny && <AnnyCard key={JSON.stringify([data.anny.configured, data.anny.room])} anny={data.anny} onChange={() => void reload()} />}
           {data.prefs.enabled && <BookingCard key={JSON.stringify([data.prefs.slots, data.prefs.autoBook, data.prefs.seats])} initial={data.prefs} onSaved={() => void reload()} />}
           {data.prefs.enabled ? (

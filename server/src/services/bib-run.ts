@@ -170,3 +170,32 @@ async function run(db: Db, days: SeatDay[], now: Date, push: boolean): Promise<R
 export async function autoBookNow(db: Db, now = new Date(), opts: { push?: boolean } = {}): Promise<RunResult> {
   return autoBook(db, await openDays(db, now), now, opts);
 }
+
+/** Deine kommenden Buchungen bei anny für die Oberfläche (Platz, Zeit, Check-in-Code). Kurz zwischengespeichert, damit das Neuladen anny nicht belastet. */
+export interface AnnyBookingView {
+  id: number;
+  number: string | null;
+  start: string;
+  end: string;
+  seat: string;
+  seatName: string;
+  code: string | null;
+  checkedIn: boolean;
+}
+const viewCache = new Map<string, { at: number; list: AnnyBookingView[] }>();
+const VIEW_TTL_MS = 60_000;
+
+export async function annyBookingsView(db: Db, now = new Date()): Promise<{ bookings: AnnyBookingView[]; error: string | null }> {
+  if (!annyConfigured(db)) return { bookings: [], error: null };
+  const hit = viewCache.get(db.file);
+  if (hit && now.getTime() - hit.at < VIEW_TTL_MS && db.file !== ":memory:") return { bookings: hit.list, error: null };
+  try {
+    const list = (await ownBookings(new Session(db, db.file)))
+      .filter((b) => Date.parse(b.end) > now.getTime())
+      .sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+    viewCache.set(db.file, { at: now.getTime(), list });
+    return { bookings: list, error: null };
+  } catch (e) {
+    return { bookings: hit?.list ?? [], error: e instanceof SessionExpired ? `Die Anmeldung bei anny gilt nicht mehr: ${e.message}` : `anny ist gerade nicht erreichbar: ${(e as Error).message}` };
+  }
+}
