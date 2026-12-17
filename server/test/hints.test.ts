@@ -58,7 +58,7 @@ describe("Persönliche Hinweise", () => {
       mensaFavorite: { title: "Salami-Pizza", line: "Linie 6" },
     });
     expect(hints[0].text).toContain("Fokuswoche");
-    expect(hints.find((h) => h.icon === "mensa")?.text).toBe("Heute gibt's Salami-Pizza (Linie 6). Zwischen 12:00 und 14:00 hast du Zeit.");
+    expect(hints.find((h) => h.icon === "mensa")?.text).toBe("Mensa: Salami-Pizza (Linie 6). Zeit: 12:00–14:00.");
   });
 
   it("fasst die Fokuswoche für zwei Klausuren am selben Tag zusammen", () => {

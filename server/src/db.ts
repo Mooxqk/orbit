@@ -346,6 +346,23 @@ const MIGRATIONS: string[] = [
   ALTER TABLE exams ADD COLUMN registered INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE exams ADD COLUMN reminders_sent TEXT NOT NULL DEFAULT '';
   `,
+  // 16: Mensa: was man gegessen hat (für die Tipps); Treffen: Vorschlag für die Mensa-Linie pro Person (Hauptdatenbank)
+  `
+  CREATE TABLE IF NOT EXISTS meal_log (
+    id INTEGER PRIMARY KEY,
+    date TEXT NOT NULL,
+    title TEXT NOT NULL,
+    line TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS meal_log_date ON meal_log(date);
+  CREATE TABLE IF NOT EXISTS meetup_lines (
+    meetup_id INTEGER NOT NULL REFERENCES meetups(id) ON DELETE CASCADE,
+    account TEXT NOT NULL,
+    line TEXT NOT NULL,
+    PRIMARY KEY (meetup_id, account)
+  );
+  `,
 ];
 
 export class Db {

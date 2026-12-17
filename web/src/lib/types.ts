@@ -256,8 +256,17 @@ export interface MensaResponse {
   canteenName: string;
   prefs: MensaPrefs;
   days: MensaDay[];
+  /** Eingetragenes Essen der letzten Tage */
+  eaten: EatenMeal[];
   fetchedAt: string | null;
   error?: string;
+}
+
+export interface EatenMeal {
+  id: number;
+  date: string;
+  title: string;
+  line: string | null;
 }
 
 export interface WeatherSummary {

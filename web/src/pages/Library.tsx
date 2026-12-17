@@ -298,12 +298,10 @@ export function Library() {
         <div className="grid">
           {data.prefs.enabled && data.prefs.autoBook && <ScriptCard script={data.script ?? null} />}
           {data.anny?.configured && <AnnyBookings reloadKey={String(data.anny.until)} />}
-          {data.prefs.enabled && <BookingCard key={JSON.stringify([data.prefs.slots, data.prefs.autoBook, data.prefs.seats])} initial={data.prefs} onSaved={() => void reload()} />}
-          {data.prefs.enabled && data.prefs.autoBook && data.anny && <AnnyCard key={JSON.stringify([data.anny.configured, data.anny.room])} anny={data.anny} onChange={() => void reload()} />}
           {data.prefs.enabled ? (
             data.days.length === 0 ? (
               <div className="card">
-                <Empty>{data.prefs.slots.length ? "In den nächsten Tagen liegt keine deiner festen Bib-Zeiten an." : "Trage oben ein, wann du in der Bib sein willst, zum Beispiel Montag 9:45–14:00. Ohne feste Zeiten richtet sich Orbit nach deinen Lernblöcken."}</Empty>
+                <Empty>{data.prefs.slots.length ? "In den nächsten Tagen liegt keine deiner festen Bib-Zeiten an." : "Trage unten bei „Wann brauchst du einen Platz?“ ein, wann du in der Bib sein willst, zum Beispiel Montag 9:45–14:00. Ohne feste Zeiten richtet sich Orbit nach deinen Lernblöcken."}</Empty>
               </div>
             ) : (
               data.days.map((d) => (
@@ -335,6 +333,9 @@ export function Library() {
               </p>
             </div>
           )}
+          {/* Einrichten steht unten: oben stehen die Buchungen und die Tage, für die ein Platz fehlt */}
+          {data.prefs.enabled && <BookingCard key={JSON.stringify([data.prefs.slots, data.prefs.autoBook, data.prefs.seats])} initial={data.prefs} onSaved={() => void reload()} />}
+          {data.prefs.enabled && data.prefs.autoBook && data.anny && <AnnyCard key={JSON.stringify([data.anny.configured, data.anny.room])} anny={data.anny} onChange={() => void reload()} />}
           <div className="small muted" style={{ padding: "0 4px" }}>
             Einzelplätze in der KIT-Bibliothek Süd: ab 3 Tage vorher buchbar und schnell weg, deshalb erinnert Orbit dich an dem Tag, an dem sie buchbar werden. Höchstens 5 Stunden pro Buchung. Gebuchte Lernblöcke bleiben beim Neuplanen liegen. Check-in am Terminal im Erdgeschoss (Neubau) mit dem QR-Code, sonst verfällt der Platz 15 Minuten nach Beginn. Mit der Anmeldung bei anny zeigt Orbit den QR-Code oben bei deinen Buchungen.
           </div>
@@ -364,7 +365,7 @@ function BookingCard({ initial, onSaved }: { initial: LibraryPrefs; onSaved: () 
         <span>
           Automatisch buchen
           <span className="small muted" style={{ display: "block" }}>
-            {p.slots.length ? "Orbit bucht diese Zeiten, sobald anny sie freigibt. Dafür meldest du dich unten bei anny an." : "Trage oben feste Zeiten ein, sonst richtet sich die Buchung nach deinen Lernblöcken."}
+            {p.slots.length ? "Orbit bucht diese Zeiten, sobald anny sie freigibt. Dafür meldest du dich darunter bei anny an." : "Trage hier feste Zeiten ein, sonst richtet sich die Buchung nach deinen Lernblöcken."}
           </span>
         </span>
         <Toggle checked={p.autoBook} onChange={(v) => save({ autoBook: v }, v ? "Automatisch buchen ist an" : "Automatisch buchen ist aus")} label="Automatisch buchen" />

@@ -88,6 +88,10 @@ export function socialRoutes(hub: SocialHub) {
     const b = await body(c, z.object({ response: z.enum(["yes", "no"]) }));
     return c.json(wrap(() => hub.respond(Number(c.req.param("id")), b.response)));
   });
+  r.post("/meetups/:id/line", async (c) => {
+    const b = await body(c, z.object({ line: z.string().trim().min(1).max(80).nullable() }));
+    return c.json(wrap(() => hub.voteLine(Number(c.req.param("id")), b.line)));
+  });
   r.delete("/meetups/:id", (c) => c.json({ ok: wrap(() => hub.cancelMeetup(Number(c.req.param("id")))) }));
 
   // Gruppen

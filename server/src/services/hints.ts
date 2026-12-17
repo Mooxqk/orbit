@@ -145,8 +145,8 @@ export function personalHints(input: HintInput): Hint[] {
     out.push(...coldHints(input.weather, input.events, now));
     if (input.mensaFavorite) {
       const w = lunchWindow(input.events, input.blocks, now);
-      const lunch = w && w.to > now ? ` Zwischen ${hm(w.from)} und ${hm(w.to)} hast du Zeit.` : "";
-      out.push({ id: "mensa-fav", icon: "mensa", text: `Heute gibt's ${input.mensaFavorite.title} (${input.mensaFavorite.line}).${lunch}`, prio: 72 });
+      const lunch = w && w.to > now ? ` Zeit: ${hm(w.from)}–${hm(w.to)}.` : "";
+      out.push({ id: "mensa-fav", icon: "mensa", text: `Mensa: ${input.mensaFavorite.title} (${input.mensaFavorite.line}).${lunch}`, prio: 72 });
     }
     if (!input.mensaFavorite && input.mensaNote) out.push({ id: "mensa-note", icon: "mensa", text: input.mensaNote, prio: 35 });
     // Klausuren am selben Tag (z. B. RO und DT als TI) bekommen einen gemeinsamen Hinweis

@@ -83,6 +83,12 @@ export interface MeetupView {
   group: { id: number; name: string } | null;
   myResponse: "yes" | "no" | null;
   people: (SocialAccount & { response: "yes" | "no" | null })[];
+  /** Vorgeschlagene Mensa-Linien: wer welche Linie will (Konto-IDs und Namen) */
+  lines: { line: string; people: string[]; names: string[] }[];
+  /** Meine Stimme */
+  myLine: string | null;
+  /** Linie, auf die sich alle Zugesagten (mindestens zwei) geeinigt haben */
+  agreedLine: string | null;
 }
 
 interface MeetupRow {
@@ -456,6 +462,42 @@ export class SocialHub {
     return this.meetup(meetupId, now)!;
   }
 
+  /** Linie fürs Mensa-Treffen vorschlagen oder die eigene Stimme zurücknehmen (`null`). Einigen sich alle Zugesagten, bekommen alle Bescheid. */
+  voteLine(meetupId: number, line: string | null, now = new Date()): MeetupView {
+    const me = this.me();
+    const row = this.main.get<MeetupRow>("SELECT * FROM meetups WHERE id = ?", meetupId);
+    if (!row || row.cancelled) throw new SocialError("Dieses Treffen gibt es nicht mehr.", 404);
+    const invites = this.main.all<{ account: string; response: "yes" | "no" | null }>("SELECT account, response FROM meetup_invites WHERE meetup_id = ?", meetupId);
+    const mine = invites.find((i) => i.account === me);
+    if (row.creator !== me && (!mine || mine.response === "no")) throw new SocialError("Du bist zu diesem Treffen nicht eingeladen.", 403);
+    const text = line === null ? null : line.trim();
+    if (text !== null && (text.length < 1 || text.length > 80)) throw new SocialError("Die Linie braucht einen Namen mit höchstens 80 Zeichen.");
+    const before = this.agreedLineOf(row, invites);
+    if (text === null) this.main.run("DELETE FROM meetup_lines WHERE meetup_id = ? AND account = ?", meetupId, me);
+    else this.main.run("INSERT INTO meetup_lines (meetup_id, account, line) VALUES (?, ?, ?) ON CONFLICT (meetup_id, account) DO UPDATE SET line = excluded.line", meetupId, me, text);
+    const emoji = row.emoji || (MEETUP_KINDS[row.kind]?.emoji ?? "✨");
+    const others = [row.creator, ...invites.filter((i) => i.response !== "no").map((i) => i.account)].filter((x, i, a) => x !== me && a.indexOf(x) === i);
+    const after = this.agreedLineOf(row, invites);
+    const when = whenText(new Date(row.starts_at), now);
+    if (after && after !== before) {
+      for (const x of others) this.notify(x, { title: `Einigung: ${after}`, body: `${emoji} ${row.title} ${when}: ihr trefft euch bei ${after}.`, url: "/freunde", tag: `meetup-${meetupId}-line` });
+    } else if (text !== null) {
+      for (const x of others) this.notify(x, { title: `Linie für ${row.title}`, body: `${this.account(me).name} schlägt ${text} vor.`, url: "/freunde", tag: `meetup-${meetupId}-line` });
+    }
+    this.changed([me]);
+    return this.meetup(meetupId, now)!;
+  }
+
+  /** Haben sich Ersteller und alle Zugesagten (mindestens zwei Personen) auf dieselbe Linie festgelegt? */
+  private agreedLineOf(row: MeetupRow, invites: { account: string; response: "yes" | "no" | null }[]): string | null {
+    const people = [row.creator, ...invites.filter((i) => i.response === "yes").map((i) => i.account)];
+    if (people.length < 2) return null;
+    const votes = this.main.all<{ account: string; line: string }>("SELECT account, line FROM meetup_lines WHERE meetup_id = ?", row.id);
+    const lines = people.map((p) => votes.find((v) => v.account === p)?.line.toLowerCase() ?? null);
+    if (lines.some((l) => !l) || new Set(lines).size !== 1) return null;
+    return votes.find((v) => v.account === people[0])!.line;
+  }
+
   cancelMeetup(meetupId: number, now = new Date()) {
     const row = this.main.get<MeetupRow>("SELECT * FROM meetups WHERE id = ?", meetupId);
     if (!row || row.cancelled) throw new SocialError("Dieses Treffen gibt es nicht mehr.", 404);
@@ -476,6 +518,15 @@ export class SocialHub {
     const invites = this.main.all<{ account: string; response: "yes" | "no" | null }>("SELECT account, response FROM meetup_invites WHERE meetup_id = ? ORDER BY rowid", row.id);
     const group = row.group_id ? this.main.get<{ id: number; name: string }>("SELECT id, name FROM friend_groups WHERE id = ?", row.group_id) ?? null : null;
     const kind = MEETUP_KINDS[row.kind] ? row.kind : "sonst";
+    const votes = this.main.all<{ account: string; line: string }>("SELECT account, line FROM meetup_lines WHERE meetup_id = ? ORDER BY rowid", row.id).filter((v) => this.tenant(v.account));
+    const lines: MeetupView["lines"] = [];
+    for (const v of votes) {
+      const entry = lines.find((l) => l.line.toLowerCase() === v.line.toLowerCase());
+      if (entry) {
+        entry.people.push(v.account);
+        entry.names.push(this.account(v.account).name);
+      } else lines.push({ line: v.line, people: [v.account], names: [this.account(v.account).name] });
+    }
     return {
       id: row.id,
       kind,
@@ -490,6 +541,9 @@ export class SocialHub {
       group,
       myResponse: row.creator === me ? "yes" : (invites.find((i) => i.account === me)?.response ?? null),
       people: [{ ...this.account(row.creator), response: "yes" as const }, ...invites.filter((i) => this.tenant(i.account)).map((i) => ({ ...this.account(i.account), response: i.response }))],
+      lines,
+      myLine: votes.find((v) => v.account === me)?.line ?? null,
+      agreedLine: this.agreedLineOf(row, invites),
     };
   }
 

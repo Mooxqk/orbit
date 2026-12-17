@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Db } from "../db.js";
 import { config } from "../config.js";
 import { addDays, startOfDay, ymd } from "../lib/time.js";
-import { canteenInfo, filterDay, getMensaDays, getMensaPrefs, isUniDay, MensaPrefs, recommendDays, refreshMensa, scoreDay } from "../services/mensa.js";
+import { canteenInfo, eatenMeals, filterDay, getMensaDays, getMensaPrefs, isUniDay, logMeal, MensaPrefs, recommendDays, refreshMensa, removeMeal, scoreDay } from "../services/mensa.js";
 import { describeCode, getWeather, summarizeWeather } from "../services/weather.js";
 import * as google from "../services/google.js";
 import { eventsFor } from "../services/briefing.js";
@@ -139,14 +139,21 @@ export function alltagRoutes(db: Db) {
     const canteen = db.getSetting<string>("mensa.canteen", "adenauerring");
     const today = ymd(new Date());
     const open = res.days.filter((d) => d.date >= today).sort((a, b) => a.date.localeCompare(b.date));
-    const recs = recommendDays(open, prefs);
+    const eaten = eatenMeals(db, today, 60);
+    const recs = recommendDays(open, prefs, eaten);
     const days = open.map((d) => {
       const scored = scoreDay(d, prefs);
       const r = recs.get(d.date);
       return { ...d, filtered: filterDay(d, prefs), recommendation: r?.recommendation ?? null, note: r?.note ?? null, favorites: scored.filter((s) => s.favorite).map((s) => s.title), uniDay: isUniDay(d.date, prefs) };
     });
-    return c.json({ canteen, canteenName: canteenInfo(canteen).name, prefs, days, fetchedAt: res.fetchedAt, error: res.error });
+    return c.json({ canteen, canteenName: canteenInfo(canteen).name, prefs, days, eaten: eaten.filter((e) => e.date >= ymd(addDays(new Date(), -14))), fetchedAt: res.fetchedAt, error: res.error });
   });
+  // Was du gegessen hast: fließt in die Tipps ein (nicht zweimal dasselbe, Oft-Gegessenes etwas höher)
+  api.post("/mensa/eaten", async (c) => {
+    const b = await body(c, z.object({ date: ymdSchema, title: z.string().trim().min(2).max(120), line: z.string().trim().max(80).nullish() }));
+    return c.json(logMeal(db, b), 201);
+  });
+  api.delete("/mensa/eaten/:id", (c) => c.json({ ok: removeMeal(db, Number(c.req.param("id"))) }));
   api.post("/mensa/refresh", async (c) => {
     const days = await refreshMensa(db);
     return c.json({ ok: true, days: days.length });

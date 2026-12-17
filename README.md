@@ -50,6 +50,10 @@ Alle sind freiwillig und stehen unter **Einstellungen › Verbindungen**:
 
 **Einstellungen › Einrichtung** zeigt, was schon läuft und was noch fehlt.
 
+## Mensa und Treffen
+
+Auf der Mensa-Seite trägst du mit „Gegessen“ ein, was du gegessen hast (oder etwas ganz anderes). Orbit schlägt dann nicht vor, was du gestern gegessen hast, und mag, was du oft isst. Bei einem Mensa-Treffen mit Freunden schlägst du eine Linie vor, die anderen tippen auf „dafür“, und sobald alle Zugesagten dieselbe Linie wollen, steht dort „Einig“ und alle bekommen eine Mitteilung.
+
 ## KI (optional, nur auf Wunsch)
 
 Unter **Mehr → KI** trägt jedes Konto seinen eigenen Anthropic-Schlüssel ein. Er liegt nur in der Datenbank dieses Kontos, wird nie wieder angezeigt und steht nicht in der Sicherung zum Herunterladen. Ohne Schlüssel bleibt die KI unsichtbar. Jede Funktion lässt sich einzeln ausschalten, alle Aufrufe sind kurz (kleines Modell, knappe Antworten), und der Verbrauch steht auf der Seite.
