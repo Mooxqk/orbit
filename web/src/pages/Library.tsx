@@ -90,9 +90,10 @@ export function AutoBookAsk({ d, onChange }: { d: SeatDay; onChange: () => void 
   );
 }
 
-export function SeatRow({ r, bookable, url, onChange, from }: { r: SeatRange; bookable: boolean; url: string; onChange: () => void; from?: string }) {
+/** `auto`: Automatisch buchen ist an. Dann gibt es keine Knöpfe zum Von-Hand-Buchen, nur den Stand (declined = Tag abgelehnt). */
+export function SeatRow({ r, bookable, url, onChange, from, auto }: { r: SeatRange; bookable: boolean; url: string; onChange: () => void; from?: string; auto?: { declined: boolean } }) {
   const booked = r.status === "booked";
-  const chip = bookable || booked ? STATUS[r.status] : `buchbar ${from ?? "später"}`;
+  const chip = booked ? STATUS[r.status] : auto && bookable ? (auto.declined ? "Abgelehnt" : "Wird automatisch gebucht") : bookable ? STATUS[r.status] : `buchbar ${from ?? "später"}`;
   return (
     <div className="row seat-row">
       <div className="seat-info">
@@ -106,20 +107,22 @@ export function SeatRow({ r, bookable, url, onChange, from }: { r: SeatRange; bo
           {r.blocks === 0 ? "Feste Zeit" : `${r.codes.join(", ")} · ${r.blocks === 1 ? "1 Lernblock" : `${r.blocks} Lernblöcke`}`}
         </div>
       </div>
-      <div className="seat-actions">
-        {!booked && bookable && (
-          <a className="btn small" href={url} target="_blank" rel="noopener noreferrer">
-            Bei anny buchen <IconExternal width={14} height={14} />
-          </a>
-        )}
-        <button
-          className={`btn small${booked ? " primary" : ""}`}
-          aria-pressed={booked}
-          onClick={() => void act(() => post("/library/booked", { start: r.start, end: r.end, booked: !booked }), booked ? "Als offen markiert" : "Als gebucht markiert").then(onChange)}
-        >
-          <IconCheck width={14} height={14} /> {booked ? "Gebucht" : "Hab gebucht"}
-        </button>
-      </div>
+      {!auto && (
+        <div className="seat-actions">
+          {!booked && bookable && (
+            <a className="btn small" href={url} target="_blank" rel="noopener noreferrer">
+              Bei anny buchen <IconExternal width={14} height={14} />
+            </a>
+          )}
+          <button
+            className={`btn small${booked ? " primary" : ""}`}
+            aria-pressed={booked}
+            onClick={() => void act(() => post("/library/booked", { start: r.start, end: r.end, booked: !booked }), booked ? "Als offen markiert" : "Als gebucht markiert").then(onChange)}
+          >
+            <IconCheck width={14} height={14} /> {booked ? "Gebucht" : "Hab gebucht"}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -261,12 +264,12 @@ export function Library() {
                   <div className="card-title" style={{ padding: "14px 16px 0" }}>
                     {shortDate(d.date)}
                     {!d.bookable && <span className="small muted">buchbar {bookableFrom(d.date, data.prefs.daysAhead)}</span>}
-                    {d.opensToday && d.ranges.some((r) => r.status !== "booked") && <span className="chip seat-open">Heute buchen</span>}
+                    {!data.prefs.autoBook && d.opensToday && d.ranges.some((r) => r.status !== "booked") && <span className="chip seat-open">Heute buchen</span>}
                   </div>
                   {data.prefs.autoBook && <AutoBookAsk d={d} onChange={() => void reload()} />}
                   <div className="list">
                     {d.ranges.map((r) => (
-                      <SeatRow key={r.start} r={r} bookable={d.bookable} from={bookableFrom(d.date, data.prefs.daysAhead)} url={data.prefs.url} onChange={() => void reload()} />
+                      <SeatRow key={r.start} r={r} bookable={d.bookable} auto={data.prefs.autoBook ? { declined: d.decision === "no" } : undefined} from={bookableFrom(d.date, data.prefs.daysAhead)} url={data.prefs.url} onChange={() => void reload()} />
                     ))}
                   </div>
                 </div>

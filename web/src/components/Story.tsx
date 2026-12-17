@@ -328,7 +328,7 @@ export function SeatCard() {
     <div className="card flat">
       <div className="card-title" style={{ padding: "14px 16px 0" }}>
         <span className="hstack" style={{ gap: 6 }}>
-          <IconSeat width={15} height={15} aria-hidden /> {show.d.opensToday && show.r.status !== "booked" ? `Heute buchen: ${shortDate(show.d.date)}` : `Bib-Platz ${show.d.date === today ? "heute" : shortDate(show.d.date)}`}
+          <IconSeat width={15} height={15} aria-hidden /> {!data.prefs.autoBook && show.d.opensToday && show.r.status !== "booked" ? `Heute buchen: ${shortDate(show.d.date)}` : `Bib-Platz ${show.d.date === today ? "heute" : shortDate(show.d.date)}`}
         </span>
         <Link to="/bib">{open.length > 1 ? `noch ${open.length} zu buchen` : "Alle"}</Link>
       </div>
@@ -339,7 +339,7 @@ export function SeatCard() {
       )}
       {data.prefs.autoBook && !booked && <AutoBookAsk d={show.d} onChange={() => void reload()} />}
       <div className="list">
-        <SeatRow r={show.r} bookable={show.d.bookable} url={data.prefs.url} onChange={() => void reload()} />
+        <SeatRow r={show.r} bookable={show.d.bookable} auto={data.prefs.autoBook ? { declined: show.d.decision === "no" } : undefined} url={data.prefs.url} onChange={() => void reload()} />
       </div>
     </div>
   );
