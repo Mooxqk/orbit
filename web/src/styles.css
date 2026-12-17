@@ -475,6 +475,8 @@ a.bar-row { border-radius: 8px; }
 .mensa-part-title { font-size: 12px; font-weight: 600; color: var(--text2); margin-bottom: 8px; }
 .meal.is-tip { background: var(--card2); margin: 0 -8px; padding: 6px 8px; border-radius: 10px; }
 .tip-chip { margin-left: 8px; font-size: 11px; padding: 1px 7px; vertical-align: 2px; background: var(--accent); color: var(--accent-ink); }
+.chip.eaten-chip { background: color-mix(in srgb, var(--good) 22%, transparent); color: var(--text); }
+.eat-btn { margin-top: 6px; padding: 3px 10px; min-height: 0; font-size: 12.5px; background: var(--card3); }
 
 /* Seitenleiste bei niedrigen Fenstern etwas dichter, damit alles ohne Scrollen passt */
 @media (min-width: 820px) and (max-height: 880px) {
@@ -515,6 +517,9 @@ a.bar-row { border-radius: 8px; }
 .meetup-emoji { font-size: 24px; line-height: 1; padding-top: 2px; }
 .meetup-actions { display: flex; flex-direction: column; gap: 6px; flex: none; }
 .meetup-actions .btn { min-width: 0; }
+.meetup-line { margin-top: 10px; }
+.meetup-line .chip, .meetup-line button.chip { white-space: normal; text-align: left; height: auto; }
+.meetup-line .chip.on { background: var(--accent); color: var(--accent-ink); }
 .people { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .person-chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--card3); color: var(--text2); }
 .person-chip.yes { color: var(--text); background: color-mix(in srgb, var(--good) 22%, transparent); }

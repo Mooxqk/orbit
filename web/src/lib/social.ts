@@ -33,6 +33,11 @@ export interface Meetup {
   group: { id: number; name: string } | null;
   myResponse: "yes" | "no" | null;
   people: (Person & { response: "yes" | "no" | null })[];
+  /** Vorgeschlagene Mensa-Linien mit den Konto-IDs und Namen derer, die sie wollen */
+  lines: { line: string; people: string[]; names: string[] }[];
+  myLine: string | null;
+  /** Alle Zugesagten (mindestens zwei) wollen dieselbe Linie */
+  agreedLine: string | null;
 }
 
 export interface Group {

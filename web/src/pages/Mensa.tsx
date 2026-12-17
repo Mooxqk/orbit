@@ -1,9 +1,9 @@
 import { useState } from "react";
-import type { MensaLine, MensaResponse } from "../lib/types";
-import { act, post } from "../lib/api";
+import type { EatenMeal, MensaLine, MensaResponse } from "../lib/types";
+import { act, del, post } from "../lib/api";
 import { useApi } from "../lib/useApi";
 import { Link } from "../lib/router";
-import { euro, relDay, shortDate } from "../lib/format";
+import { euro, relDay, shortDate, ymd } from "../lib/format";
 import { Empty, ErrorBox, PageHead, Spinner, Toggle } from "../components/ui";
 import { IconRefresh, IconSliders, IconStar } from "../components/Icons";
 
@@ -52,7 +52,10 @@ function splitColumns(groups: LineGroup[]): [LineGroup[], LineGroup[]] {
   return cols;
 }
 
-function LineCard({ g, favs, tip }: { g: LineGroup; favs: Set<string>; tip: string | null }) {
+/** Eingetragenes Essen eines Tages: Titel (klein geschrieben) → Eintrag */
+type EatenMap = Map<string, EatenMeal>;
+
+function LineCard({ g, favs, tip, eaten, onEat }: { g: LineGroup; favs: Set<string>; tip: string | null; eaten: EatenMap | null; onEat: (title: string, line: string, entry: EatenMeal | undefined) => void }) {
   return (
     <div className="card mensa-line">
       <div className="card-title">
@@ -65,6 +68,7 @@ function LineCard({ g, favs, tip }: { g: LineGroup; favs: Set<string>; tip: stri
           <div className="stack" style={{ gap: 10 }}>
             {part.meals.map((m, i) => {
               const isTip = tip !== null && m.title === tip;
+              const entry = eaten?.get(m.title.trim().toLowerCase());
               return (
                 <div key={i} className={`meal${isTip ? " is-tip" : ""}`}>
                   {favs.has(m.title) ? <IconStar className="fav" width={15} height={15} style={{ marginTop: 3, flex: "none" }} aria-label="Lieblingsessen" /> : null}
@@ -72,6 +76,7 @@ function LineCard({ g, favs, tip }: { g: LineGroup; favs: Set<string>; tip: stri
                     <div style={{ fontWeight: m.prices.student && m.prices.student >= 2.2 ? 600 : 400 }}>
                       {m.title}
                       {isTip && <span className="chip tip-chip">Dein Tipp</span>}
+                      {entry && <span className="chip tip-chip eaten-chip">Gegessen</span>}
                     </div>
                     {m.extra && <div className="small muted">{m.extra}</div>}
                     {m.tags.length > 0 && (
@@ -82,6 +87,11 @@ function LineCard({ g, favs, tip }: { g: LineGroup; favs: Set<string>; tip: stri
                           </span>
                         ))}
                       </div>
+                    )}
+                    {eaten && (
+                      <button className="btn small ghost eat-btn" aria-pressed={!!entry} onClick={() => onEat(m.title, g.name, entry)}>
+                        {entry ? "Doch nicht gegessen" : "Gegessen"}
+                      </button>
                     )}
                   </div>
                   <div className="price">{euro(m.prices.student)}</div>
@@ -101,11 +111,60 @@ function showTip() {
   el?.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
+/** Etwas anderes gegessen (Essen außerhalb des Speiseplans) eintragen, dazu die Einträge des Tages */
+function EatenBox({ date, entries }: { date: string; entries: EatenMeal[] }) {
+  const [text, setText] = useState("");
+  const add = async () => {
+    const title = text.trim();
+    if (title.length < 2) return;
+    const r = await act(() => post("/mensa/eaten", { date, title }), "Eingetragen");
+    if (r !== undefined) setText("");
+  };
+  return (
+    <div className="card mt">
+      <div className="card-title">Etwas anderes gegessen?</div>
+      <div className="hstack" style={{ gap: 8, flexWrap: "nowrap" }}>
+        <input className="input" style={{ minWidth: 0 }} value={text} maxLength={120} placeholder="z. B. Döner oder Pasta von zu Hause" aria-label="Was hast du gegessen?" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void add()} />
+        <button className="btn small primary" style={{ flex: "none" }} disabled={text.trim().length < 2} onClick={() => void add()}>
+          Eintragen
+        </button>
+      </div>
+      {entries.length > 0 && (
+        <div className="stack" style={{ gap: 6, marginTop: 10 }}>
+          {entries.map((e) => (
+            <div key={e.id} className="hstack between" style={{ gap: 8, flexWrap: "nowrap" }}>
+              <span className="small" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                {e.title}
+                {e.line ? <span className="muted"> · {e.line}</span> : null}
+              </span>
+              <button className="btn small ghost" style={{ flex: "none" }} aria-label={`${e.title} entfernen`} onClick={() => void act(() => del(`/mensa/eaten/${e.id}`), "Entfernt")}>
+                Entfernen
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="tiny muted" style={{ marginTop: 8 }}>
+        Orbit schlägt nicht vor, was du gestern gegessen hast, und mag, was du oft isst.
+      </div>
+    </div>
+  );
+}
+
 export function Mensa() {
   const { data, error, reload } = useApi<MensaResponse>("/mensa");
   const [idx, setIdx] = useState(0);
   const [showAll, setShowAll] = useState(false);
   const day = data?.days[Math.min(idx, (data?.days.length ?? 1) - 1)];
+  // Eintragen geht für heute und morgen (nachträglich für heute, vorab für morgen)
+  const canLog = day ? day.date <= ymd(new Date(Date.now() + 86_400_000)) : false;
+  const dayEaten = day ? (data?.eaten ?? []).filter((e) => e.date === day.date) : [];
+  const eatenMap: EatenMap | null = canLog ? new Map(dayEaten.map((e) => [e.title.trim().toLowerCase(), e])) : null;
+  const onEat = (title: string, line: string, entry: EatenMeal | undefined) => {
+    if (!day) return;
+    if (entry) void act(() => del(`/mensa/eaten/${entry.id}`), "Eintrag entfernt");
+    else void act(() => post("/mensa/eaten", { date: day.date, title, line }), "Eingetragen, Orbit passt die Tipps an");
+  };
   const lines: MensaLine[] = day ? (showAll ? day.lines : day.filtered.lines) : [];
   const favSet = new Set(day?.favorites ?? []);
   const hiddenNames = day ? [...new Set(day.lines.filter((l) => !day.filtered.lines.some((f) => f.name === l.name)).map((l) => l.name))] : [];
@@ -172,19 +231,20 @@ export function Mensa() {
 
           <div className="mensa-lines only-phone">
             {groups.open.map((g) => (
-              <LineCard key={g.name} g={g} favs={favSet} tip={day.recommendation?.title ?? null} />
+              <LineCard key={g.name} g={g} favs={favSet} tip={day.recommendation?.title ?? null} eaten={eatenMap} onEat={onEat} />
             ))}
           </div>
           <div className="mensa-cols only-wide">
             {splitColumns(groups.open).map((col, ci) => (
               <div key={ci} className="mensa-col">
                 {col.map((g) => (
-                  <LineCard key={g.name} g={g} favs={favSet} tip={day.recommendation?.title ?? null} />
+                  <LineCard key={g.name} g={g} favs={favSet} tip={day.recommendation?.title ?? null} eaten={eatenMap} onEat={onEat} />
                 ))}
               </div>
             ))}
           </div>
           {groups.closed.length > 0 && <div className="small muted" style={{ margin: "2px 4px 12px" }}>Geschlossen: {groups.closed.join(", ")}</div>}
+          {canLog && <EatenBox date={day.date} entries={dayEaten} />}
           {hiddenCount > 0 && (
             <div className="hstack between card mt">
               <span className="small">

@@ -1,11 +1,11 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Briefing, BriefingBlock, BriefingEvent } from "../lib/types";
 import { act, post, put } from "../lib/api";
 import { Link } from "../lib/router";
 import { markBlockDone } from "../lib/blocks";
 import { useStore } from "../lib/store";
 import { useNow } from "../lib/useApi";
-import { dayWord, daysLeftText, dur, euro, hm, relDay } from "../lib/format";
+import { dayWord, daysLeftText, dur, euro, hm, relDay, ymd } from "../lib/format";
 import { themed } from "../lib/palette";
 import { Empty, SubjectChip } from "./ui";
 import { SetupHints } from "./SetupHints";
@@ -188,6 +188,14 @@ function MensaClosed({ mensa, tomorrow }: { mensa: Briefing["mensa"]; tomorrow: 
 }
 
 export function MensaCard({ mensa, title = "Mensa", tomorrow = false }: { mensa: Briefing["mensa"]; title?: string; tomorrow?: boolean }) {
+  // Titel des Tipps, den man gerade als gegessen eingetragen hat (die Karte weiß sonst nicht, was schon eingetragen ist)
+  const [eatenTitle, setEatenTitle] = useState<string | null>(null);
+  const tip = mensa?.recommendation ?? null;
+  const eat = async () => {
+    if (!tip) return;
+    const r = await act(() => post("/mensa/eaten", { date: ymd(new Date()), title: tip.title, line: tip.line }), "Eingetragen, Orbit passt die Tipps an");
+    if (r !== undefined) setEatenTitle(tip.title);
+  };
   return (
     <div className="card">
       <div className="card-title">
@@ -206,6 +214,14 @@ export function MensaCard({ mensa, title = "Mensa", tomorrow = false }: { mensa:
               <div>
                 <div style={{ fontWeight: 600 }}>{mensa.recommendation.title}</div>
                 <div className="small muted">{mensa.recommendation.line}</div>
+                {!tomorrow &&
+                  (eatenTitle === mensa.recommendation.title ? (
+                    <span className="chip eaten-chip" style={{ marginTop: 6 }}>Eingetragen</span>
+                  ) : (
+                    <button className="btn small ghost eat-btn" onClick={() => void eat()}>
+                      Hab ich gegessen
+                    </button>
+                  ))}
               </div>
               <div className="price">{euro(mensa.recommendation.prices.student)}</div>
             </div>

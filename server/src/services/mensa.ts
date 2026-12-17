@@ -317,7 +317,8 @@ const WEEKDAY = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Fre
  * - Nur an Uni-Tagen (prefs.uniDays): Die Salami-Pizza wird für Mittwoch nur aufgehoben, wenn man mittwochs da ist.
  * Die Tage müssen aufsteigend sortiert sein; der erste Tag bekommt keinen Rückblick.
  */
-export function recommendDays(days: MensaDay[], prefs: MensaPrefs): Map<string, DayRecommendation> {
+export function recommendDays(days: MensaDay[], prefs: MensaPrefs, eaten: EatenMeal[] = []): Map<string, DayRecommendation> {
+  const eatenKeys = eatenByKey(eaten, prefs);
   // Nur Tage, an denen man an der Uni ist: Dort wird aufgehoben und abgewechselt, die anderen bekommen keinen Tipp
   const scored = days.filter((d) => isUniDay(d.date, prefs)).map((d) => ({ date: d.date, meals: scoreDay(d, prefs) }));
   // Bester Tag je Lieblings-Art innerhalb derselben Kalenderwoche
@@ -350,6 +351,9 @@ export function recommendDays(days: MensaDay[], prefs: MensaPrefs): Map<string, 
           note = `${g![0].toUpperCase()}${g!.slice(1)} heb dir für ${day} auf: ${reserved.meal.title} (${reserved.meal.line}).`;
         }
       }
+      // Was du wirklich gegessen hast, zählt wie ein Tipp, der schon dran war: gestern dasselbe kostet viel, vorgestern etwas.
+      // Was du in den letzten Wochen oft gegessen hast, bekommt dagegen einen kleinen Bonus (Orbit lernt, was dir schmeckt).
+      s += eatenAdjustment(eatenKeys, g ?? norm(m.title), d.date);
       // Abwechslung: gestern dasselbe kostet viel, vorgestern etwas, und jedes weitere Mal in den letzten 5 Tagen ein bisschen
       if (g) {
         if (recent.at(-1) === g) s -= 10;
@@ -364,4 +368,85 @@ export function recommendDays(days: MensaDay[], prefs: MensaPrefs): Map<string, 
     recent.push(top ? mealGroup(top, prefs) : null);
   }
   return out;
+}
+
+/** Ein eingetragenes Essen (aus dem Speiseplan oder frei eingetippt) */
+export interface EatenMeal {
+  id?: number;
+  date: string;
+  title: string;
+  line?: string | null;
+}
+
+/** Schlüssel eines Gerichts für den Vergleich: Art (Pizza, Curry …) oder der normalisierte Titel */
+export function mealKey(meal: { title: string; extra?: string }, prefs: MensaPrefs): string {
+  return mealGroup(meal, prefs) ?? norm(meal.title);
+}
+
+function eatenByKey(eaten: EatenMeal[], prefs: MensaPrefs): { date: string; key: string }[] {
+  return eaten.map((e) => ({ date: e.date, key: mealKey({ title: e.title }, prefs) }));
+}
+
+const DAY_MS = 86_400_000;
+const dayNum = (date: string) => Math.round(new Date(`${date}T12:00:00Z`).getTime() / DAY_MS);
+
+/** Aufschlag oder Abschlag auf die Wertung eines Gerichts am Tag `date`, abhängig von dem, was vorher gegessen wurde. */
+export function eatenAdjustment(eaten: { date: string; key: string }[], key: string, date: string): number {
+  const today = dayNum(date);
+  let s = 0;
+  let recentCount = 0;
+  for (const e of eaten) {
+    if (e.key !== key) continue;
+    const ago = today - dayNum(e.date);
+    if (ago <= 0 || ago > 60) continue;
+    if (ago === 1) s -= 10;
+    else if (ago === 2) s -= 3;
+    else if (ago <= 5) s -= 1;
+    recentCount++;
+  }
+  // Lieblings-Wirkung nur, wenn es nicht gerade erst dran war
+  const justHad = eaten.some((e) => e.key === key && today - dayNum(e.date) >= 1 && today - dayNum(e.date) <= 2);
+  return s + (justHad ? 0 : Math.min(3, recentCount * 0.5));
+}
+
+/**
+ * Kürzt einen Gerichtsnamen für kurze Texte (Heute, Mitteilungen): Zusätze in Klammern und nach „mit“ / „an“ / „auf“ fallen weg,
+ * wenn er sonst zu lang wäre; zuletzt wird an einer Wortgrenze mit „…“ gekürzt.
+ */
+export function shortTitle(title: string, max = 38): string {
+  const full = title.replace(/\s+/g, " ").trim();
+  let t = full.replace(/\s*\([^)]*\)/g, "").trim();
+  if (full.length <= max) return t;
+  // Der Name war zu lang: auch die Beilagen nach „mit“ / „an“ weglassen, selbst wenn er ohne Klammern gerade noch passt
+  const cut = t.search(/\s+(mit|an|auf|dazu|vom|in)\s+/i);
+  if (cut > 8) t = t.slice(0, cut).trim();
+  if (t.length <= max) return t;
+  const words = t.split(" ");
+  let out = "";
+  for (const w of words) {
+    if ((out + " " + w).trim().length > max - 1) break;
+    out = (out + " " + w).trim();
+  }
+  return (out || t.slice(0, max - 1)) + "…";
+}
+
+// ---------- Gegessenes eintragen ----------
+
+export function logMeal(db: Db, m: { date: string; title: string; line?: string | null }, now = new Date()): EatenMeal {
+  const title = m.title.trim().slice(0, 120);
+  const line = m.line?.trim().slice(0, 80) || null;
+  const dup = db.get<{ id: number }>("SELECT id FROM meal_log WHERE date = ? AND title = ?", m.date, title);
+  if (dup) return { id: dup.id, date: m.date, title, line };
+  const r = db.run("INSERT INTO meal_log (date, title, line, created_at) VALUES (?, ?, ?, ?)", m.date, title, line, now.toISOString());
+  return { id: Number(r.lastInsertRowid), date: m.date, title, line };
+}
+
+export function removeMeal(db: Db, id: number): boolean {
+  return db.run("DELETE FROM meal_log WHERE id = ?", id).changes > 0;
+}
+
+/** Eingetragene Gerichte der letzten `days` Tage bis einschließlich `to` (YYYY-MM-DD), neueste zuerst */
+export function eatenMeals(db: Db, to: string, days = 60): EatenMeal[] {
+  const from = ymd(addDays(new Date(`${to}T12:00:00`), -days));
+  return db.all<EatenMeal>("SELECT id, date, title, line FROM meal_log WHERE date >= ? AND date <= ? ORDER BY date DESC, id DESC", from, to);
 }

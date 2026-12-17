@@ -201,6 +201,79 @@ describe("Freunde", () => {
     expect((await call(lena, "PUT", `/api/social/groups/${g.json.id}`, { note: "x" })).status).toBe(403);
   });
 
+  it("Mensa-Treffen: Linie vorschlagen, einigen, zurücknehmen und Mitteilungen", async () => {
+    // Max ist mit Lena und Tom befreundet; die Mitteilungen landen in einer Liste statt im Push
+    const sent: { to: string; title: string; body: string }[] = [];
+    const opts = (orbit.social as unknown as { opts: { notify: (id: string, p: { title: string; body: string }) => void } }).opts;
+    const original = opts.notify;
+    opts.notify = (to, p) => sent.push({ to, title: p.title, body: p.body });
+    try {
+      const made = await call(max, "POST", "/api/social/meetups", { kind: "mensa", start: tomorrowAt(12).toISOString(), invite: [ids.lena, ids.tom] });
+      const url = `/api/social/meetups/${made.json.id}`;
+      expect(made.json).toMatchObject({ lines: [], myLine: null, agreedLine: null });
+
+      // Eine Stimme allein ist keine Einigung; wer noch nicht geantwortet hat, darf schon mitreden
+      const first = await call(max, "POST", `${url}/line`, { line: "  Linie 3 " });
+      expect(first.status).toBe(200);
+      expect(first.json).toMatchObject({ myLine: "Linie 3", agreedLine: null, lines: [{ line: "Linie 3", people: ["main"], names: ["Max"] }] });
+      expect(sent.filter((s) => s.title === "Linie für Mensa").map((s) => s.to).sort()).toEqual([ids.lena, ids.tom].sort());
+      expect(sent.find((s) => s.to === ids.lena && s.title === "Linie für Mensa")?.body).toBe("Max schlägt Linie 3 vor.");
+
+      // Lena stimmt zu (Groß- und Kleinschreibung egal) und sagt zu: alle Zugesagten sind einig
+      await call(lena, "POST", `${url}/line`, { line: "linie 3" });
+      sent.length = 0;
+      await call(lena, "POST", `${url}/respond`, { response: "yes" });
+      const forMax = (await call(max, "GET", "/api/social")).json.meetups.find((m: { id: number }) => m.id === made.json.id);
+      expect(forMax).toMatchObject({ agreedLine: "Linie 3", lines: [{ line: "Linie 3", people: ["main", ids.lena], names: ["Max", "Lena"] }] });
+
+      // Tom sagt zu, wählt etwas anderes: keine Einigung mehr
+      await call(tom, "POST", `${url}/respond`, { response: "yes" });
+      sent.length = 0;
+      const other = await call(tom, "POST", `${url}/line`, { line: "[pizza]werk" });
+      expect(other.json).toMatchObject({ myLine: "[pizza]werk", agreedLine: null });
+      expect(other.json.lines.map((l: { line: string }) => l.line)).toEqual(["Linie 3", "[pizza]werk"]);
+      expect(sent.map((s) => s.title)).toEqual(["Linie für Mensa", "Linie für Mensa"]);
+
+      // Tom schließt sich an: Einigung, alle anderen bekommen Bescheid
+      sent.length = 0;
+      const agreed = await call(tom, "POST", `${url}/line`, { line: "Linie 3" });
+      expect(agreed.json.agreedLine).toBe("Linie 3");
+      expect(sent.map((s) => s.to).sort()).toEqual(["main", ids.lena].sort());
+      expect(sent[0]).toMatchObject({ title: "Einigung: Linie 3" });
+      expect(sent[0].body).toMatch(/ihr trefft euch bei Linie 3\.$/);
+
+      // Stimme zurücknehmen: wieder offen, und es geht keine Mitteilung raus
+      sent.length = 0;
+      const back = await call(tom, "POST", `${url}/line`, { line: null });
+      expect(back.json).toMatchObject({ myLine: null, agreedLine: null });
+      expect(back.json.lines).toHaveLength(1);
+      expect(sent).toEqual([]);
+
+      // Ungültig, abgesagt: Fehler
+      expect((await call(tom, "POST", `${url}/line`, { line: "   " })).status).toBe(400);
+      expect((await call(tom, "POST", `${url}/line`, { line: "x".repeat(81) })).status).toBe(400);
+      await call(max, "DELETE", url);
+      expect((await call(tom, "POST", `${url}/line`, { line: "Linie 3" })).status).toBe(404);
+    } finally {
+      opts.notify = original;
+    }
+  });
+
+  it("Mensa-Treffen: nur Eingeladene, die nicht abgesagt haben, stimmen mit ab", async () => {
+    const made = await call(max, "POST", "/api/social/meetups", { kind: "mensa", start: tomorrowAt(12).toISOString(), invite: [ids.lena] });
+    const url = `/api/social/meetups/${made.json.id}/line`;
+    // Tom ist nicht eingeladen
+    const nope = await call(tom, "POST", url, { line: "Linie 3" });
+    expect(nope.status).toBe(403);
+    expect(nope.json.error).toBe("Du bist zu diesem Treffen nicht eingeladen.");
+    // Lena sagt ab und darf dann nicht mehr mitreden
+    await call(lena, "POST", `/api/social/meetups/${made.json.id}/respond`, { response: "no" });
+    expect((await call(lena, "POST", url, { line: "Linie 3" })).status).toBe(403);
+    // Mit nur einer Person (Max) gibt es keine Einigung
+    expect((await call(max, "POST", url, { line: "Linie 3" })).json.agreedLine).toBeNull();
+    await call(max, "DELETE", `/api/social/meetups/${made.json.id}`);
+  });
+
   it("Freundschaft beenden und Konto löschen räumen auf", async () => {
     expect((await call(lena, "DELETE", "/api/social/friends/main")).json.ok).toBe(true);
     expect((await call(max, "GET", "/api/social")).json.friends.map((f: { name: string }) => f.name)).toEqual(["Tom"]);

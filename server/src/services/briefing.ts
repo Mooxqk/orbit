@@ -4,7 +4,7 @@ import type { Db } from "../db.js";
 import { config } from "../config.js";
 import { addDays, daysBetween, endOfDay, formatDuration, germanDate, hm, startOfDay, ymd } from "../lib/time.js";
 import * as google from "./google.js";
-import { getMensaDays, getMensaPrefs, isUniDay, recommendDays, ScoredMeal } from "./mensa.js";
+import { eatenMeals, getMensaDays, getMensaPrefs, isUniDay, recommendDays, ScoredMeal, shortTitle } from "./mensa.js";
 import { frostNight, getWeather, summarizeWeather, WeatherSummary } from "./weather.js";
 import { bucketOf, dueSoon, listTasks } from "./tasks.js";
 import { cardSummary } from "./cards.js";
@@ -200,7 +200,7 @@ export async function mensaFor(db: Db, day: Date, warnings: string[]): Promise<B
   const key = ymd(day);
   // Ab heute gemeinsam planen: Lieblingsessen am besten Tag der Woche, Abwechslung zwischen den Tagen
   const fromToday = [...days].filter((x) => x.date >= ymd(new Date(Math.min(day.getTime(), Date.now())))).sort((a, b) => a.date.localeCompare(b.date));
-  const recs = recommendDays(fromToday, prefs);
+  const recs = recommendDays(fromToday, prefs, eatenMeals(db, ymd(new Date())));
   const rec = recs.get(key);
   if (rec?.recommendation) return { recommendation: rec.recommendation, alternatives: rec.alternatives, open: true, ...(rec.note ? { note: rec.note } : {}) };
   const weekend = day.getDay() === 0 || day.getDay() === 6;
@@ -388,7 +388,7 @@ export async function buildBriefing(db: Db, kind: "morning" | "evening", now = n
     exams,
     rules: { learnDoneDays: rules.learnDoneDays, focusDays: rules.focusDays },
     tasks,
-    mensaFavorite: rec?.favorite ? { title: rec.title, line: rec.line } : null,
+    mensaFavorite: rec?.favorite ? { title: shortTitle(rec.title), line: rec.line } : null,
     mensaNote: b.mensa?.note,
     lectureFreeUntil: b.lectureFree?.until,
   });
@@ -466,8 +466,8 @@ async function addStory(db: Db, b: Briefing, now: Date, weather: Awaited<ReturnT
     week: b.week,
     specials: b.specials,
     hints: b.hints,
-    mensa: rec ? { title: rec.title, line: rec.line, favorite: rec.favorite } : null,
-    mensaTomorrow: recTomorrow ? { title: recTomorrow.title, line: recTomorrow.line, favorite: recTomorrow.favorite } : null,
+    mensa: rec ? { title: shortTitle(rec.title), line: rec.line, favorite: rec.favorite } : null,
+    mensaTomorrow: recTomorrow ? { title: shortTitle(recTomorrow.title), line: recTomorrow.line, favorite: recTomorrow.favorite } : null,
     exams: b.exams,
     dayOff: b.dayOff,
     dayOffReason: b.dayOffReason,
@@ -562,7 +562,7 @@ export function pushText(b: Briefing): { title: string; body: string } {
   const parts = [b.summary];
   const top = b.hints?.find((h) => h.prio >= 70);
   if (top) parts.push(top.text);
-  if (b.mensa?.recommendation && top?.id !== "mensa-fav") parts.push(`Mensa: ${b.mensa.recommendation.title} (${b.mensa.recommendation.line}).`);
+  if (b.mensa?.recommendation && top?.id !== "mensa-fav") parts.push(`Mensa: ${shortTitle(b.mensa.recommendation.title)} (${b.mensa.recommendation.line}).`);
   return { title: `${b.greeting} · ${b.dateLabel}`, body: parts.join(" ") };
 }
 
@@ -576,7 +576,7 @@ export function speakText(b: Briefing): string {
   if (b.blocks.length) lines.push(`Lernen: ${b.blocks.map((x) => `${hm(new Date(x.start_at))} ${x.title}`).join(", ")}.`);
   if (b.tasks.length) lines.push(`Aufgaben: ${b.tasks.map((t) => t.title).join(", ")}.`);
   if (b.cards && b.cards.due > 0) lines.push(`Karteikarten: ${b.cards.due} zum Wiederholen.`);
-  if (b.mensa?.recommendation) lines.push(`Mensa-Tipp: ${b.mensa.recommendation.title}, ${b.mensa.recommendation.line}.`);
+  if (b.mensa?.recommendation) lines.push(`Mensa-Tipp: ${shortTitle(b.mensa.recommendation.title)}, ${b.mensa.recommendation.line}.`);
   if (b.exams[0]) lines.push(`${examPhrase(b.exams[0])}.`.replace(/^(\w+)-Klausur/, "Nächste Klausur: $1"));
   const due = b.milestones?.find((m) => m.daysLeft <= 7);
   if (due) lines.push(`Frist: ${milestonePhrase(due)}.`);

@@ -9,7 +9,7 @@ import { addDays, hm, startOfDay, ymd } from "../lib/time.js";
 import { buildBriefing, eventsFor, pushText, saveBriefing } from "./briefing.js";
 import { lunchWindow, rainHints } from "./hints.js";
 import { inQuietHours, sendPush } from "./push.js";
-import { refreshMensa } from "./mensa.js";
+import { refreshMensa, shortTitle } from "./mensa.js";
 import { scanIlias } from "./ilias.js";
 import { applyPlan, markMissed, NIGHTLY_AT, replanIfCalendarChanged, StudyBlock } from "./study.js";
 import { runningEntry } from "./timetracking.js";
@@ -310,7 +310,7 @@ export async function tick(db: Db, now = new Date()) {
   if (s.mensaReminderTime && !weekend && time >= s.mensaReminderTime && once(db, "mensaReminder", today)) {
     await safe("Mensa-Erinnerung", async () => {
       const b = await buildBriefing(db, "morning", now);
-      if (b.mensa?.recommendation) await sendPush(db, { title: "Mensa", body: `${b.mensa.recommendation.title} (${b.mensa.recommendation.line})`, url: "/mensa", tag: "mensa" });
+      if (b.mensa?.recommendation) await sendPush(db, { title: "Mensa", body: `${shortTitle(b.mensa.recommendation.title)} (${b.mensa.recommendation.line})`, url: "/mensa", tag: "mensa" });
     });
   }
 
@@ -342,8 +342,8 @@ export async function tick(db: Db, now = new Date()) {
       const rec = b.mensa?.recommendation;
       if (!rec?.favorite) return;
       const w = lunchWindow(b.events, b.blocks, now);
-      const free = w ? ` Du hast von ${hm(w.from)} bis ${hm(w.to)} Zeit.` : "";
-      await sendPush(db, { title: "Heute in der Mensa", body: `${rec.title} (${rec.line}).${free}`, url: "/mensa", tag: "mensa-fav" });
+      const free = w ? ` Zeit: ${hm(w.from)}–${hm(w.to)}.` : "";
+      await sendPush(db, { title: "Heute in der Mensa", body: `${shortTitle(rec.title)} (${rec.line}).${free}`, url: "/mensa", tag: "mensa-fav" });
     });
   }
 
