@@ -210,6 +210,11 @@ export interface OwnBooking {
   start: string;
   end: string;
   seat: string;
+  /** voller Name des Platzes bei anny, z. B. „A2.141 Einzelarbeitsplatz“ */
+  seatName: string;
+  /** Buchungscode für den Check-in am Terminal (der Inhalt des QR-Codes), falls anny ihn liefert */
+  code: string | null;
+  checkedIn: boolean;
 }
 export type BookResult =
   | { kind: "booked"; seat: string; number: string | null; id: number | null; wish: boolean }
@@ -275,7 +280,7 @@ export async function ownBookings(session: Session): Promise<OwnBooking[]> {
   }
   return all
     .filter((b) => !INACTIVE.includes(b.status))
-    .map((b) => ({ id: b.id, number: b.number ?? null, start: b.start_date, end: b.end_date, seat: seatCode(b.resource?.name ?? "") }));
+    .map((b) => ({ id: b.id, number: b.number ?? null, start: b.start_date, end: b.end_date, seat: seatCode(b.resource?.name ?? ""), seatName: String(b.resource?.name ?? "").trim(), code: typeof b.code === "string" && b.code ? b.code : null, checkedIn: !!b.check_in_date }));
 }
 const overlaps = (b: { start: string; end: string }, job: Job) => Date.parse(b.start) < Date.parse(job.end) && Date.parse(b.end) > Date.parse(job.start);
 const covers = (b: { start: string; end: string }, job: Job) => Date.parse(b.start) <= Date.parse(job.start) && Date.parse(b.end) >= Date.parse(job.end);
