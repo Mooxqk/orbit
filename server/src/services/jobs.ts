@@ -14,7 +14,7 @@ import { scanIlias } from "./ilias.js";
 import { applyPlan, markMissed, NIGHTLY_AT, replanIfCalendarChanged, StudyBlock } from "./study.js";
 import { runningEntry } from "./timetracking.js";
 import { Task } from "./tasks.js";
-import { listSubjects, upcomingExams } from "./subjects.js";
+import { dueDeadlineReminders, listSubjects, markDeadlineReminderSent, upcomingExams } from "./subjects.js";
 import { notionConfigured, syncNotion } from "./notion.js";
 import { buildWeekReview, reviewPushText } from "./review.js";
 import { makeBackup } from "./backup.js";
@@ -246,6 +246,14 @@ export async function tick(db: Db, now = new Date()) {
         db.run("UPDATE tasks SET reminders_sent = ? WHERE id = ?", [...sent].join(","), t.id);
         await safe("Aufgaben-Erinnerung", () => sendPush(db, { title: "Deadline", body, url: "/aufgaben", tag: `task-${t.id}` }));
       }
+    }
+  }
+
+  // Prüfungsfristen: Anmeldung und Abmeldung, 7 Tage und 1 Tag vorher, ab 9 Uhr
+  if (time >= "09:00" && time < "20:00") {
+    for (const r of dueDeadlineReminders(db, now)) {
+      markDeadlineReminderSent(db, r);
+      await safe("Fristen-Erinnerung", () => sendPush(db, { title: r.key.startsWith("reg") ? "Prüfung anmelden" : "Prüfung abmelden", body: r.body, url: "/lernen", tag: `exam-deadline-${r.examId}` }));
     }
   }
 

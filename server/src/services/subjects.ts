@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Db } from "../db.js";
+import { daysBetween, parseYmd } from "../lib/time.js";
 
 export interface Subject {
   id: number;
@@ -26,6 +27,14 @@ export interface Exam {
   review_days: number;
   effort_hours: number | null;
   notes: string | null;
+  /** Letzter Tag für die Anmeldung (YYYY-MM-DD), null = nicht eingetragen */
+  register_by: string | null;
+  /** Letzter Tag für die Abmeldung (YYYY-MM-DD) */
+  withdraw_by: string | null;
+  /** 1 = zur Prüfung angemeldet (dann keine Anmelde-Erinnerung mehr, dafür die zur Abmeldung) */
+  registered: number;
+  /** Schon verschickte Fristen-Erinnerungen, kommagetrennt (reg7, reg1, wd7, wd1) */
+  reminders_sent: string;
 }
 
 export interface Topic {
@@ -125,6 +134,57 @@ export function lastExamBySubject(db: Db): Map<number, string> {
 
 export function upcomingExams(db: Db, now = new Date()) {
   return listExams(db).filter((e) => new Date(e.starts_at) > now);
+}
+
+export interface DeadlineReminder {
+  examId: number;
+  /** Merker in `reminders_sent`: reg7, reg1, wd7, wd1 */
+  key: "reg7" | "reg1" | "wd7" | "wd1";
+  body: string;
+}
+
+function daysUntil(date: string, now: Date): number {
+  return daysBetween(now, parseYmd(date));
+}
+
+function whenText(days: number): string {
+  return days <= 0 ? "heute" : days === 1 ? "morgen" : `in ${days} Tagen`;
+}
+
+/**
+ * Fällige Erinnerungen an Anmelde- und Abmeldefristen (7 Tage und 1 Tag vorher).
+ * Anmeldung nur, solange die Klausur nicht als angemeldet markiert ist; Abmeldung nur, wenn sie es ist.
+ * Wer erst kurz vor der Frist eintippt, bekommt nur die dringendste Erinnerung statt zwei auf einmal.
+ */
+export function dueDeadlineReminders(db: Db, now = new Date()): DeadlineReminder[] {
+  const out: DeadlineReminder[] = [];
+  for (const e of upcomingExams(db, now)) {
+    const sent = new Set(e.reminders_sent.split(",").filter(Boolean));
+    const check = (date: string | null, short: "reg" | "wd", text: (when: string) => string) => {
+      if (!date) return;
+      const days = daysUntil(date, now);
+      if (days < 0 || days > 7) return;
+      if (days <= 1 && !sent.has(`${short}1`)) out.push({ examId: e.id, key: `${short}1`, body: text(whenText(days)) });
+      else if (days > 1 && !sent.has(`${short}7`) && !sent.has(`${short}1`)) out.push({ examId: e.id, key: `${short}7`, body: text(whenText(days)) });
+    };
+    if (!e.registered) check(e.register_by, "reg", (when) => `Die Anmeldefrist für „${e.title}“ (${e.code}) endet ${when} (${ymdGerman(e.register_by!)}). Du bist noch nicht angemeldet.`);
+    else check(e.withdraw_by, "wd", (when) => `Die Abmeldefrist für „${e.title}“ (${e.code}) endet ${when} (${ymdGerman(e.withdraw_by!)}). Du bist angemeldet.`);
+  }
+  return out;
+}
+
+function ymdGerman(s: string): string {
+  const [y, m, d] = s.split("-");
+  return `${d}.${m}.${y}`;
+}
+
+/** Merkt sich eine verschickte Erinnerung. Bei „1 Tag“ gilt die „7 Tage“-Erinnerung damit auch als erledigt. */
+export function markDeadlineReminderSent(db: Db, r: DeadlineReminder) {
+  const cur = db.get<{ reminders_sent: string }>("SELECT reminders_sent FROM exams WHERE id = ?", r.examId);
+  if (!cur) return;
+  const sent = new Set(cur.reminders_sent.split(",").filter(Boolean));
+  sent.add(r.key);
+  db.run("UPDATE exams SET reminders_sent = ? WHERE id = ?", [...sent].join(","), r.examId);
 }
 
 export function listTopics(db: Db, subjectId?: number): Topic[] {

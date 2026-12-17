@@ -127,11 +127,14 @@ export function subjectRoutes(db: Db) {
     review_days: z.number().int().min(0).max(14).optional(),
     effort_hours: z.number().nullable().optional(),
     notes: z.string().nullable().optional(),
+    register_by: ymdSchema.nullable().optional(),
+    withdraw_by: ymdSchema.nullable().optional(),
+    registered: z.boolean().optional(),
   });
   api.post("/exams", async (c) => {
     const e = await body(c, examSchema);
     const r = db.run(
-      "INSERT INTO exams(subject_id, title, starts_at, duration_min, location, review_days, effort_hours, notes) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO exams(subject_id, title, starts_at, duration_min, location, review_days, effort_hours, notes, register_by, withdraw_by, registered) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       e.subject_id,
       e.title,
       new Date(e.starts_at).toISOString(),
@@ -140,6 +143,9 @@ export function subjectRoutes(db: Db) {
       e.review_days ?? 2,
       e.effort_hours ?? null,
       e.notes ?? null,
+      e.register_by ?? null,
+      e.withdraw_by ?? null,
+      e.registered ? 1 : 0,
     );
     return c.json(db.get("SELECT * FROM exams WHERE id = ?", r.lastInsertRowid), 201);
   });
@@ -148,9 +154,11 @@ export function subjectRoutes(db: Db) {
     const cur = db.get<Record<string, unknown>>("SELECT * FROM exams WHERE id = ?", eid);
     if (!cur) return c.json({ error: "Nicht gefunden" }, 404);
     const e = await body(c, examSchema.partial());
-    const merged = { ...cur, ...e, starts_at: e.starts_at ? new Date(e.starts_at).toISOString() : cur.starts_at };
+    const merged = { ...cur, ...e, starts_at: e.starts_at ? new Date(e.starts_at).toISOString() : cur.starts_at, registered: e.registered === undefined ? cur.registered : e.registered ? 1 : 0 };
+    // Neue Fristen oder anderer Stand: die Erinnerungen dürfen wieder kommen
+    const changed = merged.register_by !== cur.register_by || merged.withdraw_by !== cur.withdraw_by || merged.registered !== cur.registered;
     db.run(
-      "UPDATE exams SET subject_id = ?, title = ?, starts_at = ?, duration_min = ?, location = ?, review_days = ?, effort_hours = ?, notes = ? WHERE id = ?",
+      "UPDATE exams SET subject_id = ?, title = ?, starts_at = ?, duration_min = ?, location = ?, review_days = ?, effort_hours = ?, notes = ?, register_by = ?, withdraw_by = ?, registered = ?, reminders_sent = ? WHERE id = ?",
       merged.subject_id as number,
       merged.title as string,
       merged.starts_at as string,
@@ -159,6 +167,10 @@ export function subjectRoutes(db: Db) {
       merged.review_days as number,
       (merged.effort_hours ?? null) as number | null,
       (merged.notes ?? null) as string | null,
+      (merged.register_by ?? null) as string | null,
+      (merged.withdraw_by ?? null) as string | null,
+      merged.registered as number,
+      changed ? "" : (cur.reminders_sent as string),
       eid,
     );
     return c.json(db.get("SELECT * FROM exams WHERE id = ?", eid));
