@@ -4,6 +4,7 @@ import { navigate } from "../lib/router";
 import { useStore } from "../lib/store";
 import { useDebounced } from "../lib/useApi";
 import { IconSearch } from "./Icons";
+import { isOwner } from "./nav";
 import { Sheet } from "./ui";
 import { openPracticeSheet } from "./PracticeSheet";
 
@@ -27,7 +28,8 @@ interface Item {
   run: () => void | Promise<unknown>;
 }
 
-const PAGES: [string, string, string][] = [
+/** Name, Adresse, Tastenkürzel/Suchwörter und ob die Seite nur im Hauptkonto existiert (Freunde haben kein Notion und kein ILIAS) */
+const PAGES: [string, string, string, boolean?][] = [
   ["Heute", "/", "1"],
   ["Lernen", "/lernen", "2"],
   ["Zeit", "/zeit", "3"],
@@ -37,12 +39,12 @@ const PAGES: [string, string, string][] = [
   ["Wochenrückblick", "/rueckblick", ""],
   ["Karteikarten", "/karten", ""],
   ["Karteikarten lernen", "/karten/lernen", ""],
-  ["Notion", "/mehr/notion", ""],
-  ["ILIAS-Dateien", "/mehr/ilias", ""],
+  ["Notion", "/mehr/notion", "", true],
+  ["ILIAS-Dateien", "/mehr/ilias", "", true],
   ["Mitteilungen", "/mehr/benachrichtigungen", ""],
   ["Fächer und Klausuren", "/mehr/faecher", ""],
   ["Lernregeln", "/mehr/lernregeln", ""],
-  ["Studium und Noten", "/mehr/studium", "ects schnitt note semester"],
+  ["Noten und ECTS", "/mehr/studium", "ects schnitt note semester"],
   ["Verbindungen", "/mehr/verbindungen", ""],
   ["Siri und Kurzbefehle", "/mehr/kurzbefehle", ""],
 ];
@@ -189,7 +191,8 @@ function PaletteDialog({ onClose, onHelp, running }: { onClose: () => void; onHe
         out.push({ key: `practice-${s.id}`, title: `Altklausur eintragen: ${s.code}`, sub: "Punkte und Notizen", color: colorOf(s.id), run: () => openPracticeSheet({ subjectId: s.id }) });
       }
     }
-    for (const [label, to, key] of PAGES) {
+    for (const [label, to, key, ownerOnly] of PAGES) {
+      if (ownerOnly && !isOwner()) continue;
       if (!nq || norm(label).includes(nq)) out.push({ key: `page-${to}`, title: label, sub: "Seite", hint: key || undefined, run: go(to) });
     }
     if (!nq || "tastenkurzel hilfe".includes(nq)) out.push({ key: "help", title: "Tastenkürzel", sub: "Übersicht", hint: "?", run: onHelp });

@@ -36,6 +36,8 @@ export interface NavItem {
   icon: ComponentType<SVGProps<SVGSVGElement>>;
   /** nur im Hauptkonto (Freunde haben kein Notion und kein ILIAS) */
   ownerOnly?: boolean;
+  /** Untertitel für Freundes-Konten, wenn er für sie anders lauten muss */
+  friendSub?: string;
 }
 
 export interface NavGroup {
@@ -84,7 +86,7 @@ export const SETTINGS: NavItem[] = [
   { to: "/mehr/lernregeln", label: "Lernregeln", sub: "Lernzeiten, Blocklänge, freie Tage, Vorlesungsfrei", icon: IconSliders },
   { to: "/mehr/benachrichtigungen", label: "Mitteilungen", sub: "Briefing-Zeiten, Erinnerungen, Ruhezeit", icon: IconBell },
   { to: "/mehr/mensa", label: "Mensa-Vorlieben", sub: "Uni-Tage, Lieblingsessen, ausgeblendete Linien", icon: IconMensa },
-  { to: "/mehr/verbindungen", label: "Verbindungen", sub: "Google Calendar, ILIAS, Notion", icon: IconLink },
+  { to: "/mehr/verbindungen", label: "Verbindungen", sub: "Google Calendar, ILIAS, Notion", friendSub: "Google Calendar und Kalender-Abo", icon: IconLink },
   { to: "/mehr/ki", label: "KI", sub: "Aufgaben teilen, Karten aus Folien, frische Briefings", icon: IconSparkle },
   { to: "/mehr/kurzbefehle", label: "Siri und Kurzbefehle", sub: "Timer, Aufgaben und Briefing per Sprache", icon: IconSiri },
   { to: "/mehr/sicherung", label: "Sicherung", sub: "Jede Nacht automatisch, Kopie herunterladen", icon: IconDownload },
@@ -97,7 +99,7 @@ export function isOwner(): boolean {
 
 export function visible(items: NavItem[]): NavItem[] {
   const owner = isOwner();
-  return items.filter((i) => owner || !i.ownerOnly);
+  return items.filter((i) => owner || !i.ownerOnly).map((i) => (!owner && i.friendSub ? { ...i, sub: i.friendSub } : i));
 }
 
 /** Aktiv ist der genaueste passende Eintrag (/lernen/plan schlägt /lernen) */

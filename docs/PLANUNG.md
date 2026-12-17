@@ -10,7 +10,7 @@ Orbit nimmt dir heute viel ab (Plan, Briefing, Umplanen). „So frei wie möglic
 
 Plan mit Ziehen und „Warum?“, Umplanen bei Termin-Änderung, Tag freinehmen, Rettungsvorschläge, Karteikarten (vereinfachtes SM-2), Altklausuren, Timer mit Pomodoro, Statistik, Wochenrückblick, Übungsblätter, Noten und ECTS, Bib-Platz mit Skript, Mensa, Wetter, Gewohnheiten, Freunde, Siri-Kurzbefehle, Scriptable-Widget, App-Badge, Offline-Warteschlange, Sicherung, ICS-Feed der Lernblöcke, CSV-Export der Zeiten.
 
-Geprüft im Code und **nicht** vorhanden: ICS-Links lesen (nur Google Kalender wird gelesen), Anmelde- und Abmeldefristen für Prüfungen, „Rückgängig“ (außer bei freien Tagen), anpassbare Startseite, Webhooks, Bildschirm wach halten im Timer, manueller Hell/Dunkel-Schalter (es folgt nur dem Gerät).
+Geprüft im Code und **nicht** vorhanden: ICS-Links lesen (nur Google Kalender wird gelesen), „Rückgängig“ (außer bei freien Tagen), anpassbare Startseite, Webhooks, Bildschirm wach halten im Timer, manueller Hell/Dunkel-Schalter (es folgt nur dem Gerät).
 
 ## Ideen nach Bereichen
 
@@ -66,7 +66,7 @@ Vorbild: Super Productivity (freie Software) hat eine Plugin-Schnittstelle, eine
 | Idee | Nutzen | Aufwand |
 |---|---|---|
 | **Anmelde- und Abmeldefristen für Prüfungen** als Felder an der Klausur mit Erinnerung. **Umgesetzt (17.12.2026):** „Anmelden bis“, „Abmelden bis“ und der Haken „Ich bin angemeldet“ im Klausur-Formular, Mitteilung sieben Tage und einen Tag vorher. Beim KIT läuft die Anmeldung im Campus Management oder per E-Mail beim Prüfer. Allgemeine Fristen habe ich nicht gefunden, sie unterscheiden sich je Fakultät und Prüfung. Darum trägst du sie einmal selbst ein (Prüfungsamt oder Campus Help fragen). | Verpasste Frist ist teuer | S bis M |
-| **Buchungsskript sichtbar machen:** „zuletzt gelaufen 20:01“, „Sitzung läuft in 5 Tagen ab“ und eine Mitteilung vorher. Heute erfährst du erst vom Ablauf, wenn eine Buchung scheitert. | Vertrauen in die Automatik | S |
+| **Buchungsskript sichtbar machen:** „zuletzt gelaufen 20:01“, „Sitzung läuft in 5 Tagen ab“ und eine Mitteilung vorher. **Umgesetzt (17.12.2026):** steht auf der Bib-Seite, auch für das Buchen in Orbit selbst. | Vertrauen in die Automatik | S |
 | **KVV-Abfahrten** für „wann musst du los“. Es gibt nur inoffizielle Schnittstellen, die sich ohne Ankündigung ändern können, und einen offiziellen Zugang über eine Nutzungsvereinbarung mit dem KVV. | Genauere Abfahrtszeit | M |
 | **Seatfinder-Belegung** der KIT-Bibliothek anzeigen. Es gibt keine dokumentierte Schnittstelle. Erst bei der Bibliothek anfragen (infodesk@bibliothek.kit.edu), nicht einfach abgreifen. | Weiß, wo gerade Platz ist | M |
 | **Stundenplan aus dem Campus Management:** Ob das KIT einen iCal-Export anbietet, habe ich nicht gefunden. Vorher im Portal nachsehen. | Vorlesungen automatisch | unklar |
@@ -86,7 +86,7 @@ Vorbild: Super Productivity (freie Software) hat eine Plugin-Schnittstelle, eine
 
 ## Vorschlag für die Reihenfolge
 
-1. **Schnelle Gewinne (je ein bis zwei Tage):** Skript-Status in der Bib-Seite, Prüfungsfristen, „Nur 5 Minuten“, Wake Lock im Timer, Hell/Dunkel-Schalter.
+1. **Schnelle Gewinne (je ein bis zwei Tage):** „Nur 5 Minuten“, Wake Lock im Timer, Hell/Dunkel-Schalter.
 2. **Freiheit in der Bedienung:** „Rückgängig“ überall, Startseite und Tabs anpassen, Befehlsleiste.
 3. **Freiheit bei den Daten:** ICS-Links lesen, vollständiger Export, Anki-Import.
 4. **Planung nach deinem Willen:** Umplanen mit Rückfrage, Rhythmen, feste Termine ohne Kalender.
@@ -99,7 +99,7 @@ Vorbild: Super Productivity (freie Software) hat eine Plugin-Schnittstelle, eine
 2. **Umplanen:** von allein und Bescheid geben. Das gibt es schon: Nachtlauf und Kalender-Überwachung planen neu und schicken eine Mitteilung (`jobs.ts`, `calendarWatch`). Offen bleibt nur der Schalter „erst fragen“ für alle, die es anders wollen.
 3. **KI:** nur im kleinen Rahmen und nur auf Wunsch. **Jedes Konto trägt seinen eigenen API-Schlüssel ein**, auch Freundes-Konten. Der Schlüssel liegt in der Datenbank des jeweiligen Kontos, wird nie zurückgegeben (nur „gesetzt“ oder „nicht gesetzt“), nie ins Log geschrieben und nicht in die Sicherung für andere sichtbar gemacht. Ohne Schlüssel bleibt die KI-Funktion unsichtbar und alles andere läuft wie bisher.
 4. **Gruppen:** Gruppenfunktionen sind erwünscht (gemeinsame freie Zeit, Bib-Zeiten vergleichen).
-5. **Bib-Skript:** läuft; die ersten Antworten von anny zeigen, dass die Plätze rollierend freigeschaltet werden. Der erste echte Buchungsversuch ist der Abendlauf um 20:01 Uhr (siehe README des Skripts).
+5. **Bib-Buchen:** Seit dem 17.12.2026 bucht Orbit selbst, pro Konto mit der eigenen anny-Anmeldung (Cookie-Wert aus dem Browser), morgens um 6:02 und abends ab 20:01 (`server/src/services/bib-run.ts`). Das Skript in `scripts/bib-buchen` ist nur noch der zweite Weg zur Anmeldung. Die ersten Antworten von anny zeigen, dass die Plätze rollierend freigeschaltet werden. Der erste echte Buchungsversuch mit dem neuen Weg steht noch aus.
 6. **Server aktualisieren:** automatisch per GitHub-Aktion ist möglich (eigener Deploy-Schlüssel nur für `update.sh`), siehe Betrieb.
 
 ## Quellen (Stand der Recherche)

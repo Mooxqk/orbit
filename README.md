@@ -60,7 +60,7 @@ Unter **Mehr → KI** trägt jedes Konto seinen eigenen Anthropic-Schlüssel ein
 
 ## Bib-Platz automatisch buchen (optional)
 
-Jedes Konto kann mit der eigenen anny-Anmeldung direkt in Orbit buchen lassen, ohne Skript und ohne Cron. Orbit sieht morgens um 6:02 und abends ab 20:01 nach den offenen Bib-Zeiten (Wochentage, Zeiten und Wunschplätze stellst du unter **Bib-Platz → Einstellungen** ein) und bucht sie. Tage, die du am Abend mit „Ablehnen“ abwählst, bucht Orbit nie.
+Jedes Konto kann mit der eigenen anny-Anmeldung direkt in Orbit buchen lassen, ohne Skript und ohne Cron. Orbit sieht morgens um 6:02 und abends ab 20:01 nach den offenen Bib-Zeiten (Wochentage, Zeiten und Wunschplätze stellst du unter **Bib-Platz → Einstellungen** ein) und bucht sie. Pro Tag fragt Orbit „Buchen?“ (Ja oder Nein). Tage, bei denen du Nein sagst, bucht Orbit nie; ohne Antwort bucht es.
 
 1. In den Bib-Einstellungen „Bib-Platz nutzen“ und „Automatisch buchen“ einschalten und die Wunschplätze eintragen.
 2. Unter **Anmeldung bei anny** den Link der Buchungsseite deines Lesesaals eintragen.
@@ -78,5 +78,5 @@ Wer den Server betreibt, legt unter **Einstellungen › Konten für Freunde** Ko
 ## Server und Updates
 
 - Einrichten: [docs/EINRICHTUNG.md](docs/EINRICHTUNG.md), kostenlos in der Cloud: [docs/ONLINE.md](docs/ONLINE.md)
-- Update auf dem Server: `git pull && ./scripts/update.sh` (sichert vorher die Datenbank)
+- Update auf dem Server: `./scripts/update.sh` (sichert die Datenbank, holt per `git pull` den neuesten Code und baut neu)
 - Code, Tests und Demo: [docs/ENTWICKELN.md](docs/ENTWICKELN.md)

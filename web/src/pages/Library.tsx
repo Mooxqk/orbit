@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useApi } from "../lib/useApi";
 import { act, del, post, put } from "../lib/api";
 import { addDays, hm, parseYmd, shortDate, weekdayShort } from "../lib/format";
-import { Empty, Field, PageHead, Spinner, Toggle } from "../components/ui";
+import { Empty, ErrorBox, Field, PageHead, Spinner, Toggle } from "../components/ui";
 import { IconCheck, IconExternal } from "../components/Icons";
 import { AnnyBookings } from "../components/AnnyBookings";
 
@@ -289,8 +289,8 @@ function AnnyCard({ anny, onChange }: { anny: AnnyStatus; onChange: () => void }
 }
 
 export function Library() {
-  const { data, reload } = useApi<{ prefs: LibraryPrefs; days: SeatDay[]; script?: ScriptView | null; anny?: AnnyStatus }>("/library");
-  if (!data) return <Spinner />;
+  const { data, error, reload } = useApi<{ prefs: LibraryPrefs; days: SeatDay[]; script?: ScriptView | null; anny?: AnnyStatus }>("/library");
+  if (!data) return error ? <ErrorBox error={error} onRetry={() => void reload()} /> : <Spinner />;
   return (
     <>
       <PageHead title="Bib-Platz" sub="Lernplätze in der KIT-Bibliothek über anny" />

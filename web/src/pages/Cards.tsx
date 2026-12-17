@@ -118,7 +118,7 @@ export function CardsHome() {
                 <div>Nach jeder Antwort bewertest du dich selbst. Gewusste Karten kommen in immer größeren Abständen wieder, vergessene nach 10 Minuten.</div>
                 <div>Vor einer Klausur kommt jede Karte spätestens am Vortag noch einmal dran.</div>
                 <div>
-                  Karten legst du pro Fach an: als Text (<code>Frage | Antwort</code>) oder aus einer Notion-Seite, deren aufklappbare Blöcke die Fragen sind.
+                  Karten legst du pro Fach an: als Text (<code>Frage | Antwort</code>) oder, wenn die KI eingerichtet ist, aus den Seiten einer Folien-PDF.
                 </div>
                 <div className="muted kbd-hint">Tastatur: Leertaste zeigt die Antwort, 1 bis 4 bewerten.</div>
               </div>
@@ -386,7 +386,7 @@ export function CardsManage({ subjectId }: { subjectId: number }) {
           <div className="card flat">
             {data.length === 0 ? (
               <Empty>
-                Noch keine Karten. Tippe sie als <code>Frage | Antwort</code> ein oder hol sie aus einer Notion-Seite.
+                Noch keine Karten. Tippe sie als <code>Frage | Antwort</code> ein oder lass sie von der KI aus Folien vorschlagen (Mehr → KI).
                 <div className="mt">
                   <button className="btn primary small" onClick={() => setAdding(true)}>
                     Karten anlegen
