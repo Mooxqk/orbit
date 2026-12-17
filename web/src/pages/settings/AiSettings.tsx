@@ -56,9 +56,23 @@ export function AiSettings() {
             <div className="card">
               <div className="card-title">Was die KI darf</div>
               <div className="stack" style={{ gap: 10 }}>
-                <Toggle checked={data.steps} onChange={(v) => save({ steps: v })} label="Aufgaben in Schritte teilen (Knopf in der Aufgabe)" />
-                <Toggle checked={data.cards} onChange={(v) => save({ cards: v })} label="Karteikarten aus Folien vorschlagen" />
-                <Toggle checked={data.briefing} onChange={(v) => save({ briefing: v })} label="Briefing in abwechslungsreichen Worten, ab und zu mit Witz" />
+                {(
+                  [
+                    ["steps", "Aufgaben in Schritte teilen", "Knopf in der Aufgabe"],
+                    ["cards", "Karteikarten aus Folien vorschlagen", "Bei Karteikarten → Aus Folien (KI)"],
+                    ["briefing", "Briefing in frischen Worten", "Abwechslungsreich, ab und zu mit Witz"],
+                  ] as const
+                ).map(([key, title, hint]) => (
+                  <div key={key} className="hstack between" style={{ flexWrap: "nowrap", gap: 12 }}>
+                    <span>
+                      {title}
+                      <span className="small muted" style={{ display: "block" }}>
+                        {hint}
+                      </span>
+                    </span>
+                    <Toggle checked={data[key]} onChange={(v) => save({ [key]: v })} label={title} />
+                  </div>
+                ))}
                 <div className="small muted">
                   Orbit schickt nur das Nötige: bei Aufgaben Titel und Notiz, bei Karten die gewählten Folienseiten (höchstens 15), beim Briefing die Sätze des Tages. Alles, was die KI vorschlägt, siehst du, bevor es gespeichert wird. Beim Briefing prüft Orbit, dass alle Zahlen und Uhrzeiten erhalten bleiben, sonst bleibt der Originaltext.
                 </div>
