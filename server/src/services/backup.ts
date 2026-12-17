@@ -1,6 +1,7 @@
 // Sicherungen der Datenbank: jede Nacht automatisch, vor jedem Update und auf Knopfdruck zum Herunterladen.
 import fs from "node:fs";
 import os from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import type { Db } from "../db.js";
 import { ymd } from "../lib/time.js";
@@ -83,5 +84,12 @@ export function backupBeforeMigration(raw: { exec(sql: string): void }, dbPath: 
 export function exportCopy(db: Db): string {
   const target = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "orbit-export-")), "orbit.db");
   copyDatabase(db, target);
+  // Der KI-Schlüssel gehört nicht in eine Datei, die man herunterlädt und weitergibt
+  const copy = new DatabaseSync(target);
+  try {
+    copy.exec("PRAGMA secure_delete = ON; DELETE FROM settings WHERE key = 'ai.key'; VACUUM"); // VACUUM, damit der Schlüssel auch nicht in freien Seiten der Datei bleibt
+  } finally {
+    copy.close();
+  }
   return target;
 }

@@ -20,6 +20,7 @@ import { getLibraryPrefs, seatDays, toBookToday, type SeatDay } from "./library.
 import { campusDays } from "./travel.js";
 import { meetupEvents } from "../social.js";
 import { countdownSpecials } from "./countdowns.js";
+import { overlayAiStory } from "./ai-briefing.js";
 import {
   examProgress,
   getBriefingPrefs,
@@ -102,6 +103,9 @@ export interface Briefing {
   story?: string[];
   /** Hinweise, die schon im Text stehen (werden darunter nicht noch einmal gezeigt) */
   storyHintIds?: string[];
+  /** Die KI hat das Briefing umformuliert (Originalsätze stehen in storyPlain) */
+  storyAi?: boolean;
+  storyPlain?: string[];
   /** Morgens Rückblick auf gestern, abends auf heute */
   recap?: Recap;
   /** Stand pro kommender Klausur */
@@ -474,6 +478,8 @@ async function addStory(db: Db, b: Briefing, now: Date, weather: Awaited<ReturnT
   });
   b.story = story.sentences;
   b.storyHintIds = story.hintIds;
+  // Hat die KI das Briefing für diesen Tag schon umgeschrieben, bleibt es dabei (kein neuer Aufruf)
+  overlayAiStory(db, b);
 }
 
 /** Letzte Klausur eines Fachs liegt höchstens 3 Tage zurück: Zeit für einen kurzen Abschluss. */

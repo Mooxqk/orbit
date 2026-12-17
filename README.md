@@ -45,10 +45,18 @@ Profil (Bild, Name, Passwort) und Einstellungen findest du im Menü, am Laptop l
 Alle sind freiwillig und stehen unter **Einstellungen › Verbindungen**:
 
 - **Google Kalender:** Orbit liest deine Termine und trägt die Lernblöcke in einen eigenen Kalender „Orbit Lernen“ ein.
-- **Notion:** Aufgaben, Übungsblätter mit Punkten und Schein-Ziel, Notizen und Karteikarten.
+- **Notion:** Aufgaben, Übungsblätter mit Punkten und Schein-Ziel und Notizen.
 - **ILIAS** (über PFERD): neue Folien und Altklausuren.
 
 **Einstellungen › Einrichtung** zeigt, was schon läuft und was noch fehlt.
+
+## KI (optional, nur auf Wunsch)
+
+Unter **Mehr → KI** trägt jedes Konto seinen eigenen Anthropic-Schlüssel ein. Er liegt nur in der Datenbank dieses Kontos, wird nie wieder angezeigt und steht nicht in der Sicherung zum Herunterladen. Ohne Schlüssel bleibt die KI unsichtbar. Jede Funktion lässt sich einzeln ausschalten, alle Aufrufe sind kurz (kleines Modell, knappe Antworten), und der Verbrauch steht auf der Seite.
+
+- **Aufgabe in kleine Schritte teilen:** Knopf in der Aufgabe. Du siehst und änderst die Schritte, erst dann werden sie als Aufgaben angelegt.
+- **Karten aus Folien:** Bei **Karteikarten → + Karten → Aus Folien (KI)** wählst du eine PDF aus dem ILIAS-Ordner (PFERD, die neuesten zuerst) und die Seiten (höchstens 15 pro Vorschlag), oder fügst Text ein. Du wählst die Karten vor dem Anlegen aus.
+- **Briefing:** Morgen- und Abendbriefing werden einmal am Tag in frischen Worten geschrieben, mit wechselnder Stimmung und ab und zu einem trockenen Witz. Alle Zahlen und Uhrzeiten müssen erhalten bleiben, sonst bleibt der Originaltext.
 
 ## Für Freunde
 

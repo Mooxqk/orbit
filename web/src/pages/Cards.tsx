@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CardRating, CardSummary, FlashCard, NotionNote, NotionStatus, QueueCard, SubjectTemplate } from "../lib/types";
+import type { CardRating, CardSummary, FlashCard, QueueCard, SubjectTemplate } from "../lib/types";
+import type { AiStatus } from "./settings/AiSettings";
 import { act, api, del, errorText, post, put, QueuedError, refreshAll, toast } from "../lib/api";
 import { useApi } from "../lib/useApi";
 import { useStore } from "../lib/store";
@@ -442,11 +443,14 @@ export function CardsManage({ subjectId }: { subjectId: number }) {
 /* ------------------------------------------------------------------ Sheets */
 
 export function AddCardsSheet({ subjectId, subjects, onClose }: { subjectId?: number; subjects?: CardSummary["bySubject"]; onClose: () => void }) {
-  const { data: notion } = useApi<NotionStatus>("/notion/status");
+  const { data: ai } = useApi<AiStatus>("/ai");
   const [sid, setSid] = useState<number | null>(subjectId ?? null);
-  const [mode, setMode] = useState<"text" | "notion">("text");
+  const [mode, setMode] = useState<"text" | "folien">("text");
   const [text, setText] = useState("");
-  const [url, setUrl] = useState("");
+  const [fileId, setFileId] = useState<number | null>(null);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [pasted, setPasted] = useState("");
   const [busy, setBusy] = useState(false);
   const [found, setFound] = useState<{
     title: string;
@@ -457,19 +461,16 @@ export function AddCardsSheet({ subjectId, subjects, onClose }: { subjectId?: nu
   const { data: template } = useApi<SubjectTemplate | null>(sid ? `/subjects/${sid}/template` : null);
   const parsed = parseCardLines(text);
   const nonEmptyLines = text.split("\n").filter((l) => l.trim()).length;
-  // Notizen des Fachs aus Notion: Zusammenfassungen zuerst, dann die neuesten
-  const { data: rawNotes } = useApi<NotionNote[]>(mode === "notion" && sid ? `/notion/notes?subject=${sid}&limit=40` : null);
-  const notes = rawNotes
-    ?.slice()
-    .sort((a, b) => Number(b.kind === "Zusammenfassung") - Number(a.kind === "Zusammenfassung") || (b.date ?? b.edited_at).localeCompare(a.date ?? a.edited_at))
-    .slice(0, 15);
-  const load = async (u: string) => {
+  // PDF-Folien des Fachs aus dem ILIAS-Ordner (PFERD), die zuletzt geänderten zuerst
+  const { data: slides } = useApi<{ enabled: boolean; files: { id: number; name: string; modified: string; isNew: boolean }[] }>(mode === "folien" && sid ? `/cards/slides?subject=${sid}` : null);
+  const suggest = async () => {
     setBusy(true);
     try {
-      const r = await post<{ title: string; cards: { front: string; back: string }[] }>("/cards/notion", { url: u });
-      setFound(r);
+      const body = fileId ? { fileId, from: Number(from) || undefined, to: Number(to) || undefined } : { text: pasted };
+      const r = await post<{ file: string | null; pages: { from: number; to: number; of: number } | null; truncated: boolean; cards: { front: string; back: string }[] }>("/cards/ai", body);
+      setFound({ title: r.file ? `${r.file}, Seite ${r.pages!.from} bis ${r.pages!.to} von ${r.pages!.of}` : "Eingefügter Text", cards: r.cards });
       setPicked(new Set(r.cards.map((_, i) => i)));
-      if (r.cards.length === 0) toast("Auf der Seite hat Orbit keine Begriffe, Tabellen oder aufklappbaren Blöcke gefunden.");
+      if (r.truncated) toast("Der Text war lang, die KI hat nur den Anfang gesehen. Wähle für den Rest andere Seiten.");
     } catch (e) {
       toast(errorText(e));
     } finally {
@@ -485,7 +486,7 @@ export function AddCardsSheet({ subjectId, subjects, onClose }: { subjectId?: nu
       post<{ created: number; skipped: number }>("/cards", {
         subjectId: sid,
         cards,
-        source: mode === "notion" ? "notion" : usedTemplate ? "vorlage" : "manual",
+        source: mode === "folien" ? "ki" : usedTemplate ? "vorlage" : "manual",
       }),
     );
     if (r) {
@@ -516,12 +517,12 @@ export function AddCardsSheet({ subjectId, subjects, onClose }: { subjectId?: nu
             </select>
           </Field>
         )}
-        {notion?.configured && (
+        {ai?.configured && ai.cards && (
           <Seg
             value={mode}
             options={[
               { value: "text", label: "Als Text" },
-              { value: "notion", label: "Aus Notion" },
+              { value: "folien", label: "Aus Folien (KI)" },
             ]}
             onChange={setMode}
           />
@@ -563,53 +564,49 @@ export function AddCardsSheet({ subjectId, subjects, onClose }: { subjectId?: nu
         ) : (
           <>
             <div className="small muted">
-              Orbit erkennt fett gesetzte Begriffe am Zeilenanfang („<b>Steuerwerk:</b> Befehle holen …“), Tabellen mit Begriffen, aufklappbare Blöcke und Zeilen mit „Begriff :: Erklärung“. Du
-              wählst vor dem Anlegen aus.
+              Die KI liest die gewählten Folienseiten (höchstens 15 pro Vorschlag) und schlägt Karten vor. Du wählst vor dem Anlegen aus. Die Dateien kommen aus dem ILIAS-Ordner, den PFERD aktuell hält.
             </div>
-            {notes && notes.length > 0 && (
-              <div className="card flat list" style={{ maxHeight: 220, overflow: "auto", background: "var(--card2)" }}>
-                {notes.map((n) => (
-                  <button
-                    key={n.id}
-                    className="row tap"
-                    style={{ background: "none", border: "none", width: "100%", textAlign: "left", opacity: busy && url !== n.url ? 0.5 : 1 }}
-                    disabled={busy}
-                    onClick={() => {
-                      setUrl(n.url);
-                      void load(n.url);
-                    }}
-                  >
+            {!sid && <div className="small">Wähle zuerst ein Fach.</div>}
+            {sid && slides && slides.files.length > 0 && (
+              <div className="card flat list" style={{ maxHeight: 200, overflow: "auto", background: "var(--card2)" }}>
+                {slides.files.map((f) => (
+                  <button key={f.id} className="row tap" style={{ background: "none", border: "none", width: "100%", textAlign: "left", fontWeight: fileId === f.id ? 700 : 400 }} onClick={() => { setFileId(fileId === f.id ? null : f.id); setFound(null); }}>
                     <div className="grow">
-                      <div className="title">{n.title}</div>
+                      <div className="title">
+                        {fileId === f.id ? "✓ " : ""}
+                        {f.name}
+                      </div>
                       <div className="meta">
-                        {[n.kind, n.date ? shortDate(n.date) : null].filter(Boolean).join(" · ")}
-                        {found && url === n.url ? ` · ${plural(found.cards.length, "Karte", "Karten")} gefunden` : ""}
+                        {relDay(f.modified)}
+                        {f.isNew ? " · neu" : ""}
                       </div>
                     </div>
-                    <IconChevron className="chev" />
                   </button>
                 ))}
               </div>
             )}
-            <div className="hstack" style={{ flexWrap: "nowrap" }}>
-              <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={notes?.length ? "oder Link zu einer anderen Seite" : "Link zur Notion-Seite"} inputMode="url" />
-              <button className="btn" disabled={!url.trim() || busy} onClick={() => void load(url)}>
-                {busy ? "Lädt …" : "Laden"}
-              </button>
-            </div>
+            {sid && slides && slides.files.length === 0 && <div className="small muted">Für dieses Fach liegt keine PDF im ILIAS-Ordner. Du kannst unten Folientext einfügen.</div>}
+            {fileId ? (
+              <div className="field-row">
+                <Field label="Ab Seite">
+                  <input className="input" inputMode="numeric" value={from} placeholder="1" onChange={(e) => setFrom(e.target.value)} />
+                </Field>
+                <Field label="Bis Seite">
+                  <input className="input" inputMode="numeric" value={to} placeholder="höchstens 15 Seiten" onChange={(e) => setTo(e.target.value)} />
+                </Field>
+              </div>
+            ) : (
+              <textarea className="input" rows={4} value={pasted} placeholder="oder Folientext hier einfügen" onChange={(e) => setPasted(e.target.value)} />
+            )}
+            <button className="btn" disabled={!sid || busy || (!fileId && pasted.trim().length < 40)} onClick={() => void suggest()}>
+              {busy ? "Die KI liest …" : "Karten vorschlagen"}
+            </button>
             {found && found.cards.length > 0 && (
               <>
                 <div className="small muted">
-                  „{found.title}“: {picked.size} von {found.cards.length} gewählt
+                  {found.title}: {picked.size} von {found.cards.length} gewählt
                 </div>
-                <div
-                  className="card flat list"
-                  style={{
-                    maxHeight: 280,
-                    overflow: "auto",
-                    background: "var(--card2)",
-                  }}
-                >
+                <div className="card flat list" style={{ maxHeight: 320, overflow: "auto", background: "var(--card2)" }}>
                   {found.cards.map((c, i) => (
                     <label key={i} className="row tap">
                       <input
@@ -624,7 +621,7 @@ export function AddCardsSheet({ subjectId, subjects, onClose }: { subjectId?: nu
                       />
                       <div className="grow">
                         <div className="title">{c.front}</div>
-                        <div className="meta ellipsis">{c.back.split("\n")[0]}</div>
+                        <div className="meta">{c.back}</div>
                       </div>
                     </label>
                   ))}

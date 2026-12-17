@@ -7,7 +7,6 @@ import { matchSubject } from "./ilias.js";
 import { createTask, getTask, updateTask, type Task } from "./tasks.js";
 
 /** Bewusst festgelegt: ab 2026-03-11 liefert die Abfrage nur noch den Titel ohne filter_properties. */
-import { cardsFromTree, loadTree } from "./notion-cards.js";
 
 export const NOTION_VERSION = "2025-09-03";
 
@@ -669,18 +668,4 @@ export async function syncNotion(db: Db, now = new Date()): Promise<NotionSyncRe
   }
   db.setSetting("notion.lastSync", result);
   return result;
-}
-
-// ---------- Karteikarten aus einer Seite ----------
-
-/**
- * Liest Lernkarten aus einer Notion-Seite: aufklappbare Blöcke, „Begriff :: Erklärung“, fett gesetzte
- * Begriffe am Absatzanfang und Tabellen (Muster in notion-cards.ts).
- */
-export async function pageCards(link: string): Promise<{ title: string; cards: { front: string; back: string }[] }> {
-  const id = parseNotionId(link);
-  if (!id) throw new NotionError(400, "Das sieht nicht nach einem Notion-Link aus. In Notion: ••• > Link kopieren.");
-  const page = await notion("GET", `/pages/${id}`);
-  const tree = await loadTree(blockChildren, id);
-  return { title: readTitle(page, ""), cards: cardsFromTree(tree) };
 }

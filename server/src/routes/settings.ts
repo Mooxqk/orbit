@@ -13,11 +13,29 @@ import * as backup from "../services/backup.js";
 import { setupStatus } from "../services/setup.js";
 import { search } from "../services/search.js";
 import { id } from "./shared.js";
+import { aiStatus, setAi } from "../services/ai.js";
 
 export function settingsRoutes(db: Db) {
   const api = new Hono();
 
   api.get("/setup", async (c) => c.json(await setupStatus(db, { probe: c.req.query("probe") === "1" })));
+
+  // KI (eigener Schlüssel pro Konto): der Schlüssel wird nie zurückgegeben, nur ob er gesetzt ist
+  api.get("/ai", (c) => c.json(aiStatus(db)));
+  api.put("/ai", async (c) => {
+    const patch = await body(
+      c,
+      z.object({
+        key: z.string().max(400).nullable().optional(),
+        model: z.string().trim().min(3).max(80).optional(),
+        steps: z.boolean().optional(),
+        cards: z.boolean().optional(),
+        briefing: z.boolean().optional(),
+      }),
+    );
+    setAi(db, patch);
+    return c.json(aiStatus(db));
+  });
 
   // Sicherungen
   api.get("/backup", (c) =>

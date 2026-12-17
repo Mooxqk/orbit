@@ -18,6 +18,8 @@ import { dueDeadlineReminders, listSubjects, markDeadlineReminderSent, upcomingE
 import { notionConfigured, syncNotion } from "./notion.js";
 import { buildWeekReview, reviewPushText } from "./review.js";
 import { makeBackup } from "./backup.js";
+import { aiEnabled } from "./ai.js";
+import { writeAiStory } from "./ai-briefing.js";
 import { bookingReminderText, checkinsDue, getLibraryPrefs, getScriptStatus, scriptView, seatDays } from "./library.js";
 
 export interface NotifySettings {
@@ -70,6 +72,8 @@ async function safe(name: string, fn: () => Promise<unknown> | unknown) {
 
 export async function runBriefing(db: Db, kind: "morning" | "evening", now = new Date(), push = true) {
   const b = await buildBriefing(db, kind, now);
+  // Auf Wunsch in frischen Worten (ein kurzer KI-Aufruf pro Briefing); bei Fehlern bleibt der Originaltext
+  if (aiEnabled(db, "briefing")) await safe("KI-Briefing", () => writeAiStory(db, b, now));
   const id = saveBriefing(db, b);
   if (push) {
     const t = pushText(b);
