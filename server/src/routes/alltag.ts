@@ -10,7 +10,7 @@ import * as google from "../services/google.js";
 import { eventsFor } from "../services/briefing.js";
 import { addCountdown, deleteCountdown, listCountdowns } from "../services/countdowns.js";
 import { addHabit, deleteHabit, listHabits, setHabitDone, updateHabit } from "../services/habits.js";
-import { bookingJobs, getLibraryPrefs, seatDays, setBookDecision, setBooked, setLibraryPrefs, slotsProblem } from "../services/library.js";
+import { bookingJobs, getLibraryPrefs, getScriptStatus, scriptView, setScriptStatus, seatDays, setBookDecision, setBooked, setLibraryPrefs, slotsProblem } from "../services/library.js";
 import { sendPush } from "../services/push.js";
 import { body } from "../lib/http.js";
 import { ymdSchema } from "./shared.js";
@@ -22,9 +22,10 @@ export function alltagRoutes(db: Db) {
   api.get("/library", async (c) => {
     const now = new Date();
     const prefs = getLibraryPrefs(db);
-    if (!prefs.enabled) return c.json({ prefs, days: [] });
+    const script = scriptView(getScriptStatus(db), now);
+    if (!prefs.enabled) return c.json({ prefs, days: [], script });
     const events = (await Promise.all([0, 1, 2, 3, 4, 5, 6].map((i) => eventsFor(db, addDays(now, i), [])))).flat();
-    return c.json({ prefs, days: seatDays(db, now, events, 7) });
+    return c.json({ prefs, days: seatDays(db, now, events, 7), script });
   });
   // Für das Buchungsskript (scripts/bib-buchen): was ist noch zu buchen, und welcher Platz soll es sein
   api.get("/library/jobs", async (c) => {
@@ -65,6 +66,20 @@ export function alltagRoutes(db: Db) {
   api.put("/library/decision", async (c) => {
     const b = await body(c, z.object({ date: ymdSchema, decision: z.enum(["yes", "no"]).nullable() }));
     return c.json(setBookDecision(db, b.date, b.decision));
+  });
+  // Das Buchungsskript meldet nach jedem Lauf, was es getan hat und wie lange die Anmeldung gilt
+  api.post("/library/status", async (c) => {
+    const b = await body(
+      c,
+      z.object({
+        booked: z.number().int().min(0).max(99),
+        waiting: z.number().int().min(0).max(99),
+        skipped: z.number().int().min(0).max(99),
+        errors: z.number().int().min(0).max(99),
+        sessionUntil: z.string().datetime({ offset: true }).nullable(),
+      }),
+    );
+    return c.json(setScriptStatus(db, b));
   });
   // Das Buchungsskript meldet ein Problem (Anmeldung abgelaufen, Buchung gescheitert): Push aufs Handy
   api.post("/library/problem", async (c) => {

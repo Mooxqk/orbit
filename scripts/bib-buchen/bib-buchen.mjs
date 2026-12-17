@@ -78,6 +78,28 @@ async function meldeProblem(c, text) {
   }
 }
 
+/**
+ * Meldet Orbit, was der Lauf getan hat und bis wann die Anmeldung gilt (Anzeige „Zuletzt gelaufen“, Warnung bei Ablauf).
+ * Hält dabei die Sitzung am Leben: der Zugangsschlüssel wird erneuert, wenn er abgelaufen ist (höchstens einmal pro Stunde),
+ * auch an Tagen ohne Buchung. Scheitert das, bleibt es bei der Meldung ohne Datum, der Lauf selbst ist davon nicht betroffen.
+ */
+async function meldeStand(c, stand) {
+  let sitzungBis = null;
+  try {
+    const sitzung = new Sitzung(c.sitzungsDatei);
+    await sitzung.token();
+    sitzung.neuLaden();
+    if (sitzung.erneuernBis) sitzungBis = new Date(sitzung.erneuernBis).toISOString();
+  } catch (e) {
+    log(`Sitzung nicht erneuert: ${e.message}`);
+  }
+  try {
+    await orbit(c, "/library/status", { method: "POST", body: JSON.stringify({ ...stand, sitzungBis }) });
+  } catch (e) {
+    log(`Konnte den Stand nicht an Orbit melden: ${e.message}`);
+  }
+}
+
 // Nie zwei Läufe gleichzeitig (sonst droht eine Doppelbuchung)
 const sperrDatei = resolve(hier, ".lauf.lock");
 let gesperrt = false;
@@ -143,8 +165,15 @@ async function main() {
   const antwort = await orbit(c, "/library/jobs");
   if (!antwort.autoBook) return log("„Automatisch buchen“ ist in Orbit aus (Bib-Platz → Einstellungen). Nichts zu tun.");
   const offen = antwort.jobs.filter((j) => !j.partly);
-  for (const j of antwort.jobs.filter((x) => x.partly)) log(`Übersprungen (teilweise gebucht, bitte von Hand prüfen): ${j.date} ${zeit(j.start)}–${zeit(j.end)}`);
-  if (!offen.length) return log("Nichts zu buchen.");
+  const teilweise = antwort.jobs.filter((x) => x.partly);
+  for (const j of teilweise) log(`Übersprungen (teilweise gebucht, bitte von Hand prüfen): ${j.date} ${zeit(j.start)}–${zeit(j.end)}`);
+  // Stand für Orbit: wird am Ende jedes echten Laufs gemeldet (nicht beim Trockenlauf)
+  const stand = { booked: 0, waiting: 0, skipped: teilweise.length, errors: 0 };
+  if (!offen.length) {
+    log("Nichts zu buchen.");
+    if (!flag("--trockenlauf")) await meldeStand(c, stand);
+    return;
+  }
   const plaetze = antwort.seats;
   for (const j of offen) log(`Zu buchen: ${j.date} ${zeit(j.start)}–${zeit(j.end)}${j.codes.length ? ` (${j.codes.join(", ")})` : ""}${j.opensToday ? " – wird heute buchbar" : ""}`);
   if (flag("--trockenlauf")) return log(`Trockenlauf: gebucht wird nichts. Wunschplätze: ${plaetze.join(", ") || "erster freier"}.`);
@@ -182,11 +211,13 @@ async function main() {
         const r = await bucheZeitraum(sitzung, j, plaetze, c, saal);
         if (r.uebersprungen) {
           log(`Übersprungen: ${j.date} ${zeit(j.start)}–${zeit(j.end)} ${r.grund}. Bitte von Hand prüfen.`);
+          stand.skipped++;
           continue;
         }
         // Zuerst lokal festhalten, dann an Orbit melden: scheitert die Meldung, wird trotzdem nicht noch einmal gebucht
         const eintrag = gebucht.eintragen({ start: j.start, end: j.end, id: r.id, nummer: r.nummer, platz: r.platz });
         await meldeGebucht(eintrag);
+        if (!r.bereits) stand.booked++;
         log(`${r.bereits ? "War schon gebucht" : "Gebucht"}: ${j.date} ${zeit(j.start)}–${zeit(j.end)}, Platz ${r.platz}${r.nummer ? ` (${r.nummer})` : ""}.`);
       } catch (e) {
         if (e instanceof NochNichtOffen) {
@@ -195,6 +226,7 @@ async function main() {
           continue;
         }
         fehler++;
+        stand.errors++;
         log(`FEHLER bei ${j.date}: ${e.message}`);
         probleme.push(`${j.date}: ${e.message}`);
         if (e instanceof NichtEingerichtet || e instanceof SitzungAbgelaufen) break;
@@ -203,6 +235,8 @@ async function main() {
   } finally {
     entsperren();
   }
+  stand.waiting = nochNichtOffen;
+  await meldeStand(c, stand);
   if (nochNichtOffen) {
     log(`${nochNichtOffen} Zeitraum/Zeiträume noch nicht freigeschaltet. Der nächste Lauf versucht es wieder.`);
     // Nach 20:30 Uhr sollte der Tag offen sein. Ist er es nicht, hat anny die Zeit geändert oder die Einstellung in Orbit passt nicht

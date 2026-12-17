@@ -4,7 +4,7 @@
 // Gebucht wird bei anny selbst: dort meldet man sich mit dem KIT-Konto an, das bleibt außerhalb von Orbit.
 
 import type { Db } from "../db.js";
-import { addDays, andList, atMinutes, endOfDay, hm, parseHm, startOfDay, ymd } from "../lib/time.js";
+import { addDays, andList, atMinutes, daysBetween, endOfDay, hm, parseHm, startOfDay, ymd } from "../lib/time.js";
 import { listBlocks } from "./study.js";
 import { listSubjects } from "./subjects.js";
 import { isSeatBooking } from "./lectures.js";
@@ -309,4 +309,75 @@ export function checkinsDue(db: Db, now: Date, events: { title: string; start: s
   // direkt aneinander gebuchte Zeiten brauchen nur einen Check-in
   const starts = all.filter((b) => !all.some((o) => o !== b && o.end === b.start));
   return starts.filter((b) => new Date(b.start).getTime() > now.getTime() && new Date(b.start).getTime() <= soon);
+}
+
+/** Was das Buchungsskript nach einem Lauf meldet (scripts/bib-buchen). */
+export interface ScriptStatus {
+  /** Zeitpunkt der Meldung (ISO) */
+  at: string;
+  booked: number;
+  /** noch nicht von anny freigeschaltet */
+  waiting: number;
+  /** teilweise gebucht oder abgelehnt, bitte von Hand prüfen */
+  skipped: number;
+  errors: number;
+  /** Bis wann die Anmeldung bei anny gilt (ISO), null = unbekannt */
+  sessionUntil: string | null;
+}
+
+export function getScriptStatus(db: Db): ScriptStatus | null {
+  return db.getSetting<ScriptStatus | null>("library.script", null);
+}
+
+export function setScriptStatus(db: Db, s: Omit<ScriptStatus, "at">, now = new Date()): ScriptStatus {
+  const full = { ...s, at: now.toISOString() };
+  db.setSetting("library.script", full);
+  return full;
+}
+
+/** Nach so vielen Stunden ohne Meldung gilt das Skript als „läuft nicht“ (es läuft täglich, mindestens morgens). */
+export const SCRIPT_STALE_HOURS = 36;
+/** So viele Tage vor Ablauf der Anmeldung warnt Orbit. */
+export const SESSION_WARN_DAYS = 2;
+
+export interface ScriptView {
+  lastRun: string;
+  session: string | null;
+  warnings: string[];
+}
+
+const SD = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+
+function daysText(n: number): string {
+  return n <= 0 ? "heute" : n === 1 ? "morgen" : `in ${n} Tagen`;
+}
+
+/** Anzeige für die Bib-Seite: „Zuletzt gelaufen heute 20:01, 1 gebucht“ und was auffällt. Null, wenn sich das Skript noch nie gemeldet hat. */
+export function scriptView(st: ScriptStatus | null, now: Date): ScriptView | null {
+  if (!st) return null;
+  const at = new Date(st.at);
+  const diff = daysBetween(at, now);
+  const when = diff <= 0 ? "heute" : diff === 1 ? "gestern" : `${SD[at.getDay()]} ${at.getDate()}.${at.getMonth() + 1}.`;
+  const parts: string[] = [];
+  if (st.booked) parts.push(st.booked === 1 ? "1 gebucht" : `${st.booked} gebucht`);
+  if (st.waiting) parts.push(st.waiting === 1 ? "1 noch nicht freigeschaltet" : `${st.waiting} noch nicht freigeschaltet`);
+  if (st.skipped) parts.push(st.skipped === 1 ? "1 übersprungen" : `${st.skipped} übersprungen`);
+  if (st.errors) parts.push(st.errors === 1 ? "1 Fehler" : `${st.errors} Fehler`);
+  const lastRun = `Zuletzt gelaufen ${when} ${hm(at).replace(/^0/, "")} Uhr${parts.length ? `: ${parts.join(", ")}` : ": nichts zu buchen"}`;
+  const warnings: string[] = [];
+  if (now.getTime() - at.getTime() > SCRIPT_STALE_HOURS * 3_600_000) warnings.push("Das Skript hat sich seit mehr als einem Tag nicht gemeldet. Läuft der Zeitplan auf dem Server noch?");
+  if (st.errors) warnings.push("Beim letzten Lauf gab es ein Problem. Die Einzelheiten stehen im Protokoll (lauf.log) auf dem Server.");
+  let session: string | null = null;
+  if (st.sessionUntil) {
+    const until = new Date(st.sessionUntil);
+    const days = daysBetween(now, until);
+    if (until <= now) {
+      session = "Die Anmeldung bei anny ist abgelaufen.";
+      warnings.push("Die Anmeldung bei anny ist abgelaufen. Am Rechner `node bib-buchen.mjs --anmelden` ausführen und sitzung.json neu auf den Server legen.");
+    } else {
+      session = `Anmeldung bei anny gilt noch ${days <= 0 ? "bis heute" : days === 1 ? "bis morgen" : `${days} Tage`}`;
+      if (days <= SESSION_WARN_DAYS) warnings.push(`Die Anmeldung bei anny läuft ${daysText(days)} ab. Am Rechner \`node bib-buchen.mjs --anmelden\` ausführen und sitzung.json neu auf den Server legen.`);
+    }
+  }
+  return { lastRun, session, warnings };
 }

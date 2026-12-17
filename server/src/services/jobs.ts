@@ -18,7 +18,7 @@ import { dueDeadlineReminders, listSubjects, markDeadlineReminderSent, upcomingE
 import { notionConfigured, syncNotion } from "./notion.js";
 import { buildWeekReview, reviewPushText } from "./review.js";
 import { makeBackup } from "./backup.js";
-import { bookingReminderText, checkinsDue, getLibraryPrefs, seatDays } from "./library.js";
+import { bookingReminderText, checkinsDue, getLibraryPrefs, getScriptStatus, scriptView, seatDays } from "./library.js";
 
 export interface NotifySettings {
   morningTime: string | null;
@@ -199,6 +199,11 @@ export async function tick(db: Db, now = new Date()) {
         const text = bookingReminderText(days, now, lib.enabled && lib.autoBook);
         if (text) await sendPush(db, { title: "Bib-Platz buchen", body: text, url: "/bib", tag: "library-book" });
       });
+    }
+    // Buchungsskript: seit über einem Tag stumm oder Anmeldung läuft bald ab, einmal am Tag ab 9 Uhr (mit der Meldung, nicht erst beim Scheitern)
+    const script = lib.autoBook ? scriptView(getScriptStatus(db), now) : null;
+    if (script?.warnings.length && time >= "09:00" && time < "21:00" && once(db, "library-script-warn", today)) {
+      await safe("Skript-Warnung", () => sendPush(db, { title: "Bib-Buchungsskript", body: script.warnings[0], url: "/bib", tag: "library-script" }));
     }
     if (lib.checkinMin) {
       await safe("Check-in-Erinnerung", async () => {

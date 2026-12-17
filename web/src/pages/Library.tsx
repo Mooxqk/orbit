@@ -122,14 +122,43 @@ export function SeatRow({ r, bookable, url, onChange, from }: { r: SeatRange; bo
   );
 }
 
+export interface ScriptView {
+  lastRun: string;
+  session: string | null;
+  warnings: string[];
+}
+
+/** Was das Buchungsskript zuletzt getan hat, und Warnungen (Skript stumm, Anmeldung läuft ab). */
+function ScriptCard({ script }: { script: ScriptView | null }) {
+  if (!script) {
+    return (
+      <div className="card flat">
+        <div className="small muted" style={{ padding: "12px 16px" }}>Buchungsskript: Es hat sich noch nicht gemeldet. Nach dem nächsten Lauf steht hier, wann es zuletzt lief.</div>
+      </div>
+    );
+  }
+  return (
+    <div className="card flat">
+      <div className="small" style={{ padding: "12px 16px" }}>
+        <div>{script.lastRun}</div>
+        {script.session && <div className="muted">{script.session}</div>}
+        {script.warnings.map((w) => (
+          <div key={w} style={{ marginTop: 6, color: "var(--bad)" }}>{w}</div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function Library() {
-  const { data, reload } = useApi<{ prefs: LibraryPrefs; days: SeatDay[] }>("/library");
+  const { data, reload } = useApi<{ prefs: LibraryPrefs; days: SeatDay[]; script?: ScriptView | null }>("/library");
   if (!data) return <Spinner />;
   return (
     <>
       <PageHead title="Bib-Platz" sub="Lernplätze in der KIT-Bibliothek über anny" />
       <div className="grid grid-2" style={{ alignItems: "start" }}>
         <div className="grid">
+          {data.prefs.enabled && data.prefs.autoBook && <ScriptCard script={data.script ?? null} />}
           {data.prefs.enabled && <BookingCard key={JSON.stringify([data.prefs.slots, data.prefs.autoBook, data.prefs.seats])} initial={data.prefs} onSaved={() => void reload()} />}
           {data.prefs.enabled ? (
             data.days.length === 0 ? (
