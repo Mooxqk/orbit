@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Db } from "../src/db.js";
 import { listSubjects, seedIfEmpty } from "../src/services/subjects.js";
-import { bookingJobs, getLibraryPrefs, bookingReminderText, DEFAULT_LIBRARY_PREFS, checkinsDue, isSeatBooking, rangeLabel, seatDays, seatRanges, setBooked, setLibraryPrefs, slotsProblem } from "../src/services/library.js";
+import { bookDecisions, setBookDecision, bookingJobs, getLibraryPrefs, bookingReminderText, DEFAULT_LIBRARY_PREFS, checkinsDue, isSeatBooking, rangeLabel, seatDays, seatRanges, setBooked, setLibraryPrefs, slotsProblem } from "../src/services/library.js";
 import { buildBriefing } from "../src/services/briefing.js";
 
 const at = (d: string, h: number, m = 0) => new Date(`${d}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00+01:00`);
@@ -187,5 +187,44 @@ describe("Bib-Platz: feste Wochenzeiten", () => {
     expect(slotsProblem([{ day: 1, from: "25:00", to: "26:00" }])).toMatch(/Ungültige Uhrzeit/);
     expect(slotsProblem([{ day: 1, from: "09:00", to: "12:00" }, { day: 1, from: "11:00", to: "13:00" }])).toMatch(/überschneiden sich/);
     expect(slotsProblem([{ day: 1, from: "09:00", to: "12:00" }, { day: 2, from: "11:00", to: "13:00" }])).toBeNull();
+  });
+});
+
+describe("Bib-Platz: „Wird automatisch gebucht“ bestätigen oder ablehnen", () => {
+  const now = at("2027-01-11", 8, 30);
+  function setup() {
+    const db = new Db(":memory:");
+    // Mittwoch 13.1. wird am Montag 11.1. buchbar (2 Tage vorher)
+    setLibraryPrefs(db, { enabled: true, daysAhead: 2, autoBook: true, slots: [{ day: 3, from: "10:00", to: "12:00" }] });
+    return db;
+  }
+  const jobs = (db: Db) => bookingJobs(getLibraryPrefs(db), seatDays(db, now, [], 7), now).jobs.map((j) => j.date);
+
+  it("fragt in der Erinnerung nach, statt zum Selbstbuchen aufzufordern", () => {
+    const db = setup();
+    const text = bookingReminderText(seatDays(db, now, [], 7), now, true);
+    expect(text).toBe("Für Mittwoch, 13.1., 10:00–12:00 wird automatisch gebucht, sobald der Platz verfügbar ist. Bestätige das oder lehne es ab.");
+    expect(bookingReminderText(seatDays(db, now, [], 7), now, false)).toMatch(/^Ab heute buchbar/);
+  });
+  it("bucht ohne Antwort wie bisher und nach Bestätigung ebenfalls", () => {
+    const db = setup();
+    expect(jobs(db)).toEqual(["2027-01-13"]);
+    setBookDecision(db, "2027-01-13", "yes", now);
+    expect(jobs(db)).toEqual(["2027-01-13"]);
+    expect(bookingReminderText(seatDays(db, now, [], 7), now, true)).toBeNull();
+  });
+  it("bucht einen abgelehnten Tag nie und fällt auf die normale Erinnerung zurück", () => {
+    const db = setup();
+    setBookDecision(db, "2027-01-13", "no", now);
+    expect(jobs(db)).toEqual([]);
+    expect(seatDays(db, now, [], 7)[0].decision).toBe("no");
+    expect(bookingReminderText(seatDays(db, now, [], 7), now, true)).toMatch(/^Ab heute buchbar/);
+    setBookDecision(db, "2027-01-13", null, now);
+    expect(jobs(db)).toEqual(["2027-01-13"]);
+  });
+  it("räumt alte Antworten weg", () => {
+    const db = setup();
+    setBookDecision(db, "2027-01-01", "no", now);
+    expect(bookDecisions(db, now)).toEqual({});
   });
 });

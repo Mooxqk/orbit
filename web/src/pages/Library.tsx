@@ -39,6 +39,8 @@ export interface SeatDay {
   bookable: boolean;
   /** wird heute buchbar: heute buchen */
   opensToday?: boolean;
+  /** Antwort auf „Wird automatisch gebucht“ */
+  decision?: "yes" | "no" | null;
   ranges: SeatRange[];
 }
 
@@ -58,6 +60,32 @@ const STATUS: Record<SeatRange["status"], string> = { booked: "Gebucht", partly:
 export function bookableFrom(date: string, daysAhead: number) {
   const d = addDays(parseYmd(date), -daysAhead);
   return `ab ${weekdayShort(d.getDay())}`;
+}
+
+/** „Wird automatisch gebucht“ mit Bestätigen und Ablehnen, nur wenn die Automatik an ist und noch etwas offen ist. */
+export function AutoBookAsk({ d, onChange }: { d: SeatDay; onChange: () => void }) {
+  if (!d.bookable || !d.ranges.some((r) => r.status !== "booked")) return null;
+  const set = (decision: "yes" | "no" | null, msg: string) => void act(() => put("/library/decision", { date: d.date, decision }), msg).then(onChange);
+  return (
+    <div className="small" style={{ padding: "8px 16px 0" }}>
+      {d.decision === "no" ? (
+        <div className="hstack" style={{ gap: 8, flexWrap: "wrap" }}>
+          <span>Abgelehnt: Orbit bucht diesen Tag nicht. Bei anny musst du selbst buchen.</span>
+          <button className="btn small" onClick={() => set(null, "Wieder automatisch")}>Doch automatisch</button>
+        </div>
+      ) : (
+        <div className="hstack" style={{ gap: 8, flexWrap: "wrap" }}>
+          <span>{d.decision === "yes" ? "Bestätigt: wird gebucht, sobald der Platz verfügbar ist." : "Wird automatisch gebucht, sobald der Platz verfügbar ist."}</span>
+          {d.decision !== "yes" && (
+            <button className="btn small primary" onClick={() => set("yes", "Bestätigt")}>
+              <IconCheck width={14} height={14} /> Bestätigen
+            </button>
+          )}
+          <button className="btn small" onClick={() => set("no", "Abgelehnt, dieser Tag wird nicht gebucht")}>Ablehnen</button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function SeatRow({ r, bookable, url, onChange, from }: { r: SeatRange; bookable: boolean; url: string; onChange: () => void; from?: string }) {
@@ -116,6 +144,7 @@ export function Library() {
                     {!d.bookable && <span className="small muted">buchbar {bookableFrom(d.date, data.prefs.daysAhead)}</span>}
                     {d.opensToday && d.ranges.some((r) => r.status !== "booked") && <span className="chip seat-open">Heute buchen</span>}
                   </div>
+                  {data.prefs.autoBook && <AutoBookAsk d={d} onChange={() => void reload()} />}
                   <div className="list">
                     {d.ranges.map((r) => (
                       <SeatRow key={r.start} r={r} bookable={d.bookable} from={bookableFrom(d.date, data.prefs.daysAhead)} url={data.prefs.url} onChange={() => void reload()} />

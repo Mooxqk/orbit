@@ -10,7 +10,7 @@ import * as google from "../services/google.js";
 import { eventsFor } from "../services/briefing.js";
 import { addCountdown, deleteCountdown, listCountdowns } from "../services/countdowns.js";
 import { addHabit, deleteHabit, listHabits, setHabitDone, updateHabit } from "../services/habits.js";
-import { bookingJobs, getLibraryPrefs, seatDays, setBooked, setLibraryPrefs, slotsProblem } from "../services/library.js";
+import { bookingJobs, getLibraryPrefs, seatDays, setBookDecision, setBooked, setLibraryPrefs, slotsProblem } from "../services/library.js";
 import { sendPush } from "../services/push.js";
 import { body } from "../lib/http.js";
 import { ymdSchema } from "./shared.js";
@@ -60,6 +60,11 @@ export function alltagRoutes(db: Db) {
   api.post("/library/booked", async (c) => {
     const b = await body(c, z.object({ start: z.string().datetime({ offset: true }), end: z.string().datetime({ offset: true }), booked: z.boolean() }));
     return c.json(setBooked(db, new Date(b.start), new Date(b.end), b.booked));
+  });
+  // „Wird automatisch gebucht“ bestätigen (yes), ablehnen (no) oder zurücknehmen (null)
+  api.put("/library/decision", async (c) => {
+    const b = await body(c, z.object({ date: ymdSchema, decision: z.enum(["yes", "no"]).nullable() }));
+    return c.json(setBookDecision(db, b.date, b.decision));
   });
   // Das Buchungsskript meldet ein Problem (Anmeldung abgelaufen, Buchung gescheitert): Push aufs Handy
   api.post("/library/problem", async (c) => {

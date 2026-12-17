@@ -107,6 +107,22 @@ export function setBooked(db: Db, start: Date, end: Date, booked: boolean, now =
   return list;
 }
 
+export type BookDecision = "yes" | "no";
+
+/** Antworten auf „Wird automatisch gebucht“ je Tag (YYYY-MM-DD). Ohne Antwort bucht das Skript wie bisher. */
+export function bookDecisions(db: Db, now = new Date()): Record<string, BookDecision> {
+  const keep = ymd(addDays(now, -1));
+  return Object.fromEntries(Object.entries(db.getSetting<Record<string, BookDecision>>("library.decisions", {})).filter(([date]) => date >= keep));
+}
+
+export function setBookDecision(db: Db, date: string, decision: BookDecision | null, now = new Date()): Record<string, BookDecision> {
+  const all = bookDecisions(db, now);
+  if (decision) all[date] = decision;
+  else delete all[date];
+  db.setSetting("library.decisions", all);
+  return all;
+}
+
 export interface SeatRange {
   start: string;
   end: string;
@@ -122,6 +138,8 @@ export interface SeatDay {
   bookable: boolean;
   /** wird heute buchbar (genau daysAhead Tage vorher): heute buchen, sonst sind die Plätze weg */
   opensToday: boolean;
+  /** Antwort auf „Wird automatisch gebucht“: yes = bestätigt, no = abgelehnt, null = noch keine */
+  decision: BookDecision | null;
   ranges: SeatRange[];
 }
 
@@ -176,6 +194,7 @@ export function seatDays(
   const fromCalendar: Booking[] = events.filter((e) => !e.allDay && isSeatBooking(e)).map((e) => ({ start: e.start, end: e.end, source: "calendar" as const }));
   const bookings = [...manualBookings(db, now), ...fromCalendar];
   const busy = events.filter((e) => !e.allDay && !isSeatBooking(e)).map((e) => ({ start: new Date(e.start), end: new Date(e.end) }));
+  const decisions = bookDecisions(db, now);
   const out: SeatDay[] = [];
   for (let i = 0; i < days; i++) {
     const day = addDays(startOfDay(now), i);
@@ -187,7 +206,7 @@ export function seatDays(
         .map((s) => ({ start: atMinutes(day, parseHm(s.from)), end: atMinutes(day, parseHm(s.to)) }))
         .filter((r) => r.end > now)
         .map((r) => ({ start: r.start.toISOString(), end: r.end.toISOString(), codes: [] as string[], blocks: 0, status: statusOf(r, bookings) }));
-      if (ranges.length) out.push({ date: ymd(day), bookable: i <= prefs.daysAhead, opensToday: i === prefs.daysAhead, ranges });
+      if (ranges.length) out.push({ date: ymd(day), bookable: i <= prefs.daysAhead, opensToday: i === prefs.daysAhead, decision: decisions[ymd(day)] ?? null, ranges });
       continue;
     }
     if (!prefs.days.includes(day.getDay())) continue;
@@ -202,7 +221,7 @@ export function seatDays(
       blocks: r.blocks,
       status: statusOf(r, bookings),
     }));
-    out.push({ date: ymd(day), bookable: i <= prefs.daysAhead, opensToday: i === prefs.daysAhead, ranges });
+    out.push({ date: ymd(day), bookable: i <= prefs.daysAhead, opensToday: i === prefs.daysAhead, decision: decisions[ymd(day)] ?? null, ranges });
   }
   return out;
 }
@@ -243,7 +262,8 @@ export function bookingJobs(prefs: LibraryPrefs, days: SeatDay[], now: Date): { 
   if (!prefs.enabled || !prefs.autoBook) return { ...base, jobs: [] };
   const jobs: BookingJob[] = [];
   for (const d of days) {
-    if (!d.bookable) continue;
+    // Abgelehnte Tage bucht das Skript nie
+    if (!d.bookable || d.decision === "no") continue;
     for (const r of d.ranges) {
       if (r.status === "booked" || new Date(r.start) <= now) continue;
       jobs.push({ date: d.date, start: r.start, end: r.end, codes: r.codes, opensToday: d.opensToday, partly: r.status === "partly" });
@@ -263,7 +283,7 @@ export function toBookToday(days: SeatDay[]): { day: SeatDay; ranges: SeatRange[
  * Text der täglichen Buchungs-Erinnerung, null wenn nichts zu tun ist. Einzelplätze sind schnell weg,
  * deshalb geht es um den Tag, der heute buchbar wird. Offene frühere Tage kommen als Nachsatz.
  */
-export function bookingReminderText(days: SeatDay[], now: Date): string | null {
+export function bookingReminderText(days: SeatDay[], now: Date, autoBook = false): string | null {
   const due = toBookToday(days);
   const t = (x: string) => hm(new Date(x)).replace(/^0/, "");
   const earlier = days
@@ -272,6 +292,11 @@ export function bookingReminderText(days: SeatDay[], now: Date): string | null {
   const list = andList(earlier.slice(0, 2).map((r) => rangeLabel(r, now)));
   if (due) {
     const times = andList(due.ranges.map((r) => `${t(r.start)}–${t(r.end)}`));
+    // Automatik an und Tag nicht abgelehnt: nichts von Hand buchen, nur bestätigen oder ablehnen
+    if (autoBook && due.day.decision !== "no") {
+      if (due.day.decision === "yes") return list ? `Für ${list} fehlt noch ein Bib-Platz.` : null;
+      return `Für ${dayLabel(due.day.date)}, ${times} wird automatisch gebucht, sobald der Platz verfügbar ist. Bestätige das oder lehne es ab.${list ? ` Für ${list} fehlt noch einer.` : ""}`;
+    }
     return `Ab heute buchbar: ${dayLabel(due.day.date)}, ${times}. Am besten gleich bei anny buchen, bevor die Plätze weg sind.${list ? ` Für ${list} fehlt auch noch einer.` : ""}`;
   }
   return list ? `Noch kein Bib-Platz für ${list}. Vielleicht ist bei anny noch einer frei.` : null;

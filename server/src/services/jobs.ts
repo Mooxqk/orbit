@@ -196,7 +196,7 @@ export async function tick(db: Db, now = new Date()) {
       await safe("Bib-Erinnerung", async () => {
         const events = await eventsFor(db, now, []);
         const days = seatDays(db, now, [...events, ...(await eventsFor(db, addDays(now, 1), [])), ...(await eventsFor(db, addDays(now, 2), [])), ...(await eventsFor(db, addDays(now, 3), []))], lib.daysAhead + 1);
-        const text = bookingReminderText(days, now);
+        const text = bookingReminderText(days, now, lib.enabled && lib.autoBook);
         if (text) await sendPush(db, { title: "Bib-Platz buchen", body: text, url: "/bib", tag: "library-book" });
       });
     }

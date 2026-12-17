@@ -7,7 +7,7 @@ import { dur, hm, parseYmd, plural, shortDate, ymd } from "../lib/format";
 import { themed } from "../lib/palette";
 import { canSpeak, speak, stopSpeaking } from "../lib/speak";
 import { useApi } from "../lib/useApi";
-import { SeatRow, type SeatDay } from "../pages/Library";
+import { AutoBookAsk, SeatRow, type SeatDay } from "../pages/Library";
 import { IconAlarm, IconChevron, IconFlame, IconSeat, IconSparkle, IconSpeaker, IconStop, IconTarget } from "./Icons";
 
 /** Der Text des Briefings; ältere Briefings ohne Text zeigen die Zusammenfassung. */
@@ -312,7 +312,7 @@ export function StoryTeaser({ b, sentences = TEASER_SENTENCES }: { b: Briefing; 
 
 /** Auf Heute: Bib-Platz von heute (Check-in) oder der nächste noch offene, der schon buchbar ist. */
 export function SeatCard() {
-  const { data, reload } = useApi<{ prefs: { enabled: boolean; url: string }; days: SeatDay[] }>("/library");
+  const { data, reload } = useApi<{ prefs: { enabled: boolean; autoBook?: boolean; url: string }; days: SeatDay[] }>("/library");
   if (!data?.prefs.enabled) return null;
   const today = ymd(new Date());
   const todays = data.days.find((d) => d.date === today)?.ranges.filter((r) => new Date(r.end) > new Date()) ?? [];
@@ -337,6 +337,7 @@ export function SeatCard() {
           Check-in am Terminal im Erdgeschoss bis {hm(new Date(new Date(booked.start).getTime() + 15 * 60_000))}.
         </div>
       )}
+      {data.prefs.autoBook && !booked && <AutoBookAsk d={show.d} onChange={() => void reload()} />}
       <div className="list">
         <SeatRow r={show.r} bookable={show.d.bookable} url={data.prefs.url} onChange={() => void reload()} />
       </div>
