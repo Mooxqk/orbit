@@ -1,5 +1,6 @@
 #!/bin/sh
-# Neue Version einspielen: Code aktualisieren (z. B. git pull oder Ordner ersetzen), dann
+# Neue Version einspielen: sichert die Datenbank, holt den neuesten Code (git pull, nur bei einem Git-Ordner) und baut neu.
+# Wurde der Ordner stattdessen kopiert oder ersetzt, entfällt der Pull.
 set -e
 cd "$(dirname "$0")/.."
 ./scripts/backup.sh || echo "Hinweis: Sicherung übersprungen"

@@ -197,7 +197,7 @@ Gegen eine kaputte SD-Karte hilft das allein nicht, weil die Sicherungen auf der
 ./scripts/backup.sh                          # sofort sichern (z. B. vor Experimenten)
 ./scripts/zurueckspielen.sh                  # zeigt alle Sicherungen
 ./scripts/zurueckspielen.sh orbit-2027-02-17.db   # auf diesen Stand zurücksetzen
-./scripts/update.sh                          # nach neuem Code: sichern, neu bauen, neu starten
+./scripts/update.sh                          # sichern, neuesten Code holen (git pull), neu bauen, neu starten
 ```
 
 Beim Zurückspielen fragt das Skript nach, sichert den jetzigen Stand als `orbit-vor-zurueckspielen-…` (so ist es selbst rückgängig zu machen), hält Orbit kurz an, tauscht die Datenbank und startet Orbit wieder. Eine heruntergeladene Kopie legst du dafür vorher nach `data/backups/`, zum Beispiel vom Laptop aus mit `scp orbit-2027-02-17.db pi@<pi>:~/orbit/data/backups/`.

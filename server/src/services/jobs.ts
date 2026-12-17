@@ -163,7 +163,9 @@ export async function tick(db: Db, now = new Date()) {
       const [bh, bm] = w.bed.split(":").map(Number);
       const bed = new Date(bh >= 12 ? startOfDay(now) : tomorrow);
       bed.setHours(bh, bm, 0, 0);
-      if (now.getTime() >= bed.getTime() - 30 * 60_000 && once(db, "bed.sent", today)) {
+      // Liegt die Schlafenszeit nach Mitternacht, wäre „30 Minuten vorher“ schon morgen: dann um 23:50 erinnern, sonst kommt sie nie
+      const remindAt = Math.min(bed.getTime() - 30 * 60_000, startOfDay(now).getTime() + (23 * 60 + 50) * 60_000);
+      if (now.getTime() >= remindAt && once(db, "bed.sent", today)) {
         const first = w.first.title;
         await sendPush(db, {
           title: "Zeit, runterzufahren",
@@ -338,7 +340,18 @@ export async function tick(db: Db, now = new Date()) {
 
   // Jede Nacht eine Sicherung der Datenbank (backups/ neben der Datenbank, 14 Tage)
   if (time >= "03:30" && db.file !== ":memory:" && once(db, "backup", today)) {
-    await safe("Sicherung", () => makeBackup(db, db.file, now));
+    await safe("Sicherung", () => {
+      try {
+        makeBackup(db, db.file, now);
+      } catch (e) {
+        // Der Merker steht schon: ohne Aufräumen fiele die Sicherung für den ganzen Tag aus. Bis zu fünfmal erneut versuchen.
+        const f = db.getSetting<{ day: string; n: number }>("jobs.backup.fails", { day: "", n: 0 });
+        const n = f.day === today ? f.n + 1 : 1;
+        db.setSetting("jobs.backup.fails", { day: today, n });
+        if (n < 5) db.deleteSetting("jobs.backup");
+        throw e;
+      }
+    });
   }
 
   // Nachts: verpasste Blöcke markieren und neu planen

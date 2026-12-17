@@ -4,6 +4,7 @@ import { act, api, errorText, post, put, toast } from "../../lib/api";
 import { useApi } from "../../lib/useApi";
 import { navigate, useLocation, Link } from "../../lib/router";
 import { Empty, PageHead, Spinner, Toggle } from "../../components/ui";
+import { isOwner } from "../../components/nav";
 
 interface GStatus {
   configured: boolean;
@@ -90,6 +91,7 @@ export function Connections() {
         </div>
         <div className="grid">
           {settings && <HideTitles initial={settings.hideTitles} />}
+          {isOwner() && (
           <div className="card">
             <div className="card-title">ILIAS (PFERD)</div>
             <div className="small">
@@ -109,7 +111,8 @@ export function Connections() {
               )}
             </div>
           </div>
-          <NotionCard />
+          )}
+          {isOwner() && <NotionCard />}
           <FeedCard googleConnected={Boolean(st?.connected)} />
         </div>
       </div>
