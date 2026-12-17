@@ -81,6 +81,8 @@ function nextDue(due: Date, recurrence: string): Date {
 export function completeTask(db: Db, id: number, now = new Date()): { task: Task; next?: Task } | undefined {
   const t = getTask(db, id);
   if (!t) return undefined;
+  // Schon erledigt (Doppeltippen, zweites Gerät): nichts ändern, sonst entstünde bei Wiederholungen jedes Mal eine weitere Folgeaufgabe
+  if (t.done_at) return { task: t };
   db.run("UPDATE tasks SET done_at = ? WHERE id = ?", now.toISOString(), id);
   let next: Task | undefined;
   if (t.recurrence && t.due_at) {

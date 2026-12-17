@@ -1,4 +1,5 @@
-import { post } from "../lib/api";
+import { errorText, flushOutbox, post, toast } from "../lib/api";
+import { readOutbox } from "../lib/outbox";
 import { Link } from "../lib/router";
 import { hardHome } from "../lib/router";
 import { PageHead } from "../components/ui";
@@ -33,7 +34,16 @@ export function More() {
           className="row tap"
           style={{ background: "none", border: "none", width: "100%", textAlign: "left", color: "var(--bad)" }}
           onClick={async () => {
-            await post("/auth/logout").catch(() => undefined);
+            // Gemerkte Aktionen (offline angelegt) erst senden, sonst wären sie mit dem Abmelden weg
+            if (readOutbox().length) await flushOutbox().catch(() => undefined);
+            if (readOutbox().length && !window.confirm("Es gibt noch gemerkte Aktionen, die nicht gesendet werden konnten. Beim Abmelden gehen sie verloren. Trotzdem abmelden?")) return;
+            try {
+              await post("/auth/logout");
+            } catch (e) {
+              // Nicht erreichbar: dann würde die Sitzung auf dem Server weiterleben, also nicht so tun, als wärst du abgemeldet
+              toast(`Abmelden hat nicht geklappt (${errorText(e)}). Versuch es noch einmal, wenn du online bist.`);
+              return;
+            }
             // Nichts vom Konto auf dem Gerät lassen (falls sich danach jemand anderes anmeldet)
             const keep = localStorage.getItem("orbit.loginName");
             for (const k of Object.keys(localStorage)) if (k.startsWith("orbit.")) localStorage.removeItem(k);

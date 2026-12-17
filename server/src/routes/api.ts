@@ -4,7 +4,7 @@ import type { Db } from "../db.js";
 import { config } from "../config.js";
 import * as auth from "../auth.js";
 import * as google from "../services/google.js";
-import { body, HttpError, once, unexpectedErrorText } from "../lib/http.js";
+import { body, clientIp, HttpError, once, unexpectedErrorText } from "../lib/http.js";
 import { notionRoutes } from "./notion.js";
 import { cardRoutes } from "./cards.js";
 import { practiceRoutes } from "./practice.js";
@@ -62,7 +62,7 @@ export function apiRoutes(db: Db, opts: { accounts?: AccountsApi; social?: Socia
   });
 
   api.post("/auth/login", async (c) => {
-    const ip = c.req.header("cf-connecting-ip") ?? c.req.header("x-forwarded-for") ?? "local";
+    const ip = clientIp(c.req.raw.headers);
     if (!auth.loginAllowed(ip)) return c.json({ error: "Zu viele Versuche. Bitte 15 Minuten warten." }, 429);
     const { password } = await body(c, z.object({ password: z.string().min(1) }));
     const stored = db.getSetting<string | null>("auth.passwordHash", null);

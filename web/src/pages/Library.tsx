@@ -102,10 +102,11 @@ export function Library() {
       <PageHead title="Bib-Platz" sub="Lernplätze in der KIT-Bibliothek über anny" />
       <div className="grid grid-2" style={{ alignItems: "start" }}>
         <div className="grid">
+          {data.prefs.enabled && <BookingCard key={JSON.stringify([data.prefs.slots, data.prefs.autoBook, data.prefs.seats])} initial={data.prefs} onSaved={() => void reload()} />}
           {data.prefs.enabled ? (
             data.days.length === 0 ? (
               <div className="card">
-                <Empty>{data.prefs.slots.length ? "In den nächsten Tagen liegt keine deiner festen Bib-Zeiten an." : "In den nächsten Tagen liegen keine Lernblöcke an deinen Bib-Tagen."}</Empty>
+                <Empty>{data.prefs.slots.length ? "In den nächsten Tagen liegt keine deiner festen Bib-Zeiten an." : "Trage oben ein, wann du in der Bib sein willst, zum Beispiel Montag 9:45–14:00. Ohne feste Zeiten richtet sich Orbit nach deinen Lernblöcken."}</Empty>
               </div>
             ) : (
               data.days.map((d) => (
@@ -128,6 +129,9 @@ export function Library() {
               <p style={{ marginTop: 0 }}>
                 Orbit sagt dir, wann du für deine Lernblöcke einen Platz in der Bib brauchst, erinnert dich, sobald die Tage bei anny buchbar sind, und kurz vorher an den Check-in.
               </p>
+              <button className="btn primary block" style={{ marginBottom: 12 }} onClick={() => void act(() => put("/library/prefs", { ...data.prefs, enabled: true }), "Bib-Platz ist an").then(() => void reload())}>
+                Bib-Platz einschalten
+              </button>
               <p className="small muted" style={{ marginBottom: 0 }}>
                 Gebucht wird bei anny selbst mit deinem KIT-Konto. Mit „Hab gebucht“ merkt sich Orbit die Buchung. Steht die Buchung als „Lernplatz“ oder „Einzelarbeitsplatz“ in deinem Kalender, erkennt Orbit sie auch so.
               </p>
@@ -137,9 +141,49 @@ export function Library() {
             Einzelplätze in der KIT-Bibliothek Süd: ab 3 Tage vorher buchbar und schnell weg, deshalb erinnert Orbit dich an dem Tag, an dem sie buchbar werden. Höchstens 5 Stunden pro Buchung. Gebuchte Lernblöcke bleiben beim Neuplanen liegen. Check-in am Terminal im Erdgeschoss (Neubau) mit dem QR-Code aus der anny-Mail, sonst verfällt der Platz 15 Minuten nach Beginn.
           </div>
         </div>
-        <LibrarySettings key={JSON.stringify(data.prefs)} initial={data.prefs} onSaved={() => void reload()} />
+        <LibrarySettings key={JSON.stringify([data.prefs.enabled, data.prefs.days, data.prefs.url, data.prefs.remindAt, data.prefs.checkinMin, data.prefs.mergeGapMin, data.prefs.slots.length > 0])} initial={data.prefs} onSaved={() => void reload()} />
       </div>
     </>
+  );
+}
+
+/** Das Wichtigste gleich oben: feste Zeiten, Automatik und Wunschplätze, alles wird sofort gespeichert */
+function BookingCard({ initial, onSaved }: { initial: LibraryPrefs; onSaved: () => void }) {
+  const [p, setP] = useState(initial);
+  const [seatsText, setSeatsText] = useState(initial.seats.join("\n"));
+  // Nur die eigenen Felder senden: der Server führt sie mit dem Rest zusammen, so überschreibt die Karte nichts, was in „Weitere Einstellungen“ gespeichert wurde
+  const save = (patch: Partial<Pick<LibraryPrefs, "slots" | "autoBook" | "seats">>, msg = "Gespeichert") => {
+    setP({ ...p, ...patch });
+    void act(() => put("/library/prefs", patch), msg).then(onSaved);
+  };
+  const seats = seatsText.split("\n").map((x) => x.trim()).filter(Boolean);
+  const seatsChanged = seats.join("\n") !== p.seats.join("\n");
+  return (
+    <div className="card">
+      <div className="card-title">Wann brauchst du einen Platz?</div>
+      <SlotEditor slots={p.slots} onChange={(slots) => save({ slots })} />
+      <div className="hstack between mt" style={{ flexWrap: "nowrap" }}>
+        <span>
+          Automatisch buchen
+          <span className="small muted" style={{ display: "block" }}>
+            {p.slots.length ? "Das Skript auf dem Server bucht diese Zeiten, sobald anny sie freigibt." : "Trage oben feste Zeiten ein, sonst richtet sich die Buchung nach deinen Lernblöcken."}
+          </span>
+        </span>
+        <Toggle checked={p.autoBook} onChange={(v) => save({ autoBook: v }, v ? "Automatisch buchen ist an" : "Automatisch buchen ist aus")} label="Automatisch buchen" />
+      </div>
+      {p.autoBook && (
+        <label className="field mt">
+          Wunschplätze, der beliebteste zuerst
+          <textarea className="input" rows={4} value={seatsText} placeholder={"A2.186\nA2.141\nA2.162"} onChange={(e) => setSeatsText(e.target.value)} />
+          <span className="small muted">Ein Platz pro Zeile, so wie anny ihn anzeigt (die Raumnummer reicht). Das Skript nimmt den ersten, der frei ist. Ohne Angabe nimmt es den ersten freien Platz.</span>
+          {seatsChanged && (
+            <button type="button" className="btn small primary" style={{ alignSelf: "flex-start" }} onClick={() => save({ seats })}>
+              Plätze speichern
+            </button>
+          )}
+        </label>
+      )}
+    </div>
   );
 }
 
@@ -154,7 +198,7 @@ function SlotEditor({ slots, onChange }: { slots: SeatSlot[]; onChange: (s: Seat
     <div>
       <div style={{ marginBottom: 6 }}>Feste Bib-Zeiten pro Woche</div>
       <div className="small muted" style={{ marginBottom: 8 }}>
-        Wenn du hier Zeiten einträgst, richten sich Anzeige, Erinnerung und automatische Buchung nur nach ihnen und nicht mehr nach deinen Lernblöcken. Ein Platz lässt sich höchstens 5 Stunden buchen.
+        Wenn du hier Zeiten einträgst, richten sich Anzeige, Erinnerung und automatische Buchung nur nach ihnen und nicht mehr nach deinen Lernblöcken. Ein Platz lässt sich höchstens 5 Stunden buchen. Änderungen gelten sofort.
       </div>
       {sorted.length > 0 && (
         <div className="stack" style={{ gap: 6, marginBottom: 8 }}>
@@ -190,10 +234,13 @@ function SlotEditor({ slots, onChange }: { slots: SeatSlot[]; onChange: (s: Seat
 
 function LibrarySettings({ initial, onSaved }: { initial: LibraryPrefs; onSaved: () => void }) {
   const [p, setP] = useState(initial);
-  const save = (next: LibraryPrefs) => void act(() => put("/library/prefs", next), "Gespeichert").then(onSaved);
+  const save = (next: LibraryPrefs) => {
+    const { enabled, days, url, remindAt, checkinMin, mergeGapMin } = next;
+    void act(() => put("/library/prefs", { enabled, days, url, remindAt, checkinMin, mergeGapMin }), "Gespeichert").then(onSaved);
+  };
   return (
     <div className="card">
-      <div className="card-title">Einstellungen</div>
+      <div className="card-title">Weitere Einstellungen</div>
       <div className="stack" style={{ gap: 14 }}>
         <div className="hstack between" style={{ flexWrap: "nowrap" }}>
           <span>Bib-Platz planen</span>
@@ -207,7 +254,6 @@ function LibrarySettings({ initial, onSaved }: { initial: LibraryPrefs; onSaved:
             label="Bib-Platz planen"
           />
         </div>
-        <SlotEditor slots={p.slots} onChange={(slots) => setP({ ...p, slots })} />
         {p.slots.length === 0 && (
         <div>
           <div className="small muted" style={{ marginBottom: 6 }}>
@@ -228,7 +274,7 @@ function LibrarySettings({ initial, onSaved }: { initial: LibraryPrefs; onSaved:
         <div className="hstack between" style={{ flexWrap: "nowrap" }}>
           <span>Erinnerung zum Buchen</span>
           <span className="hstack" style={{ flexWrap: "nowrap" }}>
-            {p.remindAt !== null && <input className="input" type="time" style={{ width: 110 }} value={p.remindAt} onChange={(e) => setP({ ...p, remindAt: e.target.value })} />}
+            {p.remindAt !== null && <input className="input" type="time" style={{ width: 110 }} value={p.remindAt} onChange={(e) => setP({ ...p, remindAt: e.target.value || "08:30" })} />}
             <Toggle checked={p.remindAt !== null} onChange={(v) => setP({ ...p, remindAt: v ? "08:30" : null })} label="Erinnerung zum Buchen" />
           </span>
         </div>
@@ -252,24 +298,6 @@ function LibrarySettings({ initial, onSaved }: { initial: LibraryPrefs; onSaved:
           <input className="input" value={p.url} onChange={(e) => setP({ ...p, url: e.target.value.trim() })} />
           <span className="small muted">Standard ist die KIT-Anmeldung bei anny. Du kannst hier auch direkt deine Lieblingsseite bei anny eintragen.</span>
         </label>
-        <div className="hstack between" style={{ flexWrap: "nowrap" }}>
-          <span>
-            Automatisch buchen
-            <span className="small muted" style={{ display: "block" }}>
-              Ein Skript auf deinem Rechner oder Server bucht die offenen Zeiten für dich (scripts/bib-buchen).
-            </span>
-          </span>
-          <Toggle checked={p.autoBook} onChange={(v) => setP({ ...p, autoBook: v })} label="Automatisch buchen" />
-        </div>
-        {p.autoBook && (
-          <>
-            <label className="field">
-              Wunschplätze, der beliebteste zuerst
-              <textarea className="input" rows={4} value={p.seats.join("\n")} placeholder={"A2.186\nA2.141\nA2.162"} onChange={(e) => setP({ ...p, seats: e.target.value.split("\n").map((s) => s.trim()).filter(Boolean) })} />
-              <span className="small muted">Ein Platz pro Zeile, so wie anny ihn anzeigt (die Raumnummer reicht). Das Skript nimmt den ersten, der frei ist. Ohne Angabe nimmt es den ersten freien Platz. Jede Buchung meldet es an Orbit zurück, dann gilt der Zeitraum als gebucht.</span>
-            </label>
-          </>
-        )}
         <button className="btn primary block" onClick={() => save(p)}>
           Speichern
         </button>

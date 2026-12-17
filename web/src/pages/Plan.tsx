@@ -9,7 +9,8 @@ import { BlockList } from "../components/BlockList";
 import { BarRows, Legend, StackedColumns, TableView } from "../components/Charts";
 import { Empty, PageHead, Seg, Spinner } from "../components/ui";
 import { WeekGrid } from "../components/WeekGrid";
-import { IconRefresh, IconSliders, IconX } from "../components/Icons";
+import { IconPlus, IconRefresh, IconSliders, IconX } from "../components/Icons";
+import { BlockSheet } from "../components/BlockSheet";
 import { DayOffSheet, dayName, setDayOff, setDaysOff } from "../components/DayOff";
 import { RescueCard } from "../components/Rescue";
 
@@ -19,13 +20,15 @@ interface Status {
   lastSync: { at: string } | null;
 }
 
-export function Plan() {
+/** Wochenplan und Planung. `embedded`: als Reiter „Woche“ in Lernen, ohne eigenen Seitenkopf. */
+export function Plan({ embedded = false }: { embedded?: boolean }) {
   const { data: status } = useApi<Status>("/plan/status");
   const from = ymd(startOfDay(new Date()));
   const to = ymd(addDays(new Date(), 13));
   const { data: blocks } = useApi<StudyBlock[]>(`/plan/blocks?from=${from}&to=${to}`);
   const [preview, setPreview] = useState<PlanResult | null>(null);
   const [busy, setBusy] = useState<"preview" | "apply" | "sync" | null>(null);
+  const [newBlock, setNewBlock] = useState(false);
   const [dayOff, setDayOffAsk] = useState<{ day: string; blocks: number } | null>(null);
   const [view, setView] = useState<"woche" | "liste">(() => (localStorage.getItem("orbit.planView") === "liste" ? "liste" : "woche"));
 
@@ -68,13 +71,17 @@ export function Plan() {
   const report = preview ? { exams: preview.exams, unplaced: preview.unplaced, calendarError: preview.calendarError } : status?.report;
   const showRescue = Boolean(!preview && status?.lastApplied && status.report?.exams.some((e) => e.status === "rueckstand"));
 
+  const stand = status?.lastApplied ? `Zuletzt verteilt: ${shortDate(status.lastApplied.at)} ${new Date(status.lastApplied.at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}` : "Noch kein Plan erstellt";
+
   return (
     <>
-      <PageHead title="Lernplan" sub={status?.lastApplied ? `Zuletzt verteilt: ${shortDate(status.lastApplied.at)} ${new Date(status.lastApplied.at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}` : "Noch kein Plan erstellt"} backTo="/lernen">
-        <Link to="/mehr/lernregeln" className="icon-btn" aria-label="Lernregeln">
-          <IconSliders />
-        </Link>
-      </PageHead>
+      {!embedded && (
+        <PageHead title="Lernplan" sub={stand} backTo="/lernen">
+          <Link to="/mehr/lernregeln" className="icon-btn" aria-label="Lernregeln">
+            <IconSliders />
+          </Link>
+        </PageHead>
+      )}
 
       {/* Am Handy zuerst die Woche (das braucht man am häufigsten), am Desktop steht der Stand links daneben */}
       <div className={`grid grid-2 plan-layout${status?.lastApplied ? "" : " plan-empty"}`} style={{ alignItems: "start" }}>
@@ -83,14 +90,17 @@ export function Plan() {
             <Seg
               value={view}
               options={[
-                { value: "woche", label: "Woche" },
-                { value: "liste", label: "14 Tage" },
+                { value: "woche", label: "Kalender" },
+                { value: "liste", label: "Liste" },
               ]}
               onChange={(v) => {
                 setView(v);
                 localStorage.setItem("orbit.planView", v);
               }}
             />
+            <button className="btn small" onClick={() => setNewBlock(true)}>
+              <IconPlus /> Lernblock
+            </button>
             <button
               className="btn ghost small"
               disabled={busy !== null}
@@ -103,6 +113,11 @@ export function Plan() {
             >
               <IconRefresh /> Kalender abgleichen
             </button>
+            {embedded && (
+              <Link to="/mehr/lernregeln" className="icon-btn" aria-label="Lernregeln">
+                <IconSliders />
+              </Link>
+            )}
           </div>
           {view === "woche" ? (
             <WeekGrid />
@@ -111,11 +126,13 @@ export function Plan() {
           ) : (
             <Spinner />
           )}
+          <BlockSheet open={newBlock} onClose={() => setNewBlock(false)} />
           <DayOffSheet date={dayOff?.day ?? null} blocks={dayOff?.blocks ?? 0} onClose={() => setDayOffAsk(null)} />
         </div>
         <div className="grid plan-side">
           <div className="card">
             <div className="card-title">{preview ? "Vorschau" : "Stand pro Klausur"}</div>
+            {embedded && !preview && <div className="tiny muted" style={{ marginTop: -6, marginBottom: 8 }}>{stand}</div>}
             {!report ? (
               <Empty>Erstelle eine Vorschau. Orbit verteilt deine offenen Themen auf freie Zeiten vor den Klausuren und lässt Termine aus Google Calendar frei.</Empty>
             ) : (

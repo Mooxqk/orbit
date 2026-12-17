@@ -1,24 +1,48 @@
-import type { CardSummary, StudyBlock, SubjectOverview } from "../lib/types";
+import { useState } from "react";
+import type { CardSummary, SubjectOverview } from "../lib/types";
 import { CardsDueCard } from "../components/CardsDueCard";
-import { useApi, useMedia } from "../lib/useApi";
-import { Link } from "../lib/router";
-import { addDays, daysLeftText, dayDiff, hours, hm, relDay, startOfDay, ymd } from "../lib/format";
+import { useApi } from "../lib/useApi";
+import { Link, navigate } from "../lib/router";
+import { daysLeftText, dayDiff, hours, hm, relDay } from "../lib/format";
 import { themed } from "../lib/palette";
-import { BlockList } from "../components/BlockList";
 import { ProjectOverviewCard } from "../components/Project";
-import { ErrorBox, PageHead, Progress, Spinner, StatusChip } from "../components/ui";
-import { IconCalendar, IconCards, IconChevron } from "../components/Icons";
+import { ErrorBox, PageHead, Progress, Seg, Spinner, StatusChip } from "../components/ui";
+import { IconCards, IconChevron } from "../components/Icons";
+import { Plan } from "./Plan";
 
-export function Learn() {
+type Tab = "woche" | "faecher";
+const TAB_KEY = "orbit.lernenTab";
+
+/**
+ * Lernen: zwei Reiter. „Woche“ ist der Kalender mit Lernblöcken und der Planung (das Wichtigste, deshalb zuerst),
+ * „Fächer“ zeigt Klausuren und Fortschritt je Fach. Der Link /lernen/plan öffnet immer die Woche.
+ */
+export function Learn({ tab: forced }: { tab?: Tab }) {
+  const [saved, setSaved] = useState<Tab>(() => (localStorage.getItem(TAB_KEY) === "faecher" ? "faecher" : "woche"));
+  const tab = forced ?? saved;
+  const pick = (t: Tab) => {
+    setSaved(t);
+    localStorage.setItem(TAB_KEY, t);
+    if (forced && t !== forced) navigate("/lernen", { replace: true });
+  };
+  return (
+    <>
+      <PageHead title="Lernen" sub="Dein Lernplan, Fächer und Klausuren">
+        <Link to="/karten" className="btn small">
+          <IconCards /> Karten
+        </Link>
+      </PageHead>
+      <div style={{ marginBottom: 14 }}>
+        <Seg value={tab} options={[{ value: "woche", label: "Woche" }, { value: "faecher", label: "Fächer" }]} onChange={pick} />
+      </div>
+      {tab === "woche" ? <Plan embedded /> : <Subjects />}
+    </>
+  );
+}
+
+function Subjects() {
   const { data: subjects, error, reload } = useApi<SubjectOverview[]>("/subjects");
-  const from = ymd(startOfDay(new Date()));
-  const to = ymd(addDays(new Date(), 6));
-  const { data: blocks } = useApi<StudyBlock[]>(`/plan/blocks?from=${from}&to=${to}`);
   const { data: cards } = useApi<CardSummary>("/cards/summary");
-  // Auf dem iPhone nur heute und morgen, sonst wird die Seite endlos; der Lernplan zeigt alles
-  const wide = useMedia("(min-width: 820px)");
-  const tomorrowEnd = ymd(addDays(new Date(), 1));
-  const shown = wide ? blocks : blocks?.filter((b) => ymd(new Date(b.start_at)) <= tomorrowEnd);
   const now = new Date();
   const withExam = (subjects ?? []).filter((s) => s.nextExam && s.kind !== "project").sort((a, b) => a.nextExam!.starts_at.localeCompare(b.nextExam!.starts_at));
   const projects = (subjects ?? []).filter((s) => s.kind === "project");
@@ -26,14 +50,6 @@ export function Learn() {
 
   return (
     <>
-      <PageHead title="Lernen" sub="Fächer, Klausuren und dein Lernplan">
-        <Link to="/karten" className="btn small">
-          <IconCards /> Karten
-        </Link>
-        <Link to="/lernen/plan" className="btn small">
-          <IconCalendar /> Lernplan
-        </Link>
-      </PageHead>
       {error && !subjects && <ErrorBox error={error} onRetry={reload} />}
       {!subjects && !error && <Spinner />}
       {subjects && (
@@ -66,13 +82,6 @@ export function Learn() {
           </div>
           <div className="grid">
             {cards && <CardsDueCard due={cards.due} fresh={cards.fresh} />}
-            <div>
-              <div className="card-title" style={{ marginTop: 4 }}>
-                {wide ? "Nächste 7 Tage" : "Heute und morgen"}
-                <Link to="/lernen/plan">{wide ? "Alles" : "Ganzer Plan"}</Link>
-              </div>
-              {shown ? <BlockList blocks={shown} /> : <Spinner />}
-            </div>
           </div>
         </div>
       )}

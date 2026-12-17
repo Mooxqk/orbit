@@ -62,7 +62,8 @@ function TimerCard() {
   });
   // Fächer mit noch anstehender Klausur zuerst; nach der Klausur rutscht ein Fach nach hinten
   const ordered = useMemo(() => [...subjects].sort((a, b) => Number(!!a.examsOver) - Number(!!b.examsOver)), [subjects]);
-  const remembered = chosen === undefined || (chosen !== null && subject(chosen)?.examsOver) ? undefined : chosen;
+  // Ein gemerktes Fach, das es nicht mehr gibt (gelöscht, archiviert), zählt als nicht gewählt
+  const remembered = chosen === undefined || (chosen !== null && (!subject(chosen) || subject(chosen)?.examsOver)) ? undefined : chosen;
   const sid = remembered === undefined ? ordered[0]?.id ?? null : remembered;
   const [activity, setActivity] = useState(() => localStorage.getItem("orbit.timer.activity") ?? "Lernen");
   const [pomodoro, setPomodoro] = useState(() => Number(localStorage.getItem("orbit.timer.pomodoro") ?? 0));
@@ -519,7 +520,17 @@ function EntrySheet({ entry, onClose }: { entry: TimeEntry | null; onClose: () =
     end: toLocalInput(entry?.end_at ?? new Date()),
     note: entry?.note ?? "",
   });
+  const [saving, setSaving] = useState(false);
   const save = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await saveEntry();
+    } finally {
+      setSaving(false);
+    }
+  };
+  const saveEntry = async () => {
     const body = { subject_id: f.subject_id, activity: f.activity, start_at: fromLocalInput(f.start), end_at: fromLocalInput(f.end), note: f.note || null };
     const r = await act(() => (entry ? put(`/time/entries/${entry.id}`, body) : post("/time/entries", body)), "Gespeichert");
     if (r) onClose();
@@ -555,8 +566,8 @@ function EntrySheet({ entry, onClose }: { entry: TimeEntry | null; onClose: () =
         <Field label="Notiz">
           <input className="input" value={f.note} placeholder="z. B. Übungsblatt 7" onChange={(e) => setF({ ...f, note: e.target.value })} />
         </Field>
-        <button className="btn primary block" onClick={() => void save()}>
-          Speichern
+        <button className="btn primary block" disabled={saving} onClick={() => void save()}>
+          {saving ? "Speichere…" : "Speichern"}
         </button>
         {entry && (
           <button

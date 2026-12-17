@@ -116,6 +116,10 @@ export function WeekGrid() {
     const start = addDays(monday, d.dayIdx + d.dDays);
     start.setHours(0, d.startMin + d.dMin, 0, 0);
     const end = new Date(start.getTime() + d.dur * 60_000);
+    if (start <= new Date()) {
+      toast("Das liegt schon in der Vergangenheit.");
+      return;
+    }
     // gleich anzeigen, der Server bestätigt
     const before = blocks;
     setBlocks((blocks ?? []).map((b) => (b.id === d.id ? { ...b, start_at: start.toISOString(), end_at: end.toISOString(), pinned: 1 } : b)));

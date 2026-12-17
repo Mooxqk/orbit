@@ -2,6 +2,7 @@
 // Welches Konto: Kalender-Abo-Link, Google-Rückleitung (state), API-Token oder das Cookie orbit_acct.
 
 import { createApp } from "./app.js";
+import { clientIp } from "./lib/http.js";
 import { config } from "./config.js";
 import { Db } from "./db.js";
 import { hashPassword, hashToken, loginAllowed, loginFailed } from "./auth.js";
@@ -180,7 +181,7 @@ export class MultiOrbit {
       const info = listAccounts(this.main).find((a) => normName(a.name) === normName(name));
       const hit = info && this.tenants.get(info.id);
       if (!hit) {
-        const ip = req.headers.get("cf-connecting-ip") ?? req.headers.get("x-forwarded-for") ?? "local";
+        const ip = clientIp(req.headers);
         if (!loginAllowed(ip)) return Response.json({ error: "Zu viele Versuche. Bitte 15 Minuten warten." }, { status: 429 });
         loginFailed(ip);
         return Response.json({ error: "Name oder Passwort stimmt nicht" }, { status: 401 });

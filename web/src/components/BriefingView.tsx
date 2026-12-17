@@ -244,7 +244,7 @@ export function TasksCard({ tasks, live = true }: { tasks: Briefing["tasks"]; li
         <div className="list">
           {tasks.map((t) => (
             <div key={t.id} className="row">
-              {live && <button className="check" aria-label="Erledigt" onClick={() => void act(() => post(`/tasks/${t.id}/complete`), "Erledigt")} />}
+              {live && <button className="check" aria-label={`Erledigt: ${t.title}`} onClick={() => void act(() => post(`/tasks/${t.id}/complete`), "Erledigt")} />}
               <div className="grow">
                 <div className="title">{t.title}</div>
                 <div className="meta">
