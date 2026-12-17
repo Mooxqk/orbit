@@ -88,6 +88,13 @@ export function SubjectDetail({ id }: { id: number }) {
                         <div className="meta">
                           {longDate(e.starts_at)}, {hm(e.starts_at)} Uhr · {e.duration_min} min{e.location ? ` · ${e.location}` : ""} · {e.review_days} Tage Wiederholung
                         </div>
+                        {d >= 0 && (e.register_by || e.withdraw_by) && (
+                          <div className="meta">
+                            {e.registered ? "Angemeldet" : "Noch nicht angemeldet"}
+                            {!e.registered && e.register_by ? ` · Anmelden bis ${longDate(e.register_by)}` : ""}
+                            {e.withdraw_by ? ` · Abmelden bis ${longDate(e.withdraw_by)}` : ""}
+                          </div>
+                        )}
                       </div>
                       <div style={{ fontWeight: 700 }}>{d < 0 ? "vorbei" : daysLeftText(d)}</div>
                     </button>

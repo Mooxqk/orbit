@@ -7,6 +7,8 @@ import { bucketOf, completeTask, createTask, deleteTask, getTask, listTasks, reo
 import { actionTime, body, HttpError } from "../lib/http.js";
 import { forgetTask, pushTaskSafe } from "../services/notion.js";
 import { id, isoDate } from "./shared.js";
+import { aiEnabled } from "../services/ai.js";
+import { suggestSteps } from "../services/ai-features.js";
 
 export function taskRoutes(db: Db) {
   const api = new Hono();
@@ -20,6 +22,20 @@ export function taskRoutes(db: Db) {
     all_day: z.boolean().optional(),
     recurrence: z.enum(["daily", "weekly", "biweekly"]).nullable().optional(),
     priority: z.number().int().min(0).max(2).optional(),
+  });
+  // KI: Aufgabe in kleine Schritte teilen. Vorschlag zuerst, angelegt wird erst nach deiner Bestätigung.
+  api.post("/tasks/:id/steps/suggest", async (c) => {
+    if (!aiEnabled(db, "steps")) throw new HttpError(400, "Die KI für Aufgaben ist nicht eingeschaltet (Mehr → KI).");
+    return c.json({ steps: await suggestSteps(db, id(c.req.param("id"))) });
+  });
+  api.post("/tasks/:id/steps", async (c) => {
+    const parent = getTask(db, id(c.req.param("id")));
+    if (!parent) throw new HttpError(404, "Aufgabe nicht gefunden");
+    const { steps } = await body(c, z.object({ steps: z.array(z.string().trim().min(1).max(200)).min(1).max(10) }));
+    const created = db.tx(() =>
+      steps.map((title) => createTask(db, { title, notes: `Schritt von: ${parent.title}`, subject_id: parent.subject_id, due_at: parent.due_at, all_day: !!parent.all_day, priority: parent.priority })),
+    );
+    return c.json(created, 201);
   });
   api.get("/tasks", (c) => {
     const now = new Date();

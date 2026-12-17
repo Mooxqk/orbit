@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { Db } from "../db.js";
 import { actionTime, body, HttpError, unexpectedErrorText } from "../lib/http.js";
 import { addCards, cardSummary, newPerDay, parseCardLines, previews, queue, review, type Card, type Rating } from "../services/cards.js";
-import { NotionError, pageCards } from "../services/notion.js";
+import { aiEnabled } from "../services/ai.js";
+import { cardsFromSlides, cardsFromText, slideFiles } from "../services/ai-features.js";
 
 const num = (s: string | undefined) => {
   if (s === undefined || s === "") return undefined;
@@ -16,7 +17,6 @@ export function cardRoutes(db: Db) {
   const r = new Hono();
   r.onError((err, c) => {
     if (err instanceof HttpError) return c.json({ error: err.message }, err.status as 400);
-    if (err instanceof NotionError) return c.json({ error: err.message }, err.status === 400 ? 400 : 502);
     console.error("[cards]", err);
     return c.json({ error: unexpectedErrorText(err) }, 500);
   });
@@ -39,9 +39,18 @@ export function cardRoutes(db: Db) {
     return c.json(parseCardLines(text));
   });
 
-  r.post("/notion", async (c) => {
-    const { url } = await body(c, z.object({ url: z.string().min(3) }));
-    return c.json(await pageCards(url));
+  // KI: Karten aus Folien (PDF im ILIAS-Ordner von PFERD). Nur Vorschläge, angelegt wird nach deiner Auswahl über POST /.
+  r.get("/slides", (c) => {
+    if (!aiEnabled(db, "cards")) return c.json({ enabled: false, files: [] });
+    const sid = num(c.req.query("subject"));
+    return c.json({ enabled: true, files: sid ? slideFiles(db, sid) : [] });
+  });
+  r.post("/ai", async (c) => {
+    if (!aiEnabled(db, "cards")) throw new HttpError(400, "Die KI für Karten ist nicht eingeschaltet (Mehr → KI).");
+    const b = await body(c, z.object({ fileId: z.number().int().optional(), text: z.string().max(40_000).optional(), from: z.number().int().min(1).optional(), to: z.number().int().min(1).optional() }));
+    if (b.fileId) return c.json(await cardsFromSlides(db, b.fileId, b.from, b.to));
+    if (b.text) return c.json(await cardsFromText(db, b.text));
+    throw new HttpError(400, "Wähle eine Datei oder füge Text ein.");
   });
 
   r.post("/", async (c) => {

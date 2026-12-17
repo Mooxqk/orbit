@@ -16,8 +16,11 @@ export function ExamSheet({ open, onClose, exam, subjectId }: { open: boolean; o
     effort_hours: exam?.effort_hours != null ? String(exam.effort_hours) : "",
     location: exam?.location ?? "",
     notes: exam?.notes ?? "",
+    register_by: exam?.register_by ?? "",
+    withdraw_by: exam?.withdraw_by ?? "",
+    registered: !!exam?.registered,
   }));
-  const set = (k: keyof typeof f, v: string | number) => setF((x) => ({ ...x, [k]: v }));
+  const set = (k: keyof typeof f, v: string | number | boolean) => setF((x) => ({ ...x, [k]: v }));
   const [saving, setSaving] = useState(false);
   const save = async () => {
     if (saving) return;
@@ -38,6 +41,9 @@ export function ExamSheet({ open, onClose, exam, subjectId }: { open: boolean; o
       effort_hours: f.effort_hours ? Number(f.effort_hours.replace(",", ".")) : null,
       location: f.location || null,
       notes: f.notes || null,
+      register_by: f.register_by || null,
+      withdraw_by: f.withdraw_by || null,
+      registered: f.registered,
     };
     const r = await act(() => (exam ? put(`/exams/${exam.id}`, payload) : post("/exams", payload)), "Klausur gespeichert");
     if (r) onClose();
@@ -81,6 +87,19 @@ export function ExamSheet({ open, onClose, exam, subjectId }: { open: boolean; o
         <Field label="Notizen" hint="Zum Beispiel erlaubte Hilfsmittel. Ort und Notizen stehen am Vorabend und am Klausurtag im Briefing.">
           <input className="input" value={f.notes} placeholder="z. B. ein Blatt A4 handschriftlich, kein Taschenrechner" onChange={(e) => set("notes", e.target.value)} />
         </Field>
+        <div className="field-row">
+          <Field label="Anmelden bis">
+            <input className="input" type="date" value={f.register_by} onChange={(e) => set("register_by", e.target.value)} />
+          </Field>
+          <Field label="Abmelden bis">
+            <input className="input" type="date" value={f.withdraw_by} onChange={(e) => set("withdraw_by", e.target.value)} />
+          </Field>
+        </div>
+        <label className="row" style={{ gap: 8 }}>
+          <input type="checkbox" checked={f.registered} onChange={(e) => set("registered", e.target.checked)} />
+          <span>Ich bin angemeldet</span>
+        </label>
+        <div className="small muted">Die Fristen trägst du selbst ein (Campus Management oder Prüfungsamt). Sieben Tage und einen Tag vorher kommt eine Mitteilung: bis zur Anmeldung die zur Anmeldefrist, danach die zur Abmeldefrist.</div>
         <div className="small muted">Der Aufwand wird nur genutzt, solange das Fach keine Themenliste hat.</div>
         <button className="btn primary block" disabled={!f.starts_at || saving} onClick={() => void save()}>
           {saving ? "Speichere…" : "Speichern"}

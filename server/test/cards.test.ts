@@ -1,11 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { Db } from "../src/db.js";
 import { createApp } from "../src/app.js";
 import { hashPassword } from "../src/auth.js";
-import { config } from "../src/config.js";
 import { listSubjects, seedIfEmpty } from "../src/services/subjects.js";
 import { addCards, cardSummary, parseCardLines, queue, review, schedule } from "../src/services/cards.js";
-import { demoState, startMockNotion } from "../scripts/mock-notion.js";
 
 const fresh = { ease: 2.5, interval_days: 0, reps: 0, lapses: 0 };
 const now = new Date("2027-01-10T10:00:00+01:00");
@@ -93,7 +91,6 @@ describe("Karten-API", () => {
   let db: Db;
   let app: ReturnType<typeof createApp>;
   let cookie = "";
-  let mock: Awaited<ReturnType<typeof startMockNotion>>;
 
   async function req(method: string, path: string, body?: unknown) {
     const res = await app.request(path, { method, headers: { "content-type": "application/json", cookie }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -101,18 +98,12 @@ describe("Karten-API", () => {
   }
 
   beforeAll(async () => {
-    mock = await startMockNotion(demoState());
     db = new Db(":memory:");
     seedIfEmpty(db);
     db.setSetting("auth.passwordHash", hashPassword("geheim"));
     app = createApp(db, "/nonexistent");
     const r = await app.request("/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: "geheim" }) });
     cookie = r.headers.get("set-cookie")!.split(";")[0];
-  });
-
-  afterAll(async () => {
-    config.notion.token = undefined;
-    await mock.close();
   });
 
   it("legt Karten an, fragt ab und bewertet", async () => {
@@ -138,22 +129,39 @@ describe("Karten-API", () => {
     expect((await req("POST", "/api/cards/999/review", { rating: 3 })).status).toBe(404);
   });
 
-  it("liest Karten aus aufklappbaren Notion-Blöcken", async () => {
-    config.notion.token = "demo-token";
-    config.notion.apiUrl = mock.url;
-    const r = await req("POST", "/api/cards/notion", { url: "https://www.notion.so/Karteikarten-OS-44444444444444448444444444444444" });
-    expect(r.status).toBe(200);
-    expect(r.json.title).toBe("Karteikarten OS");
-    expect(r.json.cards).toEqual([
-      { front: "Was ist ein Prozess?", back: "Ein Programm in Ausführung mit eigenem Adressraum." },
-      { front: "Was macht der Dispatcher?", back: "Er führt den Kontextwechsel aus.\n• Register sichern und laden" },
-      { front: "Was ist Round Robin?", back: "Reihum je eine Zeitscheibe pro Prozess." },
-      { front: "Seitenwechsel", back: "Auslagern einer Seite auf den Hintergrundspeicher" },
-    ]);
+  it("schlägt Karten per KI vor, nur mit Schlüssel und Einschalter, und legt sie erst nach deiner Auswahl an", async () => {
     const os = listSubjects(db).find((s) => s.code === "OS")!.id;
-    const add = await req("POST", "/api/cards", { subjectId: os, cards: r.json.cards, source: "notion" });
-    expect(add.json.created).toBe(4);
-    const again = await req("POST", "/api/cards", { subjectId: os, cards: r.json.cards, source: "notion" });
-    expect(again.json).toEqual({ created: 0, skipped: 4 });
+    const text = "Ein Deadlock entsteht, wenn Prozesse zyklisch aufeinander warten und keiner mehr weiterkommt.";
+    expect((await req("POST", "/api/cards/ai", { text })).status).toBe(400);
+    expect((await req("GET", `/api/cards/slides?subject=${os}`)).json).toEqual({ enabled: false, files: [] });
+    expect((await req("PUT", "/api/ai", { key: "kein-schluessel" })).status).toBe(400);
+    const put = await req("PUT", "/api/ai", { key: "sk-ant-test-0123456789abcdefghij" });
+    expect(put.json).toMatchObject({ configured: true, cards: true });
+    expect(JSON.stringify(put.json)).not.toContain("sk-ant");
+    expect(JSON.stringify((await req("GET", "/api/ai")).json)).not.toContain("sk-ant");
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ content: [{ type: "text", text: '[{"front":"Wann entsteht ein Deadlock?","back":"Wenn Prozesse zyklisch aufeinander warten."}]' }], usage: { input_tokens: 80, output_tokens: 40 } })));
+    try {
+      const r = await req("POST", "/api/cards/ai", { text });
+      expect(r.status).toBe(200);
+      expect(r.json.cards).toHaveLength(1);
+      expect((await req("GET", `/api/cards?subject=${os}`)).json.some((c: { front: string }) => c.front.startsWith("Wann entsteht"))).toBe(false);
+      const add = await req("POST", "/api/cards", { subjectId: os, cards: r.json.cards, source: "ki" });
+      expect(add.json.created).toBe(1);
+      // Aufgabe in Schritte teilen
+      const task = (await req("POST", "/api/tasks", { title: "Übungsblatt 3" })).json;
+      vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ content: [{ type: "text", text: '["Blatt öffnen", "Aufgabe 1 lösen"]' }], usage: {} })));
+      const steps = await req("POST", `/api/tasks/${task.id}/steps/suggest`, {});
+      expect(steps.json).toEqual({ steps: ["Blatt öffnen", "Aufgabe 1 lösen"] });
+      const made = await req("POST", `/api/tasks/${task.id}/steps`, { steps: steps.json.steps });
+      expect(made.status).toBe(201);
+      expect(made.json.map((t: { title: string; notes: string }) => [t.title, t.notes])).toEqual([
+        ["Blatt öffnen", "Schritt von: Übungsblatt 3"],
+        ["Aufgabe 1 lösen", "Schritt von: Übungsblatt 3"],
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect((await req("PUT", "/api/ai", { cards: false })).json.cards).toBe(false);
+    expect((await req("POST", "/api/cards/ai", { text })).status).toBe(400);
   });
 });

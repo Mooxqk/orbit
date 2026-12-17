@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Task } from "../lib/types";
-import { act, del, post, put } from "../lib/api";
+import { act, del, errorText, post, put, toast } from "../lib/api";
 import { readOutbox } from "../lib/outbox";
 import { useApi, useDebounced } from "../lib/useApi";
 import { useStore } from "../lib/store";
@@ -8,7 +8,8 @@ import { navigate, useLocation } from "../lib/router";
 import { fromLocalInput, hm, RECURRENCE_LABEL, relDay, toLocalInput, ymd } from "../lib/format";
 import { Empty, Field, PageHead, Seg, Sheet, Spinner, SubjectChip, Toggle } from "../components/ui";
 
-import { IconCheck, IconRepeat } from "../components/Icons";
+import { IconCheck, IconRepeat, IconSparkle } from "../components/Icons";
+import type { AiStatus } from "./settings/AiSettings";
 
 const BUCKETS: { key: Task["bucket"]; label: string }[] = [
   { key: "ueberfaellig", label: "Überfällig" },
@@ -229,6 +230,59 @@ function QuickAdd() {
   );
 }
 
+/** KI: Aufgabe in kleine Schritte teilen. Du siehst und änderst die Vorschläge, angelegt wird erst nach deinem Tipp. */
+function StepsBox({ task, onDone }: { task: Task; onDone: () => void }) {
+  const { data: ai } = useApi<AiStatus>("/ai");
+  const [steps, setSteps] = useState<string[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!ai?.configured || !ai.steps || task.done_at) return null;
+  const suggest = async () => {
+    setBusy(true);
+    try {
+      setSteps((await post<{ steps: string[] }>(`/tasks/${task.id}/steps/suggest`, {})).steps);
+    } catch (e) {
+      toast(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!steps)
+    return (
+      <button className="btn block" disabled={busy} onClick={() => void suggest()}>
+        <IconSparkle width={15} height={15} /> {busy ? "Überlege …" : "In kleine Schritte teilen"}
+      </button>
+    );
+  const kept = steps.map((s) => s.trim()).filter(Boolean);
+  return (
+    <div className="card flat stack" style={{ gap: 8, padding: 12, background: "var(--card2)" }}>
+      <div className="small muted">Vorschlag der KI. Ändere oder lösche Schritte, dann werden sie als eigene Aufgaben angelegt (gleiches Fach und gleiche Frist).</div>
+      {steps.map((s, i) => (
+        <div key={i} className="hstack" style={{ flexWrap: "nowrap" }}>
+          <input className="input" value={s} onChange={(e) => setSteps(steps.map((x, j) => (j === i ? e.target.value : x)))} />
+          <button className="btn ghost small" aria-label="Schritt entfernen" onClick={() => setSteps(steps.filter((_, j) => j !== i))}>
+            ×
+          </button>
+        </div>
+      ))}
+      <div className="hstack">
+        <button
+          className="btn primary"
+          disabled={!kept.length}
+          onClick={async () => {
+            const r = await act(() => post(`/tasks/${task.id}/steps`, { steps: kept }), `${kept.length} Schritte angelegt`);
+            if (r) onDone();
+          }}
+        >
+          Als Aufgaben anlegen
+        </button>
+        <button className="btn" onClick={() => setSteps(null)}>
+          Verwerfen
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function TaskSheet({ task, onClose }: { task: Task; onClose: () => void }) {
   const { subjects } = useStore();
   const [f, setF] = useState({
@@ -320,6 +374,7 @@ export function TaskSheet({ task, onClose }: { task: Task; onClose: () => void }
         <button className="btn primary block" disabled={!f.title.trim()} onClick={() => void save()}>
           Speichern
         </button>
+        <StepsBox task={task} onDone={onClose} />
         {task.notion_id && <div className="small muted">Mit Notion verknüpft. Löschen entfernt die Aufgabe nur aus Orbit; in Notion bleibt sie stehen.</div>}
         <button
           className="btn danger block"

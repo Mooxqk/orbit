@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useApi } from "../lib/useApi";
 import { act, post, put } from "../lib/api";
 import { addDays, hm, parseYmd, shortDate, weekdayShort } from "../lib/format";
-import { Empty, PageHead, Spinner, Toggle } from "../components/ui";
+import { Empty, Field, PageHead, Spinner, Toggle } from "../components/ui";
 import { IconCheck, IconExternal } from "../components/Icons";
 
 export interface LibraryPrefs {
@@ -18,6 +18,8 @@ export interface LibraryPrefs {
   seats: string[];
   /** Feste Wochenzeiten, unabhängig von den Lernblöcken */
   slots: SeatSlot[];
+  /** Buchungsseite des Lesesaals bei anny, fürs Buchen in Orbit */
+  annyRoom: string;
 }
 
 export interface SeatSlot {
@@ -39,6 +41,8 @@ export interface SeatDay {
   bookable: boolean;
   /** wird heute buchbar: heute buchen */
   opensToday?: boolean;
+  /** Antwort auf „Wird automatisch gebucht“ */
+  decision?: "yes" | "no" | null;
   ranges: SeatRange[];
 }
 
@@ -58,6 +62,32 @@ const STATUS: Record<SeatRange["status"], string> = { booked: "Gebucht", partly:
 export function bookableFrom(date: string, daysAhead: number) {
   const d = addDays(parseYmd(date), -daysAhead);
   return `ab ${weekdayShort(d.getDay())}`;
+}
+
+/** „Wird automatisch gebucht“ mit Bestätigen und Ablehnen, nur wenn die Automatik an ist und noch etwas offen ist. */
+export function AutoBookAsk({ d, onChange }: { d: SeatDay; onChange: () => void }) {
+  if (!d.bookable || !d.ranges.some((r) => r.status !== "booked")) return null;
+  const set = (decision: "yes" | "no" | null, msg: string) => void act(() => put("/library/decision", { date: d.date, decision }), msg).then(onChange);
+  return (
+    <div className="small" style={{ padding: "8px 16px 0" }}>
+      {d.decision === "no" ? (
+        <div className="hstack" style={{ gap: 8, flexWrap: "wrap" }}>
+          <span>Abgelehnt: Orbit bucht diesen Tag nicht. Bei anny musst du selbst buchen.</span>
+          <button className="btn small" onClick={() => set(null, "Wieder automatisch")}>Doch automatisch</button>
+        </div>
+      ) : (
+        <div className="hstack" style={{ gap: 8, flexWrap: "wrap" }}>
+          <span>{d.decision === "yes" ? "Bestätigt: wird gebucht, sobald der Platz verfügbar ist." : "Wird automatisch gebucht, sobald der Platz verfügbar ist."}</span>
+          {d.decision !== "yes" && (
+            <button className="btn small primary" onClick={() => set("yes", "Bestätigt")}>
+              <IconCheck width={14} height={14} /> Bestätigen
+            </button>
+          )}
+          <button className="btn small" onClick={() => set("no", "Abgelehnt, dieser Tag wird nicht gebucht")}>Ablehnen</button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function SeatRow({ r, bookable, url, onChange, from }: { r: SeatRange; bookable: boolean; url: string; onChange: () => void; from?: string }) {
@@ -94,14 +124,131 @@ export function SeatRow({ r, bookable, url, onChange, from }: { r: SeatRange; bo
   );
 }
 
+export interface ScriptView {
+  lastRun: string;
+  session: string | null;
+  warnings: string[];
+}
+
+/** Was das Buchungsskript zuletzt getan hat, und Warnungen (Skript stumm, Anmeldung läuft ab). */
+function ScriptCard({ script }: { script: ScriptView | null }) {
+  if (!script) {
+    return (
+      <div className="card flat">
+        <div className="small muted" style={{ padding: "12px 16px" }}>Automatisches Buchen: Noch nichts gelaufen. Nach dem nächsten Lauf steht hier, was passiert ist.</div>
+      </div>
+    );
+  }
+  return (
+    <div className="card flat">
+      <div className="small" style={{ padding: "12px 16px" }}>
+        <div>{script.lastRun}</div>
+        {script.session && <div className="muted">{script.session}</div>}
+        {script.warnings.map((w) => (
+          <div key={w} style={{ marginTop: 6, color: "var(--bad)" }}>{w}</div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export interface AnnyStatus {
+  configured: boolean;
+  until: string | null;
+  room: string;
+}
+
+/** Automatisch buchen in Orbit: eigene anny-Anmeldung pro Konto (sitzung.json hochladen), Orbit bucht dann selbst. */
+function AnnyCard({ anny, onChange }: { anny: AnnyStatus; onChange: () => void }) {
+  const [room, setRoom] = useState(anny.room);
+  const [busy, setBusy] = useState(false);
+  const [lines, setLines] = useState<string[] | null>(null);
+  const saveRoom = () => {
+    if (room.trim() !== anny.room) void act(() => put("/library/prefs", { annyRoom: room.trim() }), "Link gespeichert").then(onChange);
+  };
+  const upload = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const text = await file.text();
+      const r = await act(() => put<{ bookings: number }>("/library/anny/session", { file: text }), "Anmeldung bei anny gespeichert");
+      if (r) onChange();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="card">
+      <div className="card-title">Anmeldung bei anny (für „Automatisch buchen“)</div>
+      <div className="stack small" style={{ gap: 10 }}>
+        <div className="muted">
+          Orbit bucht mit deiner eigenen anny-Anmeldung, jedes Konto mit seiner. Gespeichert wird keine KIT-Passwort, sondern die Sitzung von anny (nur in der Datenbank dieses Kontos, nie wieder angezeigt, nicht in der Sicherung zum Herunterladen). Wer Zugriff auf den Server hat, könnte damit in deinem Namen buchen.
+        </div>
+        <Field label="Buchungsseite des Lesesaals" hint="Der Link, den du bei anny zum Buchen öffnest (…anny.eu/book/…).">
+          <input className="input" value={room} placeholder="https://anny.eu/book/…" inputMode="url" onChange={(e) => setRoom(e.target.value)} onBlur={saveRoom} />
+        </Field>
+        {anny.configured ? (
+          <>
+            <div>
+              Angemeldet. {anny.until ? `Die Anmeldung wird bei jedem Lauf verlängert und gilt zurzeit bis ${shortDate(anny.until)}.` : ""} Orbit sieht morgens um 6:02 und abends ab 20:01 nach offenen Zeiten.
+            </div>
+            <div className="hstack" style={{ flexWrap: "wrap" }}>
+              <button
+                className="btn primary"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    const r = await act(() => post<{ lines: string[] }>("/library/anny/run", {}));
+                    if (r) {
+                      setLines(r.lines);
+                      onChange();
+                    }
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                {busy ? "Einen Moment …" : "Jetzt nachsehen und buchen"}
+              </button>
+              <label className="btn">
+                Neu anmelden
+                <input type="file" accept=".json,application/json" hidden onChange={(e) => void upload(e.target.files?.[0])} />
+              </label>
+              <button className="btn danger" onClick={() => confirm("Anmeldung bei anny aus Orbit entfernen? Dann bucht Orbit nicht mehr.") && void act(() => put("/library/anny/session", {}).catch(() => post("/library/anny/remove", {})), "").then(onChange)}>
+                Entfernen
+              </button>
+            </div>
+            {lines && <pre className="small" style={{ whiteSpace: "pre-wrap", margin: 0 }}>{lines.join("\n")}</pre>}
+          </>
+        ) : (
+          <>
+            <ol style={{ margin: 0, paddingLeft: 18 }}>
+              <li>Auf deinem Rechner im Orbit-Ordner <code>scripts/bib-buchen</code>: <code>npm install</code>, dann <code>node bib-buchen.mjs --anmelden --annyurl {room || "https://anny.eu/book/…"}</code></li>
+              <li>Im Browserfenster mit deinem KIT-Konto anmelden (auch Zwei-Faktor), bis die Buchungsseite zu sehen ist, dann im Terminal Enter. Es entsteht die Datei <code>sitzung.json</code>.</li>
+              <li>Die Datei hier hochladen. Danach schaltest du „Automatisch buchen“ ein.</li>
+            </ol>
+            <label className="btn primary block" style={{ textAlign: "center" }}>
+              {busy ? "Prüfe bei anny …" : "sitzung.json hochladen"}
+              <input type="file" accept=".json,application/json" hidden disabled={busy} onChange={(e) => void upload(e.target.files?.[0])} />
+            </label>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function Library() {
-  const { data, reload } = useApi<{ prefs: LibraryPrefs; days: SeatDay[] }>("/library");
+  const { data, reload } = useApi<{ prefs: LibraryPrefs; days: SeatDay[]; script?: ScriptView | null; anny?: AnnyStatus }>("/library");
   if (!data) return <Spinner />;
   return (
     <>
       <PageHead title="Bib-Platz" sub="Lernplätze in der KIT-Bibliothek über anny" />
       <div className="grid grid-2" style={{ alignItems: "start" }}>
         <div className="grid">
+          {data.prefs.enabled && data.prefs.autoBook && <ScriptCard script={data.script ?? null} />}
+          {data.prefs.enabled && data.anny && <AnnyCard key={JSON.stringify([data.anny.configured, data.anny.room])} anny={data.anny} onChange={() => void reload()} />}
           {data.prefs.enabled && <BookingCard key={JSON.stringify([data.prefs.slots, data.prefs.autoBook, data.prefs.seats])} initial={data.prefs} onSaved={() => void reload()} />}
           {data.prefs.enabled ? (
             data.days.length === 0 ? (
@@ -116,6 +263,7 @@ export function Library() {
                     {!d.bookable && <span className="small muted">buchbar {bookableFrom(d.date, data.prefs.daysAhead)}</span>}
                     {d.opensToday && d.ranges.some((r) => r.status !== "booked") && <span className="chip seat-open">Heute buchen</span>}
                   </div>
+                  {data.prefs.autoBook && <AutoBookAsk d={d} onChange={() => void reload()} />}
                   <div className="list">
                     {d.ranges.map((r) => (
                       <SeatRow key={r.start} r={r} bookable={d.bookable} from={bookableFrom(d.date, data.prefs.daysAhead)} url={data.prefs.url} onChange={() => void reload()} />

@@ -33,6 +33,7 @@ const Everyday = lazy(() => import("./pages/Everyday").then((m) => ({ default: m
 const Library = lazy(() => import("./pages/Library").then((m) => ({ default: m.Library })));
 const BriefingPage = lazy(() => import("./pages/BriefingPage").then((m) => ({ default: m.BriefingPage })));
 const WeatherPage = lazy(() => import("./pages/settings/WeatherPage").then((m) => ({ default: m.WeatherPage })));
+const AiSettings = lazy(() => import("./pages/settings/AiSettings").then((m) => ({ default: m.AiSettings })));
 const NotionSettings = lazy(() => import("./pages/settings/NotionSettings").then((m) => ({ default: m.NotionSettings })));
 const ProfilePage = lazy(() => import("./pages/settings/Profile").then((m) => ({ default: m.ProfilePage })));
 const AccountsPage = lazy(() => import("./pages/settings/Accounts").then((m) => ({ default: m.AccountsPage })));
@@ -82,6 +83,7 @@ const routes: [RegExp, (m: RegExpMatchArray) => ReactNode][] = [
   [/^\/briefing\/(\d+)$/, (m) => <BriefingPage key={m[1]} id={Number(m[1])} />],
   [/^\/mehr\/wetter$/, () => <WeatherPage />],
   [/^\/mehr\/notion$/, () => <NotionSettings />],
+  [/^\/mehr\/ki$/, () => <AiSettings />],
   [/^\/mehr\/einrichtung$/, () => <SetupPage />],
   [/^\/mehr\/sicherung$/, () => <BackupPage />],
   [/^\/mehr\/studium$/, () => <Studies />],

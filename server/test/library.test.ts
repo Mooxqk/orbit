@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Db } from "../src/db.js";
 import { listSubjects, seedIfEmpty } from "../src/services/subjects.js";
-import { bookingJobs, getLibraryPrefs, bookingReminderText, DEFAULT_LIBRARY_PREFS, checkinsDue, isSeatBooking, rangeLabel, seatDays, seatRanges, setBooked, setLibraryPrefs, slotsProblem } from "../src/services/library.js";
+import { scriptView, setScriptStatus, getScriptStatus, bookDecisions, setBookDecision, bookingJobs, getLibraryPrefs, bookingReminderText, DEFAULT_LIBRARY_PREFS, checkinsDue, isSeatBooking, rangeLabel, seatDays, seatRanges, setBooked, setLibraryPrefs, slotsProblem } from "../src/services/library.js";
 import { buildBriefing } from "../src/services/briefing.js";
 
 const at = (d: string, h: number, m = 0) => new Date(`${d}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00+01:00`);
@@ -187,5 +187,72 @@ describe("Bib-Platz: feste Wochenzeiten", () => {
     expect(slotsProblem([{ day: 1, from: "25:00", to: "26:00" }])).toMatch(/Ungültige Uhrzeit/);
     expect(slotsProblem([{ day: 1, from: "09:00", to: "12:00" }, { day: 1, from: "11:00", to: "13:00" }])).toMatch(/überschneiden sich/);
     expect(slotsProblem([{ day: 1, from: "09:00", to: "12:00" }, { day: 2, from: "11:00", to: "13:00" }])).toBeNull();
+  });
+});
+
+describe("Bib-Platz: „Wird automatisch gebucht“ bestätigen oder ablehnen", () => {
+  const now = at("2027-01-11", 8, 30);
+  function setup() {
+    const db = new Db(":memory:");
+    // Mittwoch 13.1. wird am Montag 11.1. buchbar (2 Tage vorher)
+    setLibraryPrefs(db, { enabled: true, daysAhead: 2, autoBook: true, slots: [{ day: 3, from: "10:00", to: "12:00" }] });
+    return db;
+  }
+  const jobs = (db: Db) => bookingJobs(getLibraryPrefs(db), seatDays(db, now, [], 7), now).jobs.map((j) => j.date);
+
+  it("fragt in der Erinnerung nach, statt zum Selbstbuchen aufzufordern", () => {
+    const db = setup();
+    const text = bookingReminderText(seatDays(db, now, [], 7), now, true);
+    expect(text).toBe("Für Mittwoch, 13.1., 10:00–12:00 wird automatisch gebucht, sobald der Platz verfügbar ist. Bestätige das oder lehne es ab.");
+    expect(bookingReminderText(seatDays(db, now, [], 7), now, false)).toMatch(/^Ab heute buchbar/);
+  });
+  it("bucht ohne Antwort wie bisher und nach Bestätigung ebenfalls", () => {
+    const db = setup();
+    expect(jobs(db)).toEqual(["2027-01-13"]);
+    setBookDecision(db, "2027-01-13", "yes", now);
+    expect(jobs(db)).toEqual(["2027-01-13"]);
+    expect(bookingReminderText(seatDays(db, now, [], 7), now, true)).toBeNull();
+  });
+  it("bucht einen abgelehnten Tag nie und fällt auf die normale Erinnerung zurück", () => {
+    const db = setup();
+    setBookDecision(db, "2027-01-13", "no", now);
+    expect(jobs(db)).toEqual([]);
+    expect(seatDays(db, now, [], 7)[0].decision).toBe("no");
+    expect(bookingReminderText(seatDays(db, now, [], 7), now, true)).toMatch(/^Ab heute buchbar/);
+    setBookDecision(db, "2027-01-13", null, now);
+    expect(jobs(db)).toEqual(["2027-01-13"]);
+  });
+  it("räumt alte Antworten weg", () => {
+    const db = setup();
+    setBookDecision(db, "2027-01-01", "no", now);
+    expect(bookDecisions(db, now)).toEqual({});
+  });
+});
+
+describe("Bib-Platz: Stand des Buchungsskripts", () => {
+  const now = at("2027-01-11", 21);
+  const st = (over = {}) => ({ at: at("2027-01-11", 20, 1).toISOString(), booked: 0, waiting: 0, skipped: 0, errors: 0, sessionUntil: at("2027-01-18", 20, 1).toISOString(), ...over });
+
+  it("zeigt nichts, solange sich das Skript nie gemeldet hat", () => {
+    expect(scriptView(null, now)).toBeNull();
+    expect(getScriptStatus(new Db(":memory:"))).toBeNull();
+  });
+  it("fasst den letzten Lauf zusammen", () => {
+    expect(scriptView(st({ booked: 1 }), now)).toEqual({ lastRun: "Zuletzt gelaufen heute 20:01 Uhr: 1 gebucht", session: "Anmeldung bei anny gilt noch 7 Tage", warnings: [] });
+    expect(scriptView(st(), now)?.lastRun).toBe("Zuletzt gelaufen heute 20:01 Uhr: nichts zu buchen");
+    expect(scriptView(st({ booked: 2, waiting: 1 }), at("2027-01-12", 9))?.lastRun).toBe("Zuletzt gelaufen gestern 20:01 Uhr: 2 gebucht, 1 noch nicht freigeschaltet");
+  });
+  it("warnt bei Fehler, bald ablaufender Anmeldung und stummem Skript", () => {
+    expect(scriptView(st({ errors: 1 }), now)?.warnings[0]).toMatch(/Problem/);
+    const bald = scriptView(st({ sessionUntil: at("2027-01-13", 12).toISOString() }), now);
+    expect(bald?.warnings[0]).toBe("Die Anmeldung bei anny läuft in 2 Tagen ab. Am Rechner `node bib-buchen.mjs --anmelden` ausführen und sitzung.json neu auf den Server legen.");
+    expect(scriptView(st({ sessionUntil: at("2027-01-10", 12).toISOString() }), now)?.session).toBe("Die Anmeldung bei anny ist abgelaufen.");
+    expect(scriptView(st(), at("2027-01-13", 9))?.warnings[0]).toMatch(/seit mehr als einem Tag nicht gemeldet/);
+  });
+  it("speichert die Meldung des Skripts", () => {
+    const db = new Db(":memory:");
+    const s = setScriptStatus(db, { booked: 1, waiting: 0, skipped: 0, errors: 0, sessionUntil: null }, now);
+    expect(getScriptStatus(db)).toEqual(s);
+    expect(s.at).toBe(now.toISOString());
   });
 });

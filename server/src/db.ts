@@ -339,6 +339,13 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE study_blocks ADD COLUMN done_minutes INTEGER;
   `,
+  // 15: Prüfungsfristen: letzter Tag für An- und Abmeldung (YYYY-MM-DD), Haken „angemeldet“, welche Erinnerungen schon raus sind
+  `
+  ALTER TABLE exams ADD COLUMN register_by TEXT;
+  ALTER TABLE exams ADD COLUMN withdraw_by TEXT;
+  ALTER TABLE exams ADD COLUMN registered INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE exams ADD COLUMN reminders_sent TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 export class Db {

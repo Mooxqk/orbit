@@ -1,0 +1,342 @@
+// Zugang zu anny (KIT-Bibliothek, https://docs.anny.co/developers/api-reference/customer), ohne Browser und ohne Passwort.
+// Die Anmeldung kommt einmal aus `node bib-buchen.mjs --anmelden` auf dem eigenen Rechner (Datei sitzung.json, KIT-Login mit
+// Zwei-Faktor). Orbit nutzt daraus den Zugangsschlüssel und erneuert ihn selbst mit dem Erneuerungsschlüssel (OAuth „refresh_token“).
+// Die Sitzung liegt pro Konto in dessen Datenbank, wird nie zurückgegeben und steht nicht in der Sicherung zum Herunterladen.
+// Alle Aufrufe laufen nacheinander mit kurzer Pause, nie parallel.
+
+import type { Db } from "../db.js";
+
+export const API = "https://b.anny.eu/api/v1";
+export const TOKEN_URL = "https://auth.anny.eu/oauth/token";
+/** Öffentliche Client-ID der anny-Webseite (steht im JWT als „aud“) */
+const CLIENT_ID_STANDARD = "9ecadc4d-1091-4203-8312-88cce205908f";
+const ACCESS_COOKIE = "anny_shop_jwt";
+const REFRESH_COOKIE = "anny_shop_refresh_token";
+const REFRESH_DAYS = 7;
+const TIMEOUT = 20_000;
+const PAUSE_MS = 250;
+export const SESSION_KEY = "library.anny.session";
+
+export class AnnyError extends Error {
+  constructor(
+    message: string,
+    public status?: number,
+    public body?: unknown,
+  ) {
+    super(message);
+  }
+}
+/** Die Anmeldung ist abgelaufen oder wurde abgelehnt: neu einrichten */
+export class SessionExpired extends Error {}
+/** Nicht (richtig) eingerichtet; weitere Zeiträume zu versuchen hat keinen Sinn */
+export class NotConfigured extends Error {}
+/** anny hat den Zeitraum noch nicht freigeschaltet: kein Fehler, später erneut versuchen */
+export class NotYetOpen extends Error {}
+
+export const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+interface Cookie {
+  name: string;
+  value: string;
+  domain: string;
+  path: string;
+  expires: number;
+  [k: string]: unknown;
+}
+export interface SessionData {
+  cookies: Cookie[];
+  [k: string]: unknown;
+}
+
+function jwtClaims(jwt: string): { exp?: number; aud?: string } {
+  try {
+    return JSON.parse(Buffer.from(jwt.split(".")[1], "base64url").toString("utf8"));
+  } catch {
+    return {};
+  }
+}
+
+/** Prüft eine hochgeladene Sitzungsdatei (Playwright storageState) und gibt die Daten zurück, sonst einen Fehlertext. */
+export function parseSessionFile(text: string): { data?: SessionData; error?: string } {
+  let j: unknown;
+  try {
+    j = JSON.parse(text);
+  } catch {
+    return { error: "Das ist keine gültige Sitzungsdatei (kein JSON). Gemeint ist die Datei sitzung.json aus dem Anmelde-Skript." };
+  }
+  const cookies = (j as { cookies?: unknown })?.cookies;
+  if (!Array.isArray(cookies)) return { error: "In der Datei stehen keine Cookies. Gemeint ist die Datei sitzung.json aus dem Anmelde-Skript." };
+  const isAnny = (c: Cookie, name: string) => c?.name === name && /(^|\.)anny\.eu$/.test(String(c.domain)) && !String(c.domain).includes("auth.");
+  const refresh = (cookies as Cookie[]).find((c) => isAnny(c, REFRESH_COOKIE));
+  if (!refresh?.value) return { error: "In der Datei fehlt die anny-Anmeldung. Bitte das Anmelde-Skript bis zur Buchungsseite durchlaufen lassen." };
+  if (refresh.expires > 0 && refresh.expires * 1000 < Date.now()) return { error: "Die Anmeldung in der Datei ist abgelaufen. Bitte neu anmelden." };
+  // nur was gebraucht wird: anny-Cookies, nichts von anderen Seiten
+  return { data: { cookies: (cookies as Cookie[]).filter((c) => /(^|\.)anny\.eu$/.test(String(c?.domain))) } };
+}
+
+/** In-Prozess-Sperre pro Schlüssel: anny entwertet bei jeder Erneuerung den alten Erneuerungsschlüssel, es darf also nur einer erneuern. */
+const locks = new Map<string, Promise<unknown>>();
+export async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = locks.get(key) ?? Promise.resolve();
+  const run = prev.catch(() => undefined).then(fn);
+  locks.set(key, run);
+  try {
+    return await run;
+  } finally {
+    if (locks.get(key) === run) locks.delete(key);
+  }
+}
+
+export class Session {
+  data: SessionData;
+  constructor(
+    private db: Db,
+    private lockKey: string,
+  ) {
+    const d = db.getSetting<SessionData | null>(SESSION_KEY, null);
+    if (!d) throw new SessionExpired("Die Anmeldung bei anny ist nicht eingerichtet.");
+    this.data = d;
+  }
+
+  private cookie(name: string) {
+    return this.data.cookies.find((c) => c.name === name && /(^|\.)anny\.eu$/.test(c.domain) && !c.domain.includes("auth."));
+  }
+  private get access(): string | null {
+    const c = this.cookie(ACCESS_COOKIE);
+    return c ? decodeURIComponent(c.value) : null;
+  }
+  private get refresh(): string | null {
+    const c = this.cookie(REFRESH_COOKIE);
+    return c ? decodeURIComponent(c.value) : null;
+  }
+  /** Bis wann gilt der Erneuerungsschlüssel (ms), 0 = unbekannt */
+  get refreshUntil(): number {
+    const c = this.cookie(REFRESH_COOKIE);
+    return c && c.expires > 0 ? c.expires * 1000 : 0;
+  }
+  private accessValid(now = Date.now()) {
+    return !!this.access && (jwtClaims(this.access).exp ?? 0) * 1000 - now > 120_000;
+  }
+
+  private setCookie(name: string, value: string, expiresSec: number) {
+    let c = this.cookie(name);
+    if (!c) {
+      c = { name, value: "", domain: "anny.eu", path: "/", expires: -1, httpOnly: false, secure: true, sameSite: "Lax" };
+      this.data.cookies.push(c);
+    }
+    c.value = encodeURIComponent(value);
+    c.expires = expiresSec;
+  }
+
+  /** Gültiger Zugangsschlüssel; erneuert ihn bei Bedarf (läuft in weniger als 2 Minuten ab, oder `force`). */
+  async token(force = false): Promise<string> {
+    if (!force && this.accessValid()) return this.access!;
+    return withLock(this.lockKey, async () => {
+      const fresh = this.db.getSetting<SessionData | null>(SESSION_KEY, null);
+      if (!fresh) throw new SessionExpired("Die Anmeldung bei anny ist nicht eingerichtet.");
+      this.data = fresh; // vielleicht hat ein anderer Lauf gerade erneuert
+      if (!force && this.accessValid()) return this.access!;
+      return this.renew();
+    });
+  }
+
+  private async renew(): Promise<string> {
+    const now = Date.now();
+    const rt = this.refresh;
+    if (!rt) throw new SessionExpired("In der Sitzung fehlt der Erneuerungsschlüssel. Bitte bei anny neu anmelden.");
+    if (this.refreshUntil && this.refreshUntil < now) throw new SessionExpired("Die Anmeldung bei anny ist abgelaufen. Bitte neu anmelden.");
+    const clientId = (this.access && jwtClaims(this.access).aud) || CLIENT_ID_STANDARD;
+    const r = await fetch(TOKEN_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ grant_type: "refresh_token", client_id: clientId, refresh_token: rt, scope: "" }),
+      signal: AbortSignal.timeout(TIMEOUT),
+    });
+    if (r.status === 400 || r.status === 401) throw new SessionExpired("anny hat die Erneuerung der Anmeldung abgelehnt. Bitte neu anmelden.");
+    if (!r.ok) throw new AnnyError(`Erneuerung der Anmeldung fehlgeschlagen (HTTP ${r.status})`, r.status);
+    const j = (await r.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
+    if (!j.access_token) throw new AnnyError("Erneuerung der Anmeldung ohne Zugangsschlüssel beantwortet", r.status);
+    this.setCookie(ACCESS_COOKIE, j.access_token, Math.floor((now + (j.expires_in ?? 3600) * 1000) / 1000));
+    if (j.refresh_token) this.setCookie(REFRESH_COOKIE, j.refresh_token, Math.floor((now + REFRESH_DAYS * 86_400_000) / 1000));
+    // sofort festhalten: der alte Erneuerungsschlüssel ist jetzt ungültig
+    this.db.setSetting(SESSION_KEY, this.data);
+    return this.access!;
+  }
+}
+
+/** Ruft die Schnittstelle auf. `session` = null: ohne Anmeldung (Verfügbarkeit und Plätze sind öffentlich). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function api<T = any>(session: Session | null, method: string, path: string, o: { query?: Record<string, string>; body?: unknown } = {}): Promise<T> {
+  const url = new URL(`${API}${path}`);
+  for (const [k, v] of Object.entries(o.query ?? {})) url.searchParams.set(k, v);
+  const headers: Record<string, string> = { accept: "application/json", "user-agent": "orbit-bib-buchen (persönliche Buchung)" };
+  if (session) headers.authorization = `Bearer ${await session.token()}`;
+  if (o.body) headers["content-type"] = "application/json";
+  const r = await fetch(url, { method, headers, body: o.body ? JSON.stringify(o.body) : undefined, signal: AbortSignal.timeout(TIMEOUT) });
+  const text = await r.text();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let json: any = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    /* kein JSON */
+  }
+  if (r.status === 401 && session) throw new SessionExpired("anny hat den Zugangsschlüssel abgelehnt. Bitte neu anmelden.");
+  if (!r.ok) throw new AnnyError(`anny antwortet auf ${method} ${path} mit ${r.status}: ${(json?.detail || json?.message || text).toString().slice(0, 200)}`, r.status, json ?? text);
+  return json as T;
+}
+
+// ---------- Buchen ----------
+
+export interface Seat {
+  id: number;
+  name: string;
+  code: string;
+}
+export interface Room {
+  slug: string;
+  name: string;
+  serviceId: number;
+  seats: Seat[];
+}
+export interface Job {
+  date: string;
+  start: string;
+  end: string;
+}
+export interface OwnBooking {
+  id: number;
+  number: string | null;
+  start: string;
+  end: string;
+  seat: string;
+}
+export type BookResult =
+  | { kind: "booked"; seat: string; number: string | null; id: number | null; wish: boolean }
+  | { kind: "already"; seat: string; number: string | null; id: number | null }
+  | { kind: "skipped"; reason: string };
+
+/** „A2.186 (Empore)“ → „A2.186“ */
+export const seatCode = (text: string) => String(text).trim().split(/\s+/)[0].toUpperCase();
+
+/** Reihenfolge der Plätze: erst die Wunschplätze (in deiner Reihenfolge), dann der Rest. */
+export function seatOrder(seats: Seat[], wish: string[]): Seat[] {
+  const ordered: Seat[] = [];
+  for (const w of wish) {
+    const hit = seats.find((p) => p.code === w.trim().toUpperCase());
+    if (hit && !ordered.includes(hit)) ordered.push(hit);
+  }
+  return [...ordered, ...seats.filter((p) => !ordered.includes(p))];
+}
+
+/** Zeit im Format, das anny annimmt: ohne Millisekunden, mit +00:00 (mit „.000Z“ antwortet anny mit einem Serverfehler) */
+export const annyTime = (v: string | number | Date) => new Date(v).toISOString().replace(/\.\d{3}Z$/, "+00:00");
+const hm = (iso: string) => new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" });
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const list = (j: any): any[] => (Array.isArray(j) ? j : (j?.data ?? []));
+
+/** Lädt Saal, Plätze und Dienst. `roomUrl` ist die Buchungsseite des Saals (…/book/<name>). */
+export async function loadRoom(roomUrl: string): Promise<Room> {
+  let slug = "";
+  try {
+    slug = new URL(roomUrl).pathname.split("/").filter(Boolean).pop() ?? "";
+  } catch {
+    /* leer */
+  }
+  if (!slug) throw new NotConfigured("Es fehlt der Link zur Buchungsseite des Lesesaals (Bib-Seite → Automatisch buchen).");
+  const room = await api(null, "GET", `/resources/${slug}`);
+  const services = list(await api(null, "GET", `/resources/${slug}/services`));
+  const service = services.find((d) => d.meta?.supports_instant_booking);
+  if (!service) throw new NotConfigured("Für diesen Saal gibt es keinen Dienst, den man sofort buchen kann. Hat anny die Buchung umgestellt?");
+  const children = list(await api(null, "GET", `/resources/${slug}/children`, { query: { "page[size]": "100" } }));
+  const seats = children.map((k) => ({ id: k.id, name: k.name, code: seatCode(k.name) }));
+  if (!seats.length) throw new NotConfigured("anny meldet keine Plätze für diesen Saal.");
+  return { slug, name: room.name, serviceId: service.id, seats };
+}
+
+/** Ist der Platz im Zeitraum frei? */
+export async function isFree(room: Room, seat: Seat, job: Job) {
+  const a = await api(null, "GET", "/intervals/availability", {
+    query: { resource_id: String(seat.id), service_id: String(room.serviceId), start_date: annyTime(job.start), end_date: annyTime(job.end) },
+  });
+  return { free: a.available === true, reason: (a.reason ?? "") as string, kind: (a.unavailability_type ?? "") as string };
+}
+
+const INACTIVE = ["canceled", "cancelled", "expired", "rejected", "declined"];
+
+/** Deine kommenden, nicht stornierten Buchungen bei anny */
+export async function ownBookings(session: Session): Promise<OwnBooking[]> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const all: any[] = [];
+  for (let page = 1; page <= 5; page++) {
+    const l = list(await api(session, "GET", "/bookings", { query: { "filter[upcoming_only]": "1", include: "resource", "page[size]": "50", "page[number]": String(page) } }));
+    all.push(...l);
+    if (l.length < 50) break;
+  }
+  return all
+    .filter((b) => !INACTIVE.includes(b.status))
+    .map((b) => ({ id: b.id, number: b.number ?? null, start: b.start_date, end: b.end_date, seat: seatCode(b.resource?.name ?? "") }));
+}
+const overlaps = (b: { start: string; end: string }, job: Job) => Date.parse(b.start) < Date.parse(job.end) && Date.parse(b.end) > Date.parse(job.start);
+const covers = (b: { start: string; end: string }, job: Job) => Date.parse(b.start) <= Date.parse(job.start) && Date.parse(b.end) >= Date.parse(job.end);
+
+/** Hinweise in der Ablehnung von anny, dass kein anderer Platz hilft (Limit, Regel) */
+const RULE_HINT = /booking_rule|rule_type|max_bookings|limit|maximum|quota/i;
+
+/**
+ * Bucht den Zeitraum job.start bis job.end. Wirft NotYetOpen, wenn anny ihn noch nicht freigeschaltet hat, sonst einen Fehler mit
+ * deutscher Meldung. Bei unklarem Ausgang (Zeitüberschreitung, Serverfehler) wird erst bei anny nachgesehen und nie blind ein
+ * zweiter Platz gebucht.
+ */
+export async function bookRange(session: Session, job: Job, wish: string[], room: Room): Promise<BookResult> {
+  const before = (await ownBookings(session)).filter((b) => overlaps(b, job));
+  const full = before.find((b) => covers(b, job));
+  if (full) return { kind: "already", seat: full.seat, number: full.number, id: full.id };
+  if (before.length) return { kind: "skipped", reason: `überschneidet sich mit deiner Buchung ${before[0].number ?? ""} (${hm(before[0].start)}–${hm(before[0].end)})` };
+
+  const candidates = seatOrder(room.seats, wish);
+  const wishCodes = wish.map((p) => p.trim().toUpperCase());
+  const reasons = new Set<string>();
+  let last = "";
+  let same = 0;
+  for (const seat of candidates) {
+    const f = await isFree(room, seat, job);
+    await pause(PAUSE_MS);
+    if (!f.free) {
+      if (/advance/i.test(f.kind) || /advance booking period/i.test(f.reason)) throw new NotYetOpen(`anny hat ${job.date} ${hm(job.start)}–${hm(job.end)} noch nicht freigeschaltet (${f.reason}).`);
+      if (!/booked_out/i.test(f.kind)) reasons.add(f.reason || f.kind);
+      continue;
+    }
+    try {
+      const answer = await api(session, "POST", "/bookings/instant", { body: { start_date: annyTime(job.start), end_date: annyTime(job.end), resource_id: seat.id, service_id: room.serviceId } });
+      const b = answer?.data ?? answer ?? {};
+      if (!b.id && !b.number && !b.booking_number) {
+        const there = (await ownBookings(session).catch(() => [] as OwnBooking[])).find((x) => covers(x, job));
+        if (there) return { kind: "booked", seat: there.seat || seat.code, number: there.number, id: there.id, wish: wishCodes.includes(seat.code) };
+        throw new Unclear(`Unklar, ob ${seat.code} am ${job.date} gebucht wurde (Antwort ohne Buchungsnummer). Es wird nicht weiter versucht, bitte bei anny nachsehen.`);
+      }
+      return { kind: "booked", seat: seat.code, number: b.number ?? b.booking_number ?? null, id: b.id ?? null, wish: !wishCodes.length || wishCodes.includes(seat.code) };
+    } catch (e) {
+      if (e instanceof SessionExpired || e instanceof Unclear) throw e;
+      if (e instanceof AnnyError && e.status && [400, 409, 422].includes(e.status)) {
+        // klar abgelehnt: zwischendurch vergeben (nächster Platz) oder eine Regel greift (dann hilft kein anderer Platz)
+        if (RULE_HINT.test(JSON.stringify(e.body ?? ""))) throw new Error(`anny lehnt die Buchung ab: ${e.message}`);
+        same = e.message === last ? same + 1 : 1;
+        last = e.message;
+        if (same >= 2) throw new Error(`anny lehnt die Buchung wiederholt ab: ${e.message}`);
+        reasons.add(e.message);
+        await pause(PAUSE_MS);
+        continue;
+      }
+      // Unklar, ob gebucht wurde (Zeitüberschreitung, Netz, Serverfehler): bei anny nachsehen, nie blind weitermachen
+      const now = (await ownBookings(session).catch(() => [] as OwnBooking[])).find((b) => covers(b, job));
+      if (now) return { kind: "booked", seat: now.seat || seat.code, number: now.number, id: now.id, wish: wishCodes.includes(seat.code) };
+      throw new Unclear(`Unklar, ob ${seat.code} am ${job.date} gebucht wurde (${(e as Error).message}). Es wird nicht weiter versucht, bitte bei anny nachsehen.`);
+    }
+  }
+  const extra = reasons.size ? ` (${[...reasons].join("; ")})` : "";
+  throw new Error(`Für ${job.date} ${hm(job.start)}–${hm(job.end)} ist kein Platz mehr frei${extra}.`);
+}
+
+/** Ausgang einer Buchung unklar: nichts mehr versuchen */
+class Unclear extends Error {}

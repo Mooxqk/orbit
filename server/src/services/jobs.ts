@@ -14,11 +14,14 @@ import { scanIlias } from "./ilias.js";
 import { applyPlan, markMissed, NIGHTLY_AT, replanIfCalendarChanged, StudyBlock } from "./study.js";
 import { runningEntry } from "./timetracking.js";
 import { Task } from "./tasks.js";
-import { listSubjects, upcomingExams } from "./subjects.js";
+import { dueDeadlineReminders, listSubjects, markDeadlineReminderSent, upcomingExams } from "./subjects.js";
 import { notionConfigured, syncNotion } from "./notion.js";
 import { buildWeekReview, reviewPushText } from "./review.js";
 import { makeBackup } from "./backup.js";
-import { bookingReminderText, checkinsDue, getLibraryPrefs, seatDays } from "./library.js";
+import { aiEnabled } from "./ai.js";
+import { annyConfigured, autoBookNow, dueRunTime } from "./bib-run.js";
+import { writeAiStory } from "./ai-briefing.js";
+import { bookingReminderText, checkinsDue, getLibraryPrefs, getScriptStatus, scriptView, seatDays } from "./library.js";
 
 export interface NotifySettings {
   morningTime: string | null;
@@ -70,6 +73,8 @@ async function safe(name: string, fn: () => Promise<unknown> | unknown) {
 
 export async function runBriefing(db: Db, kind: "morning" | "evening", now = new Date(), push = true) {
   const b = await buildBriefing(db, kind, now);
+  // Auf Wunsch in frischen Worten (ein kurzer KI-Aufruf pro Briefing); bei Fehlern bleibt der Originaltext
+  if (aiEnabled(db, "briefing")) await safe("KI-Briefing", () => writeAiStory(db, b, now));
   const id = saveBriefing(db, b);
   if (push) {
     const t = pushText(b);
@@ -196,9 +201,19 @@ export async function tick(db: Db, now = new Date()) {
       await safe("Bib-Erinnerung", async () => {
         const events = await eventsFor(db, now, []);
         const days = seatDays(db, now, [...events, ...(await eventsFor(db, addDays(now, 1), [])), ...(await eventsFor(db, addDays(now, 2), [])), ...(await eventsFor(db, addDays(now, 3), []))], lib.daysAhead + 1);
-        const text = bookingReminderText(days, now);
+        const text = bookingReminderText(days, now, lib.enabled && lib.autoBook);
         if (text) await sendPush(db, { title: "Bib-Platz buchen", body: text, url: "/bib", tag: "library-book" });
       });
+    }
+    // Automatisch buchen in Orbit (eigene anny-Anmeldung des Kontos): morgens und rund um 20 Uhr nachsehen
+    if (lib.autoBook && annyConfigured(db)) {
+      const t = dueRunTime(time, (x) => db.getSetting<string | null>(`jobs.anny-${x}`, null) === today);
+      if (t && once(db, `anny-${t}`, today)) await safe("Bib-Buchung", () => autoBookNow(db, now));
+    }
+    // Buchungsskript: seit über einem Tag stumm oder Anmeldung läuft bald ab, einmal am Tag ab 9 Uhr (mit der Meldung, nicht erst beim Scheitern)
+    const script = lib.autoBook ? scriptView(getScriptStatus(db), now) : null;
+    if (script?.warnings.length && time >= "09:00" && time < "21:00" && once(db, "library-script-warn", today)) {
+      await safe("Skript-Warnung", () => sendPush(db, { title: "Bib-Buchungsskript", body: script.warnings[0], url: "/bib", tag: "library-script" }));
     }
     if (lib.checkinMin) {
       await safe("Check-in-Erinnerung", async () => {
@@ -246,6 +261,14 @@ export async function tick(db: Db, now = new Date()) {
         db.run("UPDATE tasks SET reminders_sent = ? WHERE id = ?", [...sent].join(","), t.id);
         await safe("Aufgaben-Erinnerung", () => sendPush(db, { title: "Deadline", body, url: "/aufgaben", tag: `task-${t.id}` }));
       }
+    }
+  }
+
+  // Prüfungsfristen: Anmeldung und Abmeldung, 7 Tage und 1 Tag vorher, ab 9 Uhr
+  if (time >= "09:00" && time < "20:00") {
+    for (const r of dueDeadlineReminders(db, now)) {
+      markDeadlineReminderSent(db, r);
+      await safe("Fristen-Erinnerung", () => sendPush(db, { title: r.key.startsWith("reg") ? "Prüfung anmelden" : "Prüfung abmelden", body: r.body, url: "/lernen", tag: `exam-deadline-${r.examId}` }));
     }
   }
 

@@ -60,6 +60,9 @@ export interface Exam {
   review_days: number;
   effort_hours: number | null;
   notes: string | null;
+  register_by: string | null;
+  withdraw_by: string | null;
+  registered: number;
   code: string;
   color: string;
   subject_name: string;

@@ -65,7 +65,7 @@ Vorbild: Super Productivity (freie Software) hat eine Plugin-Schnittstelle, eine
 
 | Idee | Nutzen | Aufwand |
 |---|---|---|
-| **Anmelde- und Abmeldefristen für Prüfungen** als Felder an der Klausur mit Erinnerung. Beim KIT läuft die Anmeldung im Campus Management oder per E-Mail beim Prüfer. Allgemeine Fristen habe ich nicht gefunden, sie unterscheiden sich je Fakultät und Prüfung. Darum trägst du sie einmal selbst ein (Prüfungsamt oder Campus Help fragen). | Verpasste Frist ist teuer | S bis M |
+| **Anmelde- und Abmeldefristen für Prüfungen** als Felder an der Klausur mit Erinnerung. **Umgesetzt (17.12.2026):** „Anmelden bis“, „Abmelden bis“ und der Haken „Ich bin angemeldet“ im Klausur-Formular, Mitteilung sieben Tage und einen Tag vorher. Beim KIT läuft die Anmeldung im Campus Management oder per E-Mail beim Prüfer. Allgemeine Fristen habe ich nicht gefunden, sie unterscheiden sich je Fakultät und Prüfung. Darum trägst du sie einmal selbst ein (Prüfungsamt oder Campus Help fragen). | Verpasste Frist ist teuer | S bis M |
 | **Buchungsskript sichtbar machen:** „zuletzt gelaufen 20:01“, „Sitzung läuft in 5 Tagen ab“ und eine Mitteilung vorher. Heute erfährst du erst vom Ablauf, wenn eine Buchung scheitert. | Vertrauen in die Automatik | S |
 | **KVV-Abfahrten** für „wann musst du los“. Es gibt nur inoffizielle Schnittstellen, die sich ohne Ankündigung ändern können, und einen offiziellen Zugang über eine Nutzungsvereinbarung mit dem KVV. | Genauere Abfahrtszeit | M |
 | **Seatfinder-Belegung** der KIT-Bibliothek anzeigen. Es gibt keine dokumentierte Schnittstelle. Erst bei der Bibliothek anfragen (infodesk@bibliothek.kit.edu), nicht einfach abgreifen. | Weiß, wo gerade Platz ist | M |
