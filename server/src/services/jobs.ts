@@ -63,6 +63,25 @@ function once(db: Db, key: string, value: string): boolean {
   return true;
 }
 
+/**
+ * Wie `once` plus Ausführen: Der Merker steht vor der Aktion (sonst liefe sie bei jedem Takt doppelt). Wirft die Aktion,
+ * wird er zurückgenommen und der nächste Takt versucht es erneut, bis zu `maxTries` Mal pro Wert (Tag). Danach bleibt der Tag
+ * verbraucht, damit ein dauerhafter Fehler nicht jede Minute neu läuft. Nur für Aktionen, die vor ihrer Wirkung scheitern.
+ */
+export async function tryOnce(db: Db, key: string, value: string, name: string, fn: () => Promise<unknown> | unknown, maxTries = 3) {
+  if (!once(db, key, value)) return;
+  try {
+    await fn();
+  } catch (e) {
+    const failKey = `jobs.${key}.fails`;
+    const f = db.getSetting<{ v: string; n: number }>(failKey, { v: "", n: 0 });
+    const n = f.v === value ? f.n + 1 : 1;
+    db.setSetting(failKey, { v: value, n });
+    if (n < maxTries) db.deleteSetting(`jobs.${key}`);
+    console.warn(`[jobs] ${name} (Versuch ${n} von ${maxTries}):`, (e as Error).message);
+  }
+}
+
 async function safe(name: string, fn: () => Promise<unknown> | unknown) {
   try {
     await fn();
@@ -96,12 +115,12 @@ export async function tick(db: Db, now = new Date()) {
   const weekend = now.getDay() === 0 || now.getDay() === 6;
 
   const morning = weekend ? s.weekendMorningTime : s.morningTime;
-  if (morning && time >= morning && time < "12:00" && once(db, "morning", today)) {
-    await safe("Morgenbriefing", () => runBriefing(db, "morning", now));
+  if (morning && time >= morning && time < "12:00") {
+    await tryOnce(db, "morning", today, "Morgenbriefing", () => runBriefing(db, "morning", now));
   }
-  if (s.eveningTime && time >= s.eveningTime && once(db, "evening", today)) {
+  if (s.eveningTime && time >= s.eveningTime) {
     // Seit Tagen nicht in Orbit (Urlaub, krank): abends nicht nachbohren, das Morgenbriefing reicht
-    await safe("Abendbriefing", () => runBriefing(db, "evening", now, !isIdle(db, now)));
+    await tryOnce(db, "evening", today, "Abendbriefing", () => runBriefing(db, "evening", now, !isIdle(db, now)));
   }
 
   // Erinnerung vor Lernblöcken
@@ -199,8 +218,8 @@ export async function tick(db: Db, now = new Date()) {
   // Bib-Platz: Erinnerung zum Buchen (sobald die Tage buchbar sind) und zum Check-in
   const lib = getLibraryPrefs(db);
   if (lib.enabled) {
-    if (lib.remindAt && time >= lib.remindAt && time < "21:00" && once(db, "library-remind", today)) {
-      await safe("Bib-Erinnerung", async () => {
+    if (lib.remindAt && time >= lib.remindAt && time < "21:00") {
+      await tryOnce(db, "library-remind", today, "Bib-Erinnerung", async () => {
         const events = await eventsFor(db, now, []);
         const days = seatDays(db, now, [...events, ...(await eventsFor(db, addDays(now, 1), [])), ...(await eventsFor(db, addDays(now, 2), [])), ...(await eventsFor(db, addDays(now, 3), []))], lib.daysAhead + 1);
         const text = bookingReminderText(days, now, lib.enabled && lib.autoBook);
@@ -210,7 +229,7 @@ export async function tick(db: Db, now = new Date()) {
     // Automatisch buchen in Orbit (eigene anny-Anmeldung des Kontos): morgens und rund um 20 Uhr nachsehen
     if (lib.autoBook && annyConfigured(db)) {
       const t = dueRunTime(time, (x) => db.getSetting<string | null>(`jobs.anny-${x}`, null) === today);
-      if (t && once(db, `anny-${t}`, today)) await safe("Bib-Buchung", () => autoBookNow(db, now));
+      if (t) await tryOnce(db, `anny-${t}`, today, "Bib-Buchung", () => autoBookNow(db, now));
     }
     // Buchungsskript: seit über einem Tag stumm oder Anmeldung läuft bald ab, einmal am Tag ab 9 Uhr (mit der Meldung, nicht erst beim Scheitern)
     const script = lib.autoBook ? scriptView(getScriptStatus(db), now) : null;
@@ -339,19 +358,8 @@ export async function tick(db: Db, now = new Date()) {
   }
 
   // Jede Nacht eine Sicherung der Datenbank (backups/ neben der Datenbank, 14 Tage)
-  if (time >= "03:30" && db.file !== ":memory:" && once(db, "backup", today)) {
-    await safe("Sicherung", () => {
-      try {
-        makeBackup(db, db.file, now);
-      } catch (e) {
-        // Der Merker steht schon: ohne Aufräumen fiele die Sicherung für den ganzen Tag aus. Bis zu fünfmal erneut versuchen.
-        const f = db.getSetting<{ day: string; n: number }>("jobs.backup.fails", { day: "", n: 0 });
-        const n = f.day === today ? f.n + 1 : 1;
-        db.setSetting("jobs.backup.fails", { day: today, n });
-        if (n < 5) db.deleteSetting("jobs.backup");
-        throw e;
-      }
-    });
+  if (time >= "03:30" && db.file !== ":memory:") {
+    await tryOnce(db, "backup", today, "Sicherung", () => makeBackup(db, db.file, now), 5);
   }
 
   // Nachts: verpasste Blöcke markieren und neu planen
