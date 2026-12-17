@@ -58,6 +58,17 @@ Unter **Mehr → KI** trägt jedes Konto seinen eigenen Anthropic-Schlüssel ein
 - **Karten aus Folien:** Bei **Karteikarten → + Karten → Aus Folien (KI)** wählst du eine PDF aus dem ILIAS-Ordner (PFERD, die neuesten zuerst) und die Seiten (höchstens 15 pro Vorschlag), oder fügst Text ein. Du wählst die Karten vor dem Anlegen aus.
 - **Briefing:** Morgen- und Abendbriefing werden einmal am Tag in frischen Worten geschrieben, mit wechselnder Stimmung und ab und zu einem trockenen Witz. Alle Zahlen und Uhrzeiten müssen erhalten bleiben, sonst bleibt der Originaltext.
 
+## Bib-Platz automatisch buchen (optional)
+
+Jedes Konto kann mit der eigenen anny-Anmeldung direkt in Orbit buchen lassen, ohne Skript und ohne Cron. Orbit sieht morgens um 6:02 und abends ab 20:01 nach den offenen Bib-Zeiten (Wochentage, Zeiten und Wunschplätze stellst du unter **Bib-Platz → Einstellungen** ein) und bucht sie. Tage, die du am Abend mit „Ablehnen“ abwählst, bucht Orbit nie.
+
+1. In den Bib-Einstellungen „Bib-Platz planen“ und „Automatisch buchen“ einschalten und die Wunschplätze eintragen.
+2. Unter **Anmeldung bei anny** den Link der Buchungsseite deines Lesesaals eintragen.
+3. Auf deinem Rechner im Ordner `scripts/bib-buchen`: `npm install`, dann `node bib-buchen.mjs --anmelden --annyurl <Link der Buchungsseite>`. Du meldest dich im Browserfenster mit deinem KIT-Konto an, danach liegt eine `sitzung.json` im Ordner.
+4. Die `sitzung.json` in Orbit hochladen. Mit **Jetzt nachsehen und buchen** kannst du es gleich ausprobieren.
+
+Die Datei enthält nur anny-Zugangsschlüssel, nie dein KIT-Passwort. Orbit legt sie in der Datenbank deines Kontos ab, zeigt sie nie wieder an und nimmt sie nicht in die Sicherung zum Herunterladen auf. Wer Zugriff auf den Server hat, kann damit aber in deinem Namen buchen. Läuft die Anmeldung ab (Push „Bib-Platz nicht gebucht“), melde dich auf dem Rechner neu an und lade die Datei erneut hoch. Hat ein Konto die Anmeldung in Orbit hinterlegt, tut das Skript `bib-buchen.mjs` nichts mehr; den Cron-Job dafür kannst du abschalten.
+
 ## Für Freunde
 
 Wer den Server betreibt, legt unter **Einstellungen › Konten für Freunde** Konten an. Jedes Konto hat eigene Fächer und einen eigenen Plan. Freunde sehen voneinander nur Name, Profilbild, Status und gemeinsame Treffen.
