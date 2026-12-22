@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { estimateFutureSheets, lectureEndFor, summarizeSubject, type Sheet, type SheetGoal } from "../src/services/sheets.js";
 
 function sheet(p: Partial<Sheet>): Sheet {
-  return { id: 1, subject_id: 1, number: null, title: "Blatt", due_at: null, due_all_day: 0, points: null, max_points: null, status: "open", kind: "normal", note: null, notion_id: null, notion_url: null, notion_edited_at: null, created_at: "", updated_at: "", ...p };
+  return { id: 1, subject_id: 1, number: null, title: "Blatt", due_at: null, due_all_day: 0, points: null, max_points: null, status: "open", kind: "normal", note: null, est_minutes: null, notion_id: null, notion_url: null, notion_edited_at: null, created_at: "", updated_at: "", ...p };
 }
 const goal = (p: Partial<SheetGoal>): SheetGoal => ({ subject_id: 1, target_points: null, target_pct: null, expected_sheets: null, notion_id: null, updated_at: "", ...p }) as SheetGoal;
 

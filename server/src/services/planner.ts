@@ -134,9 +134,38 @@ export interface PlannerInput {
   /** Lernblöcke, die schon feststehen (heute erledigt, laufend), zählen bei den Tagesgrenzen mit */
   taken?: { subjectId: number; start: Date }[];
   /** Bisheriger Plan (offene, nicht angeheftete Blöcke): Fächer bleiben möglichst auf ihrem Platz */
-  previous?: { start: Date; subjectId: number; kind: string }[];
+  previous?: { start: Date; subjectId: number; kind: string; sheetId?: number | null }[];
   /** Projektfächer (PSE): Arbeitsblöcke nach Wochenziel bis zum letzten Meilenstein */
   projects?: PlannerProject[];
+  /** Offene Übungsblätter mit Abgabe: Arbeitsblöcke rechtzeitig davor */
+  sheets?: PlannerSheet[];
+}
+
+export interface PlannerSheet {
+  id: number;
+  subjectId: number;
+  /** Fachkürzel für den Titel, z. B. "ALG" */
+  code: string;
+  /** „Blatt 7“ */
+  label: string;
+  /** Abgabe; bei ganztägigen Abgaben der Tag (Mitternacht) */
+  due: Date;
+  allDay: boolean;
+  /** Noch nötige Arbeit in Minuten (Schätzung abzüglich Erledigtem) */
+  minutes: number;
+  /** Schon angefangen („in Arbeit“): dann ohne Vorlauf planen */
+  started: boolean;
+}
+
+/** So viele Tage vor der Abgabe erscheint ein Blatt im Plan (Blätter kommen meist eine Woche vorher raus) */
+export const SHEET_LEAD_DAYS = 7;
+/** Bei Abgaben mit Uhrzeit endet die Arbeit so viele Minuten vorher */
+export const SHEET_SUBMIT_BUFFER_MIN = 30;
+
+/** Bis wann Arbeit am Blatt möglich ist (hart) und bis wann sie gern fertig wäre (am Vortag). */
+export function sheetDeadlines(s: Pick<PlannerSheet, "due" | "allDay">): { hard: Date; soft: Date } {
+  const day = startOfDay(s.due);
+  return { hard: s.allDay ? addDays(day, 1) : addMinutes(s.due, -SHEET_SUBMIT_BUFFER_MIN), soft: day };
 }
 
 export interface PlannerProject {
@@ -155,7 +184,7 @@ export const PROJECT_PUSH_DAYS = 7;
 /** In der Klausurphase nur dieser Anteil des Wochenziels, damit die Klausuren vorgehen */
 export const PROJECT_EXAM_PHASE_SHARE = 0.5;
 
-export type BlockKind = "learn" | "review" | "exam_prep" | "project";
+export type BlockKind = "learn" | "review" | "exam_prep" | "project" | "sheet";
 
 export interface BlockPart {
   topicId: number | null;
@@ -169,6 +198,8 @@ export interface PlannedBlock {
   title: string;
   start: Date;
   end: Date;
+  /** Bei Übungsblatt-Blöcken: welches Blatt */
+  sheetId?: number;
   /** Bei Blöcken über mehrere Themen: wie viele Minuten auf welches Thema entfallen */
   parts?: BlockPart[];
 }
@@ -187,7 +218,7 @@ export interface ExamReport {
 export interface PlanResult {
   blocks: PlannedBlock[];
   exams: ExamReport[];
-  unplaced: { topicId: number | null; subjectId: number; title: string; minutes: number }[];
+  unplaced: { topicId: number | null; subjectId: number; title: string; minutes: number; sheetId?: number }[];
   capacityMinutes: number;
 }
 
@@ -301,12 +332,15 @@ export const CARRY_BOOST = 0.6;
 export function planStudy(input: PlannerInput): PlanResult {
   const { rules } = input;
   const exams = [...input.exams].filter((e) => e.startsAt > input.now).sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
-  if (exams.length === 0) return { blocks: [], exams: [], unplaced: [], capacityMinutes: 0 };
+  const sheetsIn = (input.sheets ?? []).filter((s) => s.minutes > 10 && sheetDeadlines(s).hard > input.now);
+  if (exams.length === 0 && sheetsIn.length === 0) return { blocks: [], exams: [], unplaced: [], capacityMinutes: 0 };
 
-  const lastExam = exams[exams.length - 1];
+  const lastExamMs = exams.length ? exams[exams.length - 1].startsAt.getTime() : 0;
   // Projektarbeit kann über die letzte Klausur hinausgehen (PSE-Abschlusspräsentation Ende März)
   const lastMilestone = Math.max(0, ...(input.projects ?? []).flatMap((p) => p.milestones.map((m) => startOfDay(m.due).getTime())));
-  const slots = buildSlots(input, new Date(Math.max(lastExam.startsAt.getTime(), lastMilestone)));
+  // Übungsblätter können nach der letzten Klausur fällig sein (oder es gibt gar keine Klausur mehr)
+  const lastSheet = Math.max(0, ...sheetsIn.map((s) => sheetDeadlines(s).hard.getTime()));
+  const slots = buildSlots(input, new Date(Math.max(lastExamMs, lastMilestone, lastSheet)));
   const capacityMinutes = slots.reduce((s, x) => s + minutesOf(x), 0);
 
   // Pro Fach: nächste Klausur, Lern-Deadline (Beginn der Wiederholungsphase) und Arbeitsvorrat
@@ -383,7 +417,7 @@ export function planStudy(input: PlannerInput): PlanResult {
     : [];
 
   // Klausurphase: ab examPhaseDays vor der ersten Klausur sind mehr Blöcke pro Tag erlaubt
-  const phaseStart = rules.examPhaseDays > 0 ? ymd(addDays(startOfDay(exams[0].startsAt), -rules.examPhaseDays)) : null;
+  const phaseStart = rules.examPhaseDays > 0 && exams.length > 0 ? ymd(addDays(startOfDay(exams[0].startsAt), -rules.examPhaseDays)) : null;
   const inPhase = (day: string) => phaseStart !== null && day >= phaseStart;
   const dayCap = (day: string) => (inPhase(day) ? Math.max(rules.maxBlocksPerDay, rules.examPhaseMaxBlocksPerDay) : rules.maxBlocksPerDay);
   const sameCap = (day: string) => (inPhase(day) ? Math.max(rules.maxSameSubjectPerDay, Math.ceil(dayCap(day) / 2)) : rules.maxSameSubjectPerDay);
@@ -434,6 +468,8 @@ export function planStudy(input: PlannerInput): PlanResult {
   // nicht zu weit vorarbeitet und kein anderes Fach dringender ist. Sonst springt der Plan jede Nacht herum.
   const previousAt = new Map<number, number>();
   for (const p of input.previous ?? []) if (p.kind === "learn") previousAt.set(p.start.getTime(), p.subjectId);
+  const previousSheetAt = new Map<number, number>();
+  for (const p of input.previous ?? []) if (p.kind === "sheet" && p.sheetId) previousSheetAt.set(p.start.getTime(), p.sheetId);
 
   // Gleichmäßig verteilen: pro Fach die Lerntage bis zum Ziel (eine Woche vor der Wiederholungsphase).
   // Ein Fach bekommt erst wieder einen Block, wenn sein Soll bis heute die Mitte des nächsten Blocks erreicht.
@@ -486,6 +522,48 @@ export function planStudy(input: PlannerInput): PlanResult {
       const urgency = 0.3 + deficit / Math.max(60, weekly);
       const title = push ? `${p.label}: ${next.title} vorbereiten` : `${p.label}: Projektarbeit`;
       if (!best || urgency > best.urgency) best = { subjectId: p.subjectId, title, urgency, key };
+    }
+    return best;
+  };
+
+  // Übungsblätter: Abgabe ist hart. Ab SHEET_LEAD_DAYS vor der Abgabe (oder sofort, wenn schon angefangen)
+  // gleichmäßig bis zum Vortag verteilen, danach nur noch Reste. Sonst wie Projektarbeit: der Block konkurriert
+  // mit dem Lernstoff nach Dringlichkeit (Rest / Zeit bis zur Abgabe).
+  const sheetRest = new Map(sheetsIn.map((s) => [s.id, s.minutes]));
+  const sheetPlanned = new Map<number, number>();
+  const sheetPace = new Map<number, Map<string, number>>();
+  const sheetWindowStart = (s: PlannerSheet) => (s.started ? startOfDay(input.now) : addDays(sheetDeadlines(s).soft, -SHEET_LEAD_DAYS));
+  for (const s of sheetsIn) {
+    const { soft } = sheetDeadlines(s);
+    const from = sheetWindowStart(s);
+    const days = [...new Set(slots.filter((x) => x.start >= from && x.end <= soft && allowed(s.subjectId, x.day)).map((x) => x.day))];
+    sheetPace.set(s.id, new Map(days.map((d, i) => [d, (i + 1) / days.length])));
+  }
+  const sheetCandidate = (slot: Slot, info: { bySubject: Map<number, number>; last?: number }, idx: number) => {
+    let best: { sheet: PlannerSheet; urgency: number } | null = null;
+    for (const s of sheetsIn) {
+      const rest = sheetRest.get(s.id) ?? 0;
+      if (rest <= 10 || !allowed(s.subjectId, slot.day)) continue;
+      const { hard, soft } = sheetDeadlines(s);
+      if (slot.end > hard || slot.start < sheetWindowStart(s)) continue;
+      // Zeit, die bis zur Abgabe noch bleibt (alle späteren Fenster, ohne Tagesregeln)
+      let cap = 0;
+      for (let j = idx; j < queueSlots.length && queueSlots[j].end <= hard; j++) if (allowed(s.subjectId, queueSlots[j].day)) cap += minutesOf(queueSlots[j]);
+      const load = rest / Math.max(1, cap);
+      if (focusedElsewhere(s.subjectId, slot.day) && load <= SPREAD_MAX_LOAD) continue;
+      const sticky = previousSheetAt.get(slot.start.getTime()) === s.id;
+      const idxDays = sheetPace.get(s.id);
+      // Gleichmäßig: nicht vorarbeiten, solange es nicht knapp wird. Am Abgabetag selbst (nach dem Vortag) gilt kein Soll mehr.
+      if (rules.spread && slot.start < soft && idxDays && idxDays.size > 0 && load <= SPREAD_MAX_LOAD) {
+        const share = idxDays.get(slot.day) ?? 0;
+        const ahead = (sheetPlanned.get(s.id) ?? 0) - s.minutes * share;
+        if (ahead >= (sticky ? rules.blockMinutes : 0)) continue;
+      }
+      let urgency = 0.5 + load + (sticky ? 0.15 : 0);
+      const today = info.bySubject.get(s.subjectId) ?? 0;
+      if (today >= sameCap(slot.day) && load <= 1) continue;
+      if (info.last === s.subjectId) urgency -= 0.05;
+      if (!best || urgency > best.urgency || (urgency === best.urgency && sheetDeadlines(s).hard < sheetDeadlines(best.sheet).hard)) best = { sheet: s, urgency };
     }
     return best;
   };
@@ -567,15 +645,28 @@ export function planStudy(input: PlannerInput): PlanResult {
     };
 
     // 3) Lernstoff nach Dringlichkeit, Projektarbeit (PSE) nach Wochenziel
-    const proj = projectCandidate(slot.day, info);
-    const placeProject = () => {
+    const projPick = projectCandidate(slot.day, info);
+    const sheetPick = sheetCandidate(slot, info, i);
+    // Projektarbeit oder Übungsblatt: was dringender ist
+    const proj = projPick && (!sheetPick || projPick.urgency >= sheetPick.urgency) ? projPick : null;
+    const sheet = !proj ? sheetPick : null;
+    const extra = proj ?? sheet;
+    const placeExtra = () => {
+      if (sheet) {
+        const s = sheet.sheet;
+        const rest = sheetRest.get(s.id) ?? 0;
+        const len = place({ subjectId: s.subjectId, topicId: null, kind: "sheet", sheetId: s.id, title: `${s.code}: ${s.label} bearbeiten` }, Math.min(rest, rules.blockMinutes));
+        sheetRest.set(s.id, rest - len);
+        sheetPlanned.set(s.id, (sheetPlanned.get(s.id) ?? 0) + len);
+        return;
+      }
       const p = proj!;
       const len = place({ subjectId: p.subjectId, topicId: null, kind: "project", title: p.title }, rules.blockMinutes);
       projPlanned.set(p.key, (projPlanned.get(p.key) ?? 0) + len);
     };
     const candidates = [...queues.entries()].filter(([sid, q]) => q.length > 0 && slot.end <= learnDeadline.get(sid)! && allowed(sid, slot.day));
     if (candidates.length === 0) {
-      if (proj) placeProject();
+      if (extra) placeExtra();
       else tryPractice();
       continue;
     }
@@ -601,15 +692,15 @@ export function planStudy(input: PlannerInput): PlanResult {
       return [{ sid, urgency }];
     });
     if (scored.length === 0) {
-      // Alle Fächer liegen im Soll: Lücke bleibt für Projektarbeit oder Altklausuren eines fertigen Fachs
-      if (proj) placeProject();
+      // Alle Fächer liegen im Soll: Lücke bleibt für Projektarbeit, Übungsblätter oder Altklausuren eines fertigen Fachs
+      if (extra) placeExtra();
       else tryPractice();
       continue;
     }
     scored.sort((a, b) => b.urgency - a.urgency || examBySubject.get(a.sid)!.startsAt.getTime() - examBySubject.get(b.sid)!.startsAt.getTime());
     const chosen = scored[0];
-    if (proj && proj.urgency > chosen.urgency) {
-      placeProject();
+    if (extra && extra.urgency > chosen.urgency) {
+      placeExtra();
       continue;
     }
     if (chosen.urgency < -5 && scored.every((s) => s.urgency < -5)) continue; // alle Fächer heute schon ausgereizt
@@ -657,11 +748,15 @@ export function planStudy(input: PlannerInput): PlanResult {
 
   const unplaced: PlanResult["unplaced"] = [];
   for (const q of queues.values()) for (const w of q) if (w.minutes > 10) unplaced.push({ topicId: w.topicId, subjectId: w.subjectId, title: w.title, minutes: w.minutes });
+  for (const s of sheetsIn) {
+    const rest = sheetRest.get(s.id) ?? 0;
+    if (rest > 10) unplaced.push({ topicId: null, subjectId: s.subjectId, title: `${s.code}: ${s.label}`, minutes: rest, sheetId: s.id });
+  }
 
   const reports: ExamReport[] = [...examBySubject.values()].map((e) => {
     const need = needed.get(e.subjectId) ?? 0;
     const got = planned.get(e.subjectId) ?? 0;
-    const missing = unplaced.filter((u) => u.subjectId === e.subjectId).reduce((s, u) => s + u.minutes, 0);
+    const missing = unplaced.filter((u) => u.subjectId === e.subjectId && !u.sheetId).reduce((s, u) => s + u.minutes, 0);
     let status: ExamReport["status"] = "ok";
     if (missing > 0) status = "rueckstand";
     else if (need > 0) {

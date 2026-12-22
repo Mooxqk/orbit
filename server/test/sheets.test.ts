@@ -31,7 +31,7 @@ const SCHEIN = "414912a3-1c17-80cb-b828-000ba5c07f28";
 const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
 
 function sheet(p: Partial<Sheet>): Sheet {
-  return { id: 1, subject_id: 1, number: null, title: "Blatt", due_at: null, due_all_day: 0, points: null, max_points: 20, status: "open", kind: "normal", note: null, notion_id: null, notion_url: null, notion_edited_at: null, created_at: "", updated_at: "", ...p };
+  return { id: 1, subject_id: 1, number: null, title: "Blatt", due_at: null, due_all_day: 0, points: null, max_points: 20, status: "open", kind: "normal", note: null, est_minutes: null, notion_id: null, notion_url: null, notion_edited_at: null, created_at: "", updated_at: "", ...p };
 }
 
 beforeAll(async () => {

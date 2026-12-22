@@ -2,6 +2,7 @@ import type { StudyBlock } from "../lib/types";
 import { act, post } from "../lib/api";
 import { markBlock, markBlockDone } from "../lib/blocks";
 import { useStore } from "../lib/store";
+import { Link } from "../lib/router";
 import { hm, longDate, ymd } from "../lib/format";
 import { activityForBlock, blockKind } from "./BriefingView";
 import { Empty } from "./ui";
@@ -80,6 +81,11 @@ export function BlockList({ blocks, actions = true, onDayOff }: { blocks: StudyB
                       {b.status !== "planned" ? ` · ${statusText(b)}` : ""}
                     </div>
                   </button>
+                  {b.kind === "sheet" && b.sheet_id && (
+                    <Link className="btn ghost small" to={`/blaetter?blatt=${b.sheet_id}`} aria-label={`${b.title}: Blatt öffnen`}>
+                      Blatt
+                    </Link>
+                  )}
                   {actions && b.status === "partial" && (
                     <div className="hstack" style={{ flexWrap: "nowrap", gap: 4 }}>
                       <button className="icon-btn" aria-label="Weitermachen: Timer starten" onClick={() => void startTimer({ subject_id: b.subject_id, block_id: b.id, activity: activityForBlock(b.kind) })}>

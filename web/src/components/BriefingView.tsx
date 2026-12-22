@@ -41,11 +41,11 @@ function itemsOf(events: BriefingEvent[], blocks: BriefingBlock[]): Item[] {
 }
 
 export function blockKind(kind: string) {
-  return kind === "review" ? "Wiederholung" : kind === "exam_prep" ? "Klausurvorbereitung" : kind === "project" ? "Projektarbeit" : "Lernblock";
+  return kind === "review" ? "Wiederholung" : kind === "exam_prep" ? "Klausurvorbereitung" : kind === "project" ? "Projektarbeit" : kind === "sheet" ? "Übungsblatt" : "Lernblock";
 }
 
 export function activityForBlock(kind: string) {
-  return kind === "review" ? "Wiederholung" : kind === "exam_prep" ? "Altklausur" : kind === "project" ? "Programmieren" : "Lernen";
+  return kind === "review" ? "Wiederholung" : kind === "exam_prep" ? "Altklausur" : kind === "project" ? "Programmieren" : kind === "sheet" ? "Übungsblatt" : "Lernen";
 }
 
 const STATUS_MARK: Record<string, string> = { done: "✓ ", partial: "◐ ", missed: "✗ " };

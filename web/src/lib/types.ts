@@ -146,6 +146,8 @@ export interface StudyBlock {
   end_at: string;
   status: BlockStatus;
   gcal_event_id?: string | null;
+  /** Bei Übungsblatt-Blöcken: das Blatt, an dem gearbeitet wird */
+  sheet_id?: number | null;
   /** 1 = von Hand verschoben, bleibt beim Neuplanen liegen */
   pinned?: number;
   /** Bei „teilweise“: so viele Minuten wirklich gelernt */
