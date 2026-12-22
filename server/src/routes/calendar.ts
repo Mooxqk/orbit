@@ -6,6 +6,8 @@ import { addDays, endOfDay, startOfDay } from "../lib/time.js";
 import * as google from "../services/google.js";
 import { body, netErrorText } from "../lib/http.js";
 import { feedSecret, feedUrl, newFeedSecret } from "../services/ics.js";
+import { meetupSyncEnabled, setMeetupSync, syncMeetupsToGoogle } from "../services/meetup-sync.js";
+import { meetupEvents } from "../social.js";
 import { range } from "./shared.js";
 
 export function calendarRoutes(db: Db) {
@@ -22,7 +24,14 @@ export function calendarRoutes(db: Db) {
   });
 
   // Kalender
-  api.get("/google/status", (c) => c.json({ ...google.googleStatus(db), orbitCalendarId: db.getSetting("google.orbitCalendarId", null), lastSync: db.getSetting("google.lastSync", null) }));
+  api.get("/google/status", (c) => c.json({ ...google.googleStatus(db), orbitCalendarId: db.getSetting("google.orbitCalendarId", null), lastSync: db.getSetting("google.lastSync", null), meetupSync: meetupSyncEnabled(db) }));
+  // Treffen mit Freunden auch in den eigenen Google Kalender eintragen (Standard: an, sobald Google verbunden ist)
+  api.put("/google/meetup-sync", async (c) => {
+    const { enabled } = await body(c, z.object({ enabled: z.boolean() }));
+    setMeetupSync(db, enabled);
+    const sync = google.googleStatus(db).connected ? await syncMeetupsToGoogle(db, { scanOrphans: true }) : null;
+    return c.json({ enabled, sync });
+  });
   api.get("/google/connect", (c) => {
     if (!google.googleConfigured()) return c.json({ error: "GOOGLE_CLIENT_ID und GOOGLE_CLIENT_SECRET fehlen in der .env" }, 400);
     const state = auth.randomToken(16);
@@ -42,13 +51,15 @@ export function calendarRoutes(db: Db) {
   });
   api.get("/calendar/events", async (c) => {
     const { from, to } = range(c, startOfDay(new Date()), endOfDay(addDays(new Date(), 6)));
-    if (!google.googleStatus(db).connected) return c.json({ events: [], connected: false });
+    // Zugesagte Treffen mit Freunden stehen auch ohne Google im Kalender
+    const meetups = meetupEvents(db, from, to).map((m) => ({ id: `treffen-${m.meetupId}`, calendarId: "freunde", calendarName: "Freunde", title: m.title, start: m.start, end: m.end, allDay: false, ...(m.location ? { location: m.location } : {}) }));
+    if (!google.googleStatus(db).connected) return c.json({ events: meetups, connected: false });
     try {
       const hide = db.getSetting<string[]>("calendar.hideTitles", ["Schlaf"]).map((s) => s.toLowerCase());
       const events = (await google.listEvents(db, from, to)).filter((e) => !hide.includes(e.title.toLowerCase()));
-      return c.json({ events, connected: true });
+      return c.json({ events: [...events, ...meetups].sort((a, b) => a.start.localeCompare(b.start)), connected: true });
     } catch (e) {
-      return c.json({ events: [], connected: true, error: `Google Calendar nicht erreichbar (${netErrorText(e)})` });
+      return c.json({ events: meetups, connected: true, error: `Google Calendar nicht erreichbar (${netErrorText(e)})` });
     }
   });
 
