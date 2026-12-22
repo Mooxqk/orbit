@@ -47,6 +47,7 @@ Alle sind freiwillig und stehen unter **Einstellungen › Verbindungen**:
 - **Google Kalender:** Orbit liest deine Termine und trägt die Lernblöcke in einen eigenen Kalender „Orbit Lernen“ ein.
 - **Notion:** Aufgaben, Übungsblätter mit Punkten und Schein-Ziel und Notizen.
 - **ILIAS** (über PFERD): neue Folien und Altklausuren.
+- **Campus Management des KIT** (**Einstellungen › Campus Management**): Du erzeugst im Portal einen „Internetkalender (WebCal)“ und fügst den Link ein. Orbit zeigt die Termine, meldet neue oder verschobene Prüfungstermine und schlägt vor, sie bei den Klausuren zu übernehmen. Noten und Module kommen aus dem Notenspiegel, den du einfügst; Orbit zeigt vorher eine Vorschau. Orbit fragt nie nach deinem KIT-Passwort. Alles Weitere in [docs/CAS.md](docs/CAS.md).
 
 **Einstellungen › Einrichtung** zeigt, was schon läuft und was noch fehlt.
 

@@ -363,6 +363,15 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (meetup_id, account)
   );
   `,
+  // 17: Campus Management (KIT): welche Kennung (M-/T-…) zu welchem Modul gehört, damit ein erneuter Import nichts doppelt anlegt
+  `
+  CREATE TABLE IF NOT EXISTS cas_links (
+    code TEXT PRIMARY KEY,
+    module_id INTEGER NOT NULL REFERENCES modules(id) ON DELETE CASCADE,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS cas_links_module ON cas_links(module_id);
+  `,
 ];
 
 export class Db {

@@ -3,7 +3,7 @@ import type { ModuleStatus, StudiesSummary, StudyModule } from "../lib/types";
 import { act, del, post, put } from "../lib/api";
 import { useApi } from "../lib/useApi";
 import { useStore } from "../lib/store";
-import { useLocation } from "../lib/router";
+import { Link, useLocation } from "../lib/router";
 import { themed } from "../lib/palette";
 import { Empty, ErrorBox, Field, PageHead, Seg, Sheet, Spinner, Toggle } from "../components/ui";
 import { IconChevron, IconPlus } from "../components/Icons";
@@ -47,6 +47,9 @@ export function Studies() {
   return (
     <>
       <PageHead title="Noten und ECTS">
+        <Link to="/mehr/campus" className="btn ghost small">
+          Aus dem Campus
+        </Link>
         <button className="btn ghost small" onClick={() => setEdit("new")}>
           <IconPlus /> Modul
         </button>

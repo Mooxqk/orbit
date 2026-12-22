@@ -20,6 +20,7 @@ import { buildWeekReview, reviewPushText } from "./review.js";
 import { makeBackup } from "./backup.js";
 import { aiEnabled } from "./ai.js";
 import { annyConfigured, autoBookNow, dueRunTime } from "./bib-run.js";
+import { casJob } from "./cas.js";
 import { writeAiStory } from "./ai-briefing.js";
 import { bookingReminderText, checkinsDue, getLibraryPrefs, getScriptStatus, scriptView, seatDays } from "./library.js";
 
@@ -425,6 +426,8 @@ export function startJobs(db: Db) {
     new Cron("*/15 * * * *", opts, () => safe("ILIAS", () => config.iliasDir && scanIlias(db))),
     new Cron("*/10 * * * *", opts, () => safe("Notion", () => notionConfigured() && syncNotion(db))),
     new Cron("7,22,37,52 6-21 * * *", opts, () => safe("Kalender-Abgleich", () => calendarWatch(db))),
+    // Campus-Kalender des KIT (nur wenn verbunden): dreimal täglich, tagsüber
+    new Cron("23 8,13,18 * * *", opts, () => safe("Campus-Kalender", () => casJob(db))),
   ];
   // Beim Start einmal Daten holen
   void safe("Start-Mensa", () => refreshMensa(db));

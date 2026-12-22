@@ -5,6 +5,7 @@ import { getSubject } from "../services/subjects.js";
 import { body, HttpError } from "../lib/http.js";
 import * as grades from "../services/grades.js";
 import { id } from "./shared.js";
+import { casRoutes } from "./cas.js";
 
 export function studiesRoutes(db: Db) {
   const api = new Hono();
@@ -52,6 +53,9 @@ export function studiesRoutes(db: Db) {
     db.setSetting("studies.targetEcts", b.targetEcts);
     return c.json(grades.studiesSummary(db));
   });
+
+  // Campus Management des KIT (Kalender-Link, Prüfungstermine, Notenspiegel einfügen)
+  api.route("/", casRoutes(db));
 
   return api;
 }

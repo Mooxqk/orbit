@@ -69,7 +69,7 @@ Vorbild: Super Productivity (freie Software) hat eine Plugin-Schnittstelle, eine
 | **Buchungsskript sichtbar machen:** „zuletzt gelaufen 20:01“, „Sitzung läuft in 5 Tagen ab“ und eine Mitteilung vorher. **Umgesetzt (17.12.2026):** steht auf der Bib-Seite, auch für das Buchen in Orbit selbst. | Vertrauen in die Automatik | S |
 | **KVV-Abfahrten** für „wann musst du los“. Es gibt nur inoffizielle Schnittstellen, die sich ohne Ankündigung ändern können, und einen offiziellen Zugang über eine Nutzungsvereinbarung mit dem KVV. | Genauere Abfahrtszeit | M |
 | **Seatfinder-Belegung** der KIT-Bibliothek anzeigen. Es gibt keine dokumentierte Schnittstelle. Erst bei der Bibliothek anfragen (infodesk@bibliothek.kit.edu), nicht einfach abgreifen. | Weiß, wo gerade Platz ist | M |
-| **Stundenplan aus dem Campus Management:** Ob das KIT einen iCal-Export anbietet, habe ich nicht gefunden. Vorher im Portal nachsehen. | Vorlesungen automatisch | unklar |
+| **Stundenplan aus dem Campus Management:** Das Portal hat einen „Internetkalender (WebCal)“. **Umgesetzt (22.12.2026):** Orbit liest den Link, zeigt Termine und meldet neue oder verschobene Prüfungstermine, dazu Noten aus dem eingefügten Notenspiegel. Einzelheiten und was unbestätigt ist: [docs/CAS.md](CAS.md). Vorlesungen als belegte Zeit im Lernplan fehlen noch. | Vorlesungen automatisch | S bis M |
 
 ### 6. Freunde
 

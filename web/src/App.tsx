@@ -28,6 +28,7 @@ const PlannerRulesPage = lazy(() => import("./pages/settings/PlannerRules").then
 const MensaSettings = lazy(() => import("./pages/settings/MensaSettings").then((m) => ({ default: m.MensaSettings })));
 const Shortcuts = lazy(() => import("./pages/settings/Shortcuts").then((m) => ({ default: m.Shortcuts })));
 const Ilias = lazy(() => import("./pages/settings/Ilias").then((m) => ({ default: m.Ilias })));
+const Cas = lazy(() => import("./pages/settings/Cas").then((m) => ({ default: m.Cas })));
 const Briefings = lazy(() => import("./pages/settings/Briefings").then((m) => ({ default: m.Briefings })));
 const Everyday = lazy(() => import("./pages/Everyday").then((m) => ({ default: m.Everyday })));
 const Library = lazy(() => import("./pages/Library").then((m) => ({ default: m.Library })));
@@ -72,6 +73,7 @@ const routes: [RegExp, (m: RegExpMatchArray) => ReactNode][] = [
   [/^\/mehr\/mensa$/, () => <MensaSettings />],
   [/^\/mehr\/kurzbefehle$/, () => <Shortcuts />],
   [/^\/mehr\/ilias$/, () => <Ilias />],
+  [/^\/mehr\/campus$/, () => <Cas />],
   [/^\/mehr\/briefings$/, () => <Briefings />],
   [/^\/mehr\/briefings\/(\d+)$/, (m) => <BriefingPage key={m[1]} id={Number(m[1])} />],
   [/^\/briefing$/, () => <BriefingPage />],
