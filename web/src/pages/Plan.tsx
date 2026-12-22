@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ExamReport, PlanDiff, PlanResult, StudyBlock } from "../lib/types";
-import { act, api, errorText, post, toast } from "../lib/api";
+import { act, api, post, toast, toastError } from "../lib/api";
+import { BusyButton } from "../components/Busy";
 import { useApi } from "../lib/useApi";
 import { useStore } from "../lib/store";
 import { Link, navigate, useLocation } from "../lib/router";
@@ -37,7 +38,7 @@ export function Plan({ embedded = false }: { embedded?: boolean }) {
     try {
       setPreview(await api<PlanResult>("/plan/preview"));
     } catch (e) {
-      toast(errorText(e));
+      toastError(e);
     } finally {
       setBusy(null);
     }
@@ -101,9 +102,11 @@ export function Plan({ embedded = false }: { embedded?: boolean }) {
             <button className="btn small" onClick={() => setNewBlock(true)}>
               <IconPlus /> Lernblock
             </button>
-            <button
+            <BusyButton
               className="btn ghost small"
               disabled={busy !== null}
+              busy={busy === "sync"}
+              op="POST /plan/sync"
               onClick={async () => {
                 setBusy("sync");
                 const r = await act(() => post<{ ok: boolean; error?: string; created: number }>("/plan/sync"));
@@ -112,7 +115,7 @@ export function Plan({ embedded = false }: { embedded?: boolean }) {
               }}
             >
               <IconRefresh /> Kalender abgleichen
-            </button>
+            </BusyButton>
             {embedded && (
               <Link to="/mehr/lernregeln" className="icon-btn" aria-label="Lernregeln">
                 <IconSliders />
@@ -141,17 +144,17 @@ export function Plan({ embedded = false }: { embedded?: boolean }) {
             <div className="hstack mt">
               {preview ? (
                 <>
-                  <button className="btn primary" disabled={busy !== null} onClick={() => void apply()}>
-                    {busy === "apply" ? "Plane…" : "Übernehmen"}
-                  </button>
+                  <BusyButton className="btn primary" disabled={busy !== null} busy={busy === "apply"} busyText="Plane …" onClick={() => void apply()}>
+                    Übernehmen
+                  </BusyButton>
                   <button className="btn ghost" disabled={busy !== null} onClick={() => setPreview(null)}>
                     Verwerfen
                   </button>
                 </>
               ) : (
-                <button className="btn primary" disabled={busy !== null} onClick={() => void runPreview()}>
-                  {busy === "preview" ? "Rechne…" : status?.lastApplied ? "Neu planen" : "Plan berechnen"}
-                </button>
+                <BusyButton className="btn primary" disabled={busy !== null} busy={busy === "preview"} busyText="Rechne …" onClick={() => void runPreview()}>
+                  {status?.lastApplied ? "Neu planen" : "Plan berechnen"}
+                </BusyButton>
               )}
             </div>
             <div className="tiny muted mt">Erledigte, laufende und von dir verschobene Blöcke bleiben. Nur zukünftige, noch offene Blöcke werden neu verteilt und im Kalender „Orbit Lernen“ aktualisiert.</div>

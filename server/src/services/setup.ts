@@ -9,6 +9,7 @@ import { refreshMensa } from "./mensa.js";
 import { refreshWeather } from "./weather.js";
 import { botInfo } from "./notion.js";
 import { templateFor } from "./templates.js";
+import { pferdStatus } from "./pferd-status.js";
 
 export type CheckStatus = "ok" | "todo" | "warn" | "optional";
 
@@ -259,18 +260,22 @@ export async function setupStatus(db: Db, opts: { probe?: boolean; now?: Date } 
 
   const iliasOk = config.iliasDir && fs.existsSync(config.iliasDir);
   const iliasFiles = db.get<{ c: number }>("SELECT COUNT(*) AS c FROM ilias_files")?.c ?? 0;
+  // Läuft PFERD, aber ILIAS lehnt die Anmeldung ab o. Ä., soll das hier auffallen (Netzstörungen nicht)
+  const pferdProblem = pferdStatus().problem;
+  const pferdBroken = pferdProblem && !["netz", "stumm", "ohne-config"].includes(pferdProblem.code) ? pferdProblem : null;
   add({
     id: "ilias",
     group: "optional",
     title: "ILIAS mit PFERD",
-    status: iliasFiles > 0 ? "ok" : "optional",
-    detail:
-      iliasFiles > 0
+    status: pferdBroken ? "todo" : iliasFiles > 0 ? "ok" : "optional",
+    detail: pferdBroken
+      ? `${pferdBroken.title}. ${pferdBroken.hint}`
+      : iliasFiles > 0
         ? `${iliasFiles} Dateien bekannt.`
         : iliasOk
           ? "Der ILIAS-Ordner ist leer. PFERD ist noch nicht eingerichtet oder hat noch nicht synchronisiert."
           : "Nicht eingerichtet. Mit PFERD siehst du neue Folien im Briefing.",
-    to: iliasFiles > 0 ? "/mehr/ilias" : undefined,
+    to: iliasFiles > 0 || pferdBroken ? "/mehr/ilias" : undefined,
     doc: "Schritt 8: ILIAS mit PFERD",
   });
 

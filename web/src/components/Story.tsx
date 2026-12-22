@@ -5,10 +5,10 @@ import type { Briefing, BriefingRecap, ExamProgress, WakeTip, WeekPreview } from
 import { Link } from "../lib/router";
 import { dur, hm, parseYmd, plural, shortDate, ymd } from "../lib/format";
 import { themed } from "../lib/palette";
-import { canSpeak, speak, stopSpeaking } from "../lib/speak";
+import { canSpeak, loadVoices, pauseSpeaking, resumeSpeaking, speak, stopSpeaking } from "../lib/speak";
 import { useApi } from "../lib/useApi";
 import { AutoBookAsk, SeatRow, type SeatDay } from "../pages/Library";
-import { IconAlarm, IconChevron, IconFlame, IconSeat, IconSparkle, IconSpeaker, IconStop, IconTarget } from "./Icons";
+import { IconAlarm, IconChevron, IconFlame, IconPlay, IconSeat, IconSparkle, IconSpeaker, IconStop, IconTarget } from "./Icons";
 
 /** Der Text des Briefings; ältere Briefings ohne Text zeigen die Zusammenfassung. */
 export function storyOf(b: Briefing): string[] {
@@ -37,30 +37,59 @@ export function StoryParagraphs({ sentences, className = "story" }: { sentences:
 }
 
 export function speakTextOf(b: Briefing): string {
-  return [`${b.greeting}.`, ...storyOf(b)].join(" ");
+  // Zeilenumbrüche: Absätze bekommen beim Vorlesen eine längere Pause
+  return [`${b.greeting}.`, ...storyOf(b)].join("\n");
 }
 
-/** Vorlesen per Knopf; stoppt beim Verlassen der Seite. */
+/** Vorlesen per Knopf (mit Pause); stoppt beim Verlassen der Seite. */
 export function SpeakButton({ text, label = "Vorlesen" }: { text: string; label?: string }) {
-  const [on, setOn] = useState(false);
-  useEffect(() => () => stopSpeaking(), []);
+  const [state, setState] = useState<"idle" | "speaking" | "paused">("idle");
+  useEffect(() => {
+    // Stimmen schon laden, damit der Fingertipp sofort spricht (iOS erlaubt Sprechen nur direkt nach einem Tipp)
+    void loadVoices();
+    return () => stopSpeaking();
+  }, []);
   if (!canSpeak()) return null;
   return (
-    <button
-      className="btn small"
-      aria-pressed={on}
-      onClick={() => {
-        if (on) {
-          stopSpeaking();
-          setOn(false);
-        } else {
-          setOn(true);
-          speak(text, () => setOn(false));
-        }
-      }}
-    >
-      {on ? <IconStop /> : <IconSpeaker />} {on ? "Stopp" : label}
-    </button>
+    <>
+      <button
+        className="btn small"
+        aria-pressed={state !== "idle"}
+        onClick={() => {
+          if (state !== "idle") {
+            stopSpeaking();
+            setState("idle");
+          } else {
+            setState("speaking");
+            speak(text, () => setState("idle"));
+          }
+        }}
+      >
+        {state !== "idle" ? <IconStop /> : <IconSpeaker />} {state !== "idle" ? "Stopp" : label}
+      </button>
+      {state !== "idle" && (
+        <button
+          className="btn small"
+          onClick={() => {
+            if (state === "paused") {
+              resumeSpeaking();
+              setState("speaking");
+            } else {
+              pauseSpeaking();
+              setState("paused");
+            }
+          }}
+        >
+          {state === "paused" ? (
+            <>
+              <IconPlay /> Weiter
+            </>
+          ) : (
+            "Pause"
+          )}
+        </button>
+      )}
+    </>
   );
 }
 

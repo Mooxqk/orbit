@@ -3,6 +3,7 @@ import path from "node:path";
 import type { Db } from "../db.js";
 import { config } from "../config.js";
 import { listSubjects } from "./subjects.js";
+import { classifyIliasFile, type IliasKind } from "./ilias-kind.js";
 
 export interface IliasFile {
   id: number;
@@ -15,6 +16,22 @@ export interface IliasFile {
   read_at: string | null;
   subject_id: number | null;
   notion_url?: string | null;
+  /** Folien, Übungsblatt, Klausur … (aus Datei- und Ordnername) */
+  kind: IliasKind | null;
+  /** pending: aus dieser Datei soll ein Orbit-Blatt entstehen; done: ist angelegt oder bewusst übersprungen */
+  auto_sheet?: "pending" | "done" | null;
+}
+
+/** Neue oder geänderte Datei seit dem letzten Scan */
+export interface FreshFile {
+  id: number;
+  rel_path: string;
+  name: string;
+  course: string;
+  subject_id: number | null;
+  kind: IliasKind;
+  /** schon bekannt, aber neu geladen (z. B. neue Folienversion) */
+  changed: boolean;
 }
 
 const IGNORE = /^(\.|~\$|Thumbs\.db$|desktop\.ini$)|\.(part|tmp|crdownload)$/i;
@@ -52,47 +69,82 @@ export function matchSubject(db: Db, course: string): number | null {
   return null;
 }
 
+/**
+ * Kommen bei einem Scan mehr Dateien auf einmal dazu, ist das ein Neuabgleich (PFERD lädt zum ersten Mal in Häppchen,
+ * eine Sicherung wurde eingespielt, ein ganzer Kurs ist neu). Dann gibt es keine Mitteilung und keine Blätter aus den Dateien.
+ */
+export const BULK_FILES = 40;
+
+/** Kurs- und Abschnittsordner, die zu keinem Fach passen (für den Hinweis „Suchmuster beim Fach ergänzen“) */
+export function unmatchedCourses(db: Db): { course: string; files: number }[] {
+  return db.all<{ course: string; files: number }>("SELECT course, COUNT(*) AS files FROM ilias_files WHERE subject_id IS NULL AND kind IS NOT 'link' GROUP BY course ORDER BY files DESC LIMIT 20");
+}
+
 /** Durchsucht den PFERD-Ordner nach neuen Dateien. Beim allerersten Lauf gilt alles als gelesen. */
-export function scanIlias(db: Db, dir = config.iliasDir, now = new Date()): { scanned: number; added: number; error?: string } {
-  if (!dir) return { scanned: 0, added: 0, error: "ORBIT_ILIAS_DIR ist nicht gesetzt" };
-  if (!fs.existsSync(dir)) return { scanned: 0, added: 0, error: `Ordner ${dir} nicht gefunden` };
+export function scanIlias(db: Db, dir = config.iliasDir, now = new Date()): { scanned: number; added: number; error?: string; fresh: FreshFile[] } {
+  if (!dir) return { scanned: 0, added: 0, error: "ORBIT_ILIAS_DIR ist nicht gesetzt", fresh: [] };
+  if (!fs.existsSync(dir)) return { scanned: 0, added: 0, error: `Ordner ${dir} nicht gefunden`, fresh: [] };
   const files = walk(dir);
   const first = (db.get<{ c: number }>("SELECT COUNT(*) AS c FROM ilias_files")?.c ?? 0) === 0;
-  let added = 0;
+  const fresh: FreshFile[] = [];
+  const subjectCache = new Map<string, number | null>();
+  const subjectOf = (course: string) => {
+    if (!subjectCache.has(course)) subjectCache.set(course, matchSubject(db, course));
+    return subjectCache.get(course)!;
+  };
   db.tx(() => {
     for (const f of files) {
-      const exists = db.get<{ id: number; size: number }>("SELECT id, size FROM ilias_files WHERE rel_path = ?", f.rel);
+      const exists = db.get<{ id: number; size: number; mtime: string; kind: string | null; subject_id: number | null; course: string }>("SELECT id, size, mtime, kind, subject_id, course FROM ilias_files WHERE rel_path = ?", f.rel);
       const course = f.rel.includes("/") ? f.rel.split("/")[0] : "(ohne Kurs)";
+      const kind = classifyIliasFile(f.rel);
+      const mtime = f.mtime.toISOString();
       if (exists) {
-        if (exists.size !== f.size) {
-          // geänderte Datei (z. B. neue Folienversion) wieder als neu markieren
-          db.run("UPDATE ilias_files SET size = ?, mtime = ?, first_seen = ?, read_at = NULL WHERE id = ?", f.size, f.mtime.toISOString(), now.toISOString(), exists.id);
-          added++;
+        if (exists.size !== f.size || exists.mtime !== mtime) {
+          // geänderte Datei (z. B. neue Folienversion) wieder als neu markieren; Text und Art neu bestimmen
+          db.run("UPDATE ilias_files SET size = ?, mtime = ?, first_seen = ?, read_at = NULL, kind = ? WHERE id = ?", f.size, mtime, now.toISOString(), kind, exists.id);
+          db.run("DELETE FROM ilias_text WHERE file_id = ?", exists.id);
+          fresh.push({ id: exists.id, rel_path: f.rel, name: path.basename(f.rel), course, subject_id: exists.subject_id, kind, changed: true });
+        } else if (exists.kind !== kind) {
+          db.run("UPDATE ilias_files SET kind = ? WHERE id = ?", kind, exists.id);
         }
         continue;
       }
-      db.run(
-        "INSERT INTO ilias_files(rel_path, course, name, size, mtime, first_seen, read_at, subject_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
-        f.rel,
-        course,
-        path.basename(f.rel),
-        f.size,
-        f.mtime.toISOString(),
-        now.toISOString(),
-        first ? now.toISOString() : null,
-        matchSubject(db, course),
+      const subjectId = subjectOf(course);
+      const id = Number(
+        db.run(
+          "INSERT INTO ilias_files(rel_path, course, name, size, mtime, first_seen, read_at, subject_id, kind, auto_sheet) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          f.rel,
+          course,
+          path.basename(f.rel),
+          f.size,
+          mtime,
+          now.toISOString(),
+          first ? now.toISOString() : null,
+          subjectId,
+          kind,
+          // Blätter, die schon beim ersten Scan da waren (alte Semester), werden nicht nachträglich angelegt
+          !first && kind === "sheet" && subjectId ? "pending" : null,
+        ).lastInsertRowid,
       );
-      if (!first) added++;
+      if (!first) fresh.push({ id, rel_path: f.rel, name: path.basename(f.rel), course, subject_id: subjectId, kind, changed: false });
     }
   });
+  if (fresh.length > BULK_FILES) {
+    for (const f of fresh) db.run("UPDATE ilias_files SET auto_sheet = NULL WHERE id = ? AND auto_sheet = 'pending'", f.id);
+  }
+  const added = fresh.length;
   db.setSetting("ilias.lastScan", { at: now.toISOString(), scanned: files.length, added });
-  return { scanned: files.length, added };
+  return { scanned: files.length, added, fresh };
 }
 
-export function listIliasFiles(db: Db, opts: { unreadOnly?: boolean; since?: Date; limit?: number } = {}): IliasFile[] {
+export function listIliasFiles(db: Db, opts: { unreadOnly?: boolean; since?: Date; limit?: number; kind?: IliasKind } = {}): IliasFile[] {
   const where: string[] = [];
   const params: string[] = [];
   if (opts.unreadOnly) where.push("read_at IS NULL");
+  if (opts.kind) {
+    where.push("kind = ?");
+    params.push(opts.kind);
+  }
   if (opts.since) {
     where.push("first_seen >= ?");
     params.push(opts.since.toISOString());

@@ -13,6 +13,7 @@ interface GStatus {
   redirectUri: string;
   orbitCalendarId: string | null;
   lastSync: { at: string; created: number } | null;
+  meetupSync?: boolean;
 }
 interface Cal {
   id: string;
@@ -59,6 +60,13 @@ export function Connections() {
                   Verbunden{st.email ? ` als ${st.email}` : ""}. Lernblöcke landen im eigenen Kalender „Orbit Lernen“.
                 </div>
                 {st.lastSync && <div className="small muted">Zuletzt abgeglichen: {new Date(st.lastSync.at).toLocaleString("de-DE")}</div>}
+                <div className="hstack between">
+                  <div>
+                    <div>Treffen in Google Kalender eintragen</div>
+                    <div className="small muted">Zugesagte Treffen mit Freunden stehen mit Ort und Namen in „Orbit Lernen“. Sie folgen, wenn ein Treffen verschoben oder abgesagt wird.</div>
+                  </div>
+                  <Toggle checked={st.meetupSync !== false} onChange={(v) => void act(() => put("/google/meetup-sync", { enabled: v }), v ? "Treffen werden eingetragen" : "Treffen werden aus Google entfernt")} label="Treffen in Google Kalender eintragen" />
+                </div>
                 <button
                   className="btn danger"
                   onClick={() => {

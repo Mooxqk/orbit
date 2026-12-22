@@ -11,6 +11,7 @@ import { AccountContext, AccountInfo, AccountsApi, accountDbPath, createAccount,
 import { setSocialHub, SocialHub } from "./social.js";
 import { sendPush } from "./services/push.js";
 import { replanIfCalendarChanged } from "./services/study.js";
+import { syncMeetupsToGoogle } from "./services/meetup-sync.js";
 
 type Fetcher = { fetch: (req: Request) => Response | Promise<Response> };
 type Job = { stop: () => void };
@@ -57,7 +58,10 @@ export class MultiOrbit {
       },
       changed: (id) => {
         const t = this.tenants.get(id);
-        if (t) void runAs(t.ctx, () => replanIfCalendarChanged(t.db)).catch((e) => console.warn("[freunde] Lernplan:", (e as Error).message));
+        if (!t) return;
+        void runAs(t.ctx, () => replanIfCalendarChanged(t.db)).catch((e) => console.warn("[freunde] Lernplan:", (e as Error).message));
+        // Ins Google des Kontos selbst, nie in das eines anderen (Zugangsdaten liegen in der Datenbank des Kontos)
+        void runAs(t.ctx, () => syncMeetupsToGoogle(t.db)).then((r) => r.ok || /nicht verbunden/.test(r.error ?? "") || console.warn("[freunde] Google:", r.error));
       },
     });
     setSocialHub(this.social);

@@ -313,6 +313,40 @@ export function checkinsDue(db: Db, now: Date, events: { title: string; start: s
   return starts.filter((b) => new Date(b.start).getTime() > now.getTime() && new Date(b.start).getTime() <= soon);
 }
 
+/** Bis so viele Minuten nach Beginn muss man am Terminal einchecken, sonst verfällt der Platz (Regel der KIT-Bibliothek, anny liefert den Zeitraum nicht). */
+export const CHECKIN_GRACE_MIN = 15;
+
+/** Spätester Zeitpunkt für den Check-in (ISO) */
+export function checkinUntil(start: string): string {
+  return new Date(Date.parse(start) + CHECKIN_GRACE_MIN * 60_000).toISOString();
+}
+
+/** Eine Buchung, die Orbit selbst bei anny gemacht hat (nicht das Skript, nicht von Hand): damit lässt sich „von Orbit gebucht“ anzeigen. */
+export interface OrbitBooking {
+  id: number | string | null;
+  number: string | null;
+  start: string;
+  end: string;
+  seat: string;
+  /** Zeitpunkt der Buchung (ISO) */
+  at: string;
+}
+
+export function orbitBookings(db: Db, now = new Date()): OrbitBooking[] {
+  const keep = startOfDay(addDays(now, -60)).toISOString();
+  return db.getSetting<OrbitBooking[]>("library.orbitBooked", []).filter((b) => b.end > keep);
+}
+
+export function recordOrbitBooking(db: Db, b: Omit<OrbitBooking, "at">, now = new Date()): void {
+  const rest = orbitBookings(db, now).filter((x) => !(x.number && x.number === b.number) && !(x.id != null && x.id === b.id));
+  db.setSetting("library.orbitBooked", [...rest, { ...b, at: now.toISOString() }].slice(-100));
+}
+
+/** Hat Orbit diese Buchung gemacht? Vergleicht Buchungsnummer oder Kennung, sonst Platz und Zeit. */
+export function isOrbitBooking(list: OrbitBooking[], b: { id: number | string; number: string | null; start: string; end: string; seat: string }): boolean {
+  return list.some((o) => (o.number && b.number ? o.number === b.number : o.id != null && String(o.id) === String(b.id)) || (o.seat === b.seat && Date.parse(o.start) === Date.parse(b.start) && Date.parse(o.end) === Date.parse(b.end)));
+}
+
 /** Was das Buchungsskript nach einem Lauf meldet (scripts/bib-buchen). */
 export interface ScriptStatus {
   /** Zeitpunkt der Meldung (ISO) */

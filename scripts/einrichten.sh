@@ -131,8 +131,8 @@ if [ "$NUR_ENV" = 0 ]; then
   fi
 fi
 
-mkdir -p data ilias
-ok "Ordner data und ilias sind da"
+mkdir -p data ilias pferd-status
+ok "Ordner data, ilias und pferd-status sind da"
 
 # ---------- .env ----------
 titel "2. Grundeinstellungen"

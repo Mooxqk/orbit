@@ -1,7 +1,7 @@
 # Orbit auf dem Raspberry Pi oder einem Server im Internet
 #   Am einfachsten: ./scripts/einrichten.sh (fragt alles ab und startet), auf einem Server: --server
 #   Von Hand: cp .env.example .env, ausfüllen, docker compose up -d --build
-# Daten liegen in ./data (SQLite), ILIAS-Dateien von PFERD in ./ilias.
+# Daten liegen in ./data (SQLite), ILIAS-Dateien von PFERD in ./ilias, der PFERD-Status in ./pferd-status.
 
 services:
   orbit:
@@ -13,9 +13,12 @@ services:
     environment:
       ORBIT_DATA_DIR: /data
       ORBIT_ILIAS_DIR: /ilias
+      ORBIT_PFERD_DIR: /pferd-status
     volumes:
       - ./data:/data
       - ./ilias:/ilias:ro
+      # Status von PFERD lesen und „Jetzt prüfen“ auslösen (ohne Zugangsdaten, die liegen nur in ./pferd)
+      - ./pferd-status:/pferd-status
     ports:
       # Pi: im Heimnetz erreichbar, von außen über den Cloudflare Tunnel.
       # Server im Internet: ORBIT_BIND=127.0.0.1, von außen nur über Caddy (https).
@@ -62,8 +65,12 @@ services:
     environment:
       TZ: Europe/Berlin
       PFERD_INTERVAL_MINUTES: ${PFERD_INTERVAL_MINUTES:-180}
+      PFERD_JITTER_MINUTES: ${PFERD_JITTER_MINUTES:-10}
+      PFERD_QUIET_FROM: ${PFERD_QUIET_FROM:-1}
+      PFERD_QUIET_TO: ${PFERD_QUIET_TO:-6}
     volumes:
       - ./ilias:/ilias
       - ./pferd:/config
+      - ./pferd-status:/pferd-status
     profiles:
       - pferd

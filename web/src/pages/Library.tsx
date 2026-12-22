@@ -3,9 +3,11 @@ import { useState } from "react";
 import { useApi } from "../lib/useApi";
 import { act, del, post, put } from "../lib/api";
 import { addDays, hm, parseYmd, shortDate, weekdayShort } from "../lib/format";
-import { Empty, ErrorBox, Field, PageHead, Spinner, Toggle } from "../components/ui";
+import { Empty, ErrorBox, Field, PageHead, Toggle } from "../components/ui";
+import { PageSkeleton } from "../components/Skeleton";
+import { BusyButton } from "../components/Busy";
 import { IconCheck, IconExternal } from "../components/Icons";
-import { AnnyBookings } from "../components/AnnyBookings";
+import { AnnyOverview } from "../components/AnnyOverview";
 
 export interface LibraryPrefs {
   enabled: boolean;
@@ -132,32 +134,11 @@ export function SeatRow({ r, bookable, url, onChange, from, auto }: { r: SeatRan
   );
 }
 
+/** Was das automatische Buchen zuletzt getan hat, und Warnungen (Lauf stumm, Anmeldung läuft ab): steht in der Übersicht oben. */
 export interface ScriptView {
   lastRun: string;
   session: string | null;
   warnings: string[];
-}
-
-/** Was das Buchungsskript zuletzt getan hat, und Warnungen (Skript stumm, Anmeldung läuft ab). */
-function ScriptCard({ script }: { script: ScriptView | null }) {
-  if (!script) {
-    return (
-      <div className="card flat">
-        <div className="small muted" style={{ padding: "12px 16px" }}>Automatisches Buchen: Noch nichts gelaufen. Nach dem nächsten Lauf steht hier, was passiert ist.</div>
-      </div>
-    );
-  }
-  return (
-    <div className="card flat">
-      <div className="small" style={{ padding: "12px 16px" }}>
-        <div>{script.lastRun}</div>
-        {script.session && <div className="muted">{script.session}</div>}
-        {script.warnings.map((w) => (
-          <div key={w} style={{ marginTop: 6, color: "var(--bad)" }}>{w}</div>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 export interface AnnyStatus {
@@ -187,9 +168,9 @@ function AnnyLogin({ room, busy, token, setToken, send, upload }: { room: string
         </ol>
       </div>
       <input className="input" value={token} placeholder="Wert von anny_shop_refresh_token" autoComplete="off" spellCheck={false} onChange={(e) => setToken(e.target.value)} />
-      <button className="btn primary block" disabled={busy || !token.trim()} onClick={() => void send(token)}>
-        {busy ? "Prüfe bei anny …" : "Anmeldung speichern"}
-      </button>
+      <BusyButton className="btn primary block" busy={busy} busyText="Prüfe bei anny …" disabled={!token.trim()} onClick={() => void send(token)}>
+        Anmeldung speichern
+      </BusyButton>
       <div className="muted">Am Handy geht das nicht, dort fehlen die Entwicklerwerkzeuge. Nimm dafür einmal einen Computer.</div>
       <details>
         <summary>Alternative für Entwickler: Skript und Datei sitzung.json</summary>
@@ -252,9 +233,11 @@ function AnnyCard({ anny, onChange }: { anny: AnnyStatus; onChange: () => void }
               Angemeldet. {anny.until ? `Die Anmeldung wird bei jedem Lauf verlängert und gilt zurzeit bis ${shortDate(anny.until)}.` : ""} Orbit sieht morgens um 6:02 und abends ab 20:01 nach offenen Zeiten.
             </div>
             <div className="hstack" style={{ flexWrap: "wrap" }}>
-              <button
+              <BusyButton
                 className="btn primary"
-                disabled={busy}
+                busy={busy}
+                op="POST /library/anny/run"
+                busyText="Einen Moment …"
                 onClick={async () => {
                   setBusy(true);
                   try {
@@ -268,8 +251,8 @@ function AnnyCard({ anny, onChange }: { anny: AnnyStatus; onChange: () => void }
                   }
                 }}
               >
-                {busy ? "Einen Moment …" : "Jetzt nachsehen und buchen"}
-              </button>
+                Jetzt nachsehen und buchen
+              </BusyButton>
               <button className="btn" aria-expanded={renew} onClick={() => setRenew(!renew)}>
                 Neu anmelden
               </button>
@@ -290,14 +273,13 @@ function AnnyCard({ anny, onChange }: { anny: AnnyStatus; onChange: () => void }
 
 export function Library() {
   const { data, error, reload } = useApi<{ prefs: LibraryPrefs; days: SeatDay[]; script?: ScriptView | null; anny?: AnnyStatus }>("/library");
-  if (!data) return error ? <ErrorBox error={error} onRetry={() => void reload()} /> : <Spinner />;
+  if (!data) return error ? <ErrorBox error={error} onRetry={() => void reload()} /> : <><PageHead title="Bib-Platz" sub="Lernplätze in der KIT-Bibliothek über anny" /><PageSkeleton /></>;
   return (
     <>
       <PageHead title="Bib-Platz" sub="Lernplätze in der KIT-Bibliothek über anny" />
       <div className="grid grid-2" style={{ alignItems: "start" }}>
         <div className="grid">
-          {data.prefs.enabled && data.prefs.autoBook && <ScriptCard script={data.script ?? null} />}
-          {data.anny?.configured && <AnnyBookings reloadKey={String(data.anny.until)} />}
+          {data.prefs.enabled && <AnnyOverview prefs={data.prefs} days={data.days} script={data.script ?? null} anny={data.anny} onChange={() => void reload()} />}
           {data.prefs.enabled ? (
             data.days.length === 0 ? (
               <div className="card">

@@ -17,6 +17,7 @@ Du sagst Orbit einmal, welche Fächer und Klausuren du hast. Orbit verteilt dann
 ## Jeden Tag
 
 - **Morgens** kommt das Briefing als Mitteilung: Termine, Lernblöcke, Wetter, Mensa-Tipp und wann du losmusst. Ein Tipp darauf öffnet es ganz.
+- **Vorlesen:** Beim Briefing liest dich Orbit durch den Tag und sagt Uhrzeiten und Daten in Worten („vierzehn Uhr fünfzehn“). Unter **Einstellungen → Vorlesestimme** wählst du die Stimme (automatisch die beste deutsche des Geräts), Tempo, Tonhöhe und Lautstärke und hörst eine Probe. Orbit nutzt nur Stimmen deines Geräts. Auf dem iPhone klingen „Premium“- und „Erweitert“-Stimmen viel besser: Einstellungen → Bedienungshilfen → Gesprochene Inhalte → Stimmen → Deutsch.
 - **Tagsüber** startest du auf Heute bei „Als Nächstes“ den Timer, danach tippst du auf Erledigt. Aufgaben tippst du einfach ein, zum Beispiel „TGI Blatt 8 Fr 12 Uhr“.
 - **Ab 20 Uhr** hakst du im Abendcheck ab, was von heute noch offen ist. Was liegen bleibt, plant Orbit in der Nacht neu ein.
 
@@ -32,7 +33,7 @@ Du sagst Orbit einmal, welche Fächer und Klausuren du hast. Orbit verteilt dann
 | Bereich | Wofür |
 |---|---|
 | Heute | Briefing, Tagesablauf, nächster Block, Abendcheck |
-| Lernen | Fächer mit Fortschritt, Lernplan (Blöcke ziehen zum Verschieben), Karteikarten, Altklausuren |
+| Lernen | Fächer mit Fortschritt, Lernplan (Blöcke ziehen zum Verschieben), Karteikarten, Altklausuren. Offene Übungsblätter mit Abgabe plant Orbit selbst ein: eine Woche vor der Abgabe, verteilt bis zum Vortag, mit deinem Aufwand pro Blatt (am Blatt oder im Schein-Ziel des Fachs, sonst drei Stunden). Gibst du das Blatt ab, verschwinden die Blöcke wieder. |
 | Zeit | Timer, Statistiken, Wochenziele |
 | Aufgaben | Alles mit Frist, auf Wunsch mit Notion abgeglichen |
 | Freunde | Status teilen, Mensa oder Lernen ausmachen, Gruppen wie das PSE-Team |
@@ -44,9 +45,10 @@ Profil (Bild, Name, Passwort) und Einstellungen findest du im Menü, am Laptop l
 
 Alle sind freiwillig und stehen unter **Einstellungen › Verbindungen**:
 
-- **Google Kalender:** Orbit liest deine Termine und trägt die Lernblöcke in einen eigenen Kalender „Orbit Lernen“ ein.
+- **Google Kalender:** Orbit liest deine Termine und trägt die Lernblöcke in einen eigenen Kalender „Orbit Lernen“ ein. Zugesagte Treffen mit Freunden landen dort auch, mit Ort und Namen, und folgen, wenn ein Treffen verschoben oder abgesagt wird. Jedes Konto trägt nur in sein eigenes Google ein. Abschalten unter **Einstellungen › Verbindungen › Treffen in Google Kalender eintragen**.
 - **Notion:** Aufgaben, Übungsblätter mit Punkten und Schein-Ziel und Notizen.
-- **ILIAS** (über PFERD): neue Folien und Altklausuren.
+- **ILIAS** (über PFERD): neue Folien, Übungsblätter und Altklausuren je Fach mit Mitteilung, Blätter mit Abgabetermin, Suche im PDF-Text und Status samt „Jetzt prüfen“.
+- **Campus Management des KIT** (**Einstellungen › Campus Management**): Du erzeugst im Portal einen „Internetkalender (WebCal)“ und fügst den Link ein. Orbit zeigt die Termine, meldet neue oder verschobene Prüfungstermine und schlägt vor, sie bei den Klausuren zu übernehmen. Noten und Module kommen aus dem Notenspiegel, den du einfügst; Orbit zeigt vorher eine Vorschau. Orbit fragt nie nach deinem KIT-Passwort. Alles Weitere in [docs/CAS.md](docs/CAS.md).
 
 **Einstellungen › Einrichtung** zeigt, was schon läuft und was noch fehlt.
 
@@ -74,6 +76,12 @@ Jedes Konto kann mit der eigenen anny-Anmeldung direkt in Orbit buchen lassen, o
 Für Entwickler gibt es als zweiten Weg das Skript: im Ordner `scripts/bib-buchen` `npm install`, dann `node bib-buchen.mjs --anmelden --annyurl "<Link der Buchungsseite>"`. Die entstehende `sitzung.json` lädst du in Orbit hoch.
 
 Die Datei enthält nur anny-Zugangsschlüssel, nie dein KIT-Passwort. Orbit legt sie in der Datenbank deines Kontos ab, zeigt sie nie wieder an und nimmt sie nicht in die Sicherung zum Herunterladen auf. Wer Zugriff auf den Server hat, kann damit aber in deinem Namen buchen. Läuft die Anmeldung ab (Push „Bib-Platz nicht gebucht“), melde dich auf dem Rechner neu an und lade die Datei erneut hoch. Hat ein Konto die Anmeldung in Orbit hinterlegt, tut das Skript `bib-buchen.mjs` nichts mehr; den Cron-Job dafür kannst du abschalten.
+
+### Deine Buchungen bei anny sehen und stornieren
+
+Ist die Anmeldung hinterlegt, zeigt die Bib-Seite oben einen Überblick: die nächste Buchung groß, den Check-in-Hinweis (bis 15 Minuten nach Beginn am Terminal, kurz vor Beginn rot), was heute noch offen ist, ob das automatische Buchen läuft und wie lange die Anmeldung gilt. Darunter stehen **Deine Buchungen bei anny** mit Platz, Raum, Dauer, Status, Buchungsnummer, Check-in-Code (als QR-Code) und dem Hinweis, ob Orbit sie selbst gebucht hat oder sie bei anny (von Hand oder per Skript) entstanden sind. Vergangene Buchungen der letzten 60 Tage, auch stornierte und verfallene, sind eingeklappt. Orbit liest nur, was anny über die Schnittstelle herausgibt: eine Auslastung oder freie Plätze gehören nicht dazu, und die Buchungsseite bei anny gibt es nur für den Lesesaal, nicht für die einzelne Buchung.
+
+**Stornieren** geht mit dem Knopf an der Buchung, nach einer Rückfrage („Platz A2.186 am Mo 21.12., 9:45–14:00 wirklich stornieren? Das lässt sich nicht rückgängig machen.“). Orbit sieht vorher bei anny nach, dass es genau diese Buchung noch gibt, storniert über die dokumentierte Schnittstelle, führt den Tag danach wieder als offen und setzt ihn auf „Nein“, damit der nächste Lauf ihn nicht sofort neu bucht. „Doch buchen“ bei dem Tag nimmt das zurück. Schon eingecheckte Buchungen und vorbeigegangene lassen sich nicht stornieren.
 
 ## Für Freunde
 

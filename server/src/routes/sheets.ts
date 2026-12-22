@@ -4,6 +4,8 @@ import type { Db } from "../db.js";
 import { body, HttpError, unexpectedErrorText } from "../lib/http.js";
 import { notionConfigured } from "../services/notion.js";
 import { getSubject, listSubjects } from "../services/subjects.js";
+import { replanAfterSheetChange } from "../services/study.js";
+import { SHEET_MAX_MINUTES, SHEET_MIN_MINUTES, setSubjectSheetMinutes, sheetEstimate, subjectSheetMinutes } from "../services/sheet-plan.js";
 import {
   createSeries,
   createSheet,
@@ -47,6 +49,7 @@ const fields = {
   status: status.optional(),
   kind: z.enum(SHEET_KINDS as [SheetKind, ...SheetKind[]]).optional(),
   note: z.string().max(500).nullable().optional(),
+  est_minutes: z.number().int().min(SHEET_MIN_MINUTES).max(SHEET_MAX_MINUTES).nullable().optional(),
 };
 
 function checkSubject(db: Db, sid: number | null | undefined) {
@@ -55,6 +58,8 @@ function checkSubject(db: Db, sid: number | null | undefined) {
 
 export function sheetRoutes(db: Db) {
   const r = new Hono();
+  /** Lernplan anpassen (läuft nacheinander mit dem Kalenderabgleich), ohne die Antwort aufzuhalten */
+  const replan = () => void replanAfterSheetChange(db).catch((e) => console.warn("[sheets] Lernplan:", (e as Error).message));
   r.onError((err, c) => {
     if (err instanceof HttpError) return c.json({ error: err.message }, err.status as 400);
     console.error("[sheets]", err);
@@ -64,10 +69,12 @@ export function sheetRoutes(db: Db) {
   r.get("/", (c) => {
     const subjects = new Map(listSubjects(db, true).map((s) => [s.id, s]));
     const m = sheetsMapping(db);
+    const perSubject = subjectSheetMinutes(db);
     return c.json({
+      sheetMinutes: perSubject,
       sheets: listSheets(db).map((s) => {
         const sub = s.subject_id ? subjects.get(s.subject_id) : undefined;
-        return { ...s, subject: sub ? { id: sub.id, code: sub.code, color: sub.color } : null };
+        return { ...s, subject: sub ? { id: sub.id, code: sub.code, color: sub.color } : null, est: sheetEstimate(s, perSubject) };
       }),
       summary: summarize(db),
       notion: {
@@ -101,6 +108,7 @@ export function sheetRoutes(db: Db) {
     checkSubject(db, b.subject_id);
     const s = createSheet(db, b);
     const notionError = await pushSafe(db, () => pushSheet(db, s.id, { create: true }));
+    replan();
     return c.json({ ...getSheet(db, s.id)!, notionError }, 201);
   });
 
@@ -121,6 +129,7 @@ export function sheetRoutes(db: Db) {
     const made = createSeries(db, b);
     let notionError: string | null = null;
     for (const s of made) notionError = (await pushSafe(db, () => pushSheet(db, s.id, { create: true }))) ?? notionError;
+    replan();
     return c.json({ created: made.length, notionError }, 201);
   });
 
@@ -130,10 +139,25 @@ export function sheetRoutes(db: Db) {
     const s = updateSheet(db, id(c.req.param("id")), b);
     if (!s) throw new HttpError(404, "Dieses Blatt gibt es nicht.");
     const notionError = await pushSafe(db, () => pushSheet(db, s.id));
+    replan();
     return c.json({ ...getSheet(db, s.id)!, notionError });
   });
 
-  r.delete("/:id", (c) => c.json({ ok: deleteSheet(db, id(c.req.param("id"))) }));
+  r.delete("/:id", (c) => {
+    const ok = deleteSheet(db, id(c.req.param("id")));
+    if (ok) replan();
+    return c.json({ ok });
+  });
+
+  // Aufwand pro Blatt für ein Fach (Standard für Blätter ohne eigene Angabe), null = zurück auf den Standard
+  r.put("/minutes/:subjectId", async (c) => {
+    const sid = id(c.req.param("subjectId"));
+    checkSubject(db, sid);
+    const b = await body(c, z.object({ minutes: z.number().int().min(SHEET_MIN_MINUTES).max(SHEET_MAX_MINUTES).nullable() }));
+    const all = setSubjectSheetMinutes(db, sid, b.minutes);
+    replan();
+    return c.json({ sheetMinutes: all });
+  });
 
   r.put("/goals/:subjectId", async (c) => {
     const sid = id(c.req.param("subjectId"));
@@ -162,6 +186,7 @@ export function sheetRoutes(db: Db) {
     if (!m) throw new HttpError(404, "In Notion gibt es keine Datenbank mit einem Typ „Übungsblatt“. Lege die Blätter in Orbit an oder gib einer Aufgaben-Datenbank eine Auswahl mit „Übungsblatt“.");
     db.setSetting("notion.sheets", m);
     const sync = await syncSheets(db);
+    replan();
     return c.json({ mapping: { sourceName: m.sourceName, typeValue: m.typeValue, goals: m.goals?.sourceName ?? null }, sync });
   });
   r.get("/notion/sources", async (c) => {
@@ -195,11 +220,15 @@ export function sheetRoutes(db: Db) {
       throw e;
     }
     db.setSetting("notion.sheetsGoalsError", null);
-    return c.json(await syncSheets(db));
+    const synced = await syncSheets(db);
+    replan();
+    return c.json(synced);
   });
   r.post("/notion/sync", async (c) => {
     if (!sheetsMapping(db)) throw new HttpError(400, "Übungsblätter sind nicht mit Notion verbunden.");
-    return c.json(await syncSheets(db));
+    const synced = await syncSheets(db);
+    replan();
+    return c.json(synced);
   });
   r.put("/notion", async (c) => {
     const b = await body(c, z.object({ pushNew: z.boolean() }));

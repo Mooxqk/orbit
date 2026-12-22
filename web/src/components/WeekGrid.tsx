@@ -3,6 +3,7 @@ import type { CalendarEvent, PlannerRules, StudyBlock } from "../lib/types";
 import { act, put, toast } from "../lib/api";
 import { useApi } from "../lib/useApi";
 import { useStore } from "../lib/store";
+import { Link } from "../lib/router";
 import { addDays, hm, shortDate, startOfDay, ymd } from "../lib/format";
 import { Spinner } from "./ui";
 import { WhySheet } from "./WhySheet";
@@ -335,6 +336,11 @@ export function WeekGrid() {
               <button className="btn ghost small" onClick={() => setSheet({ block: sel, start: null })}>
                 Ändern
               </button>
+            )}
+            {sel.kind === "sheet" && sel.sheet_id && (
+              <Link className="btn ghost small" to={`/blaetter?blatt=${sel.sheet_id}`}>
+                Blatt
+              </Link>
             )}
             <button className="btn ghost small" onClick={() => setWhy(sel.id)}>
               Warum?

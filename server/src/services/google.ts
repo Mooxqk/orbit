@@ -286,7 +286,7 @@ export async function ensureOrbitCalendar(db: Db): Promise<string> {
   }
   const created = await api<{ id: string }>(db, "POST", "/calendars", {
     summary: ORBIT_CALENDAR_NAME,
-    description: "Lernblöcke, geplant von Orbit",
+    description: "Lernblöcke und Treffen mit Freunden, geplant von Orbit",
     timeZone: config.timezone,
   });
   db.setSetting("google.orbitCalendarId", created.id);
@@ -299,24 +299,31 @@ export interface OrbitEventInput {
   start: Date;
   end: Date;
   colorId?: string;
-  blockId: number;
+  location?: string;
+  /** Lernblock (blockId) oder Treffen mit Freunden (meetupId); steuert die Markierung im Eintrag */
+  blockId?: number;
+  meetupId?: number;
 }
 
 export async function insertOrbitEvent(db: Db, calId: string, ev: OrbitEventInput): Promise<string> {
   const j = await api<{ id: string }>(db, "POST", `/calendars/${encodeURIComponent(calId)}/events`, {
     summary: ev.title,
     description: ev.description,
+    ...(ev.location ? { location: ev.location } : {}),
     start: { dateTime: ev.start.toISOString(), timeZone: config.timezone },
     end: { dateTime: ev.end.toISOString(), timeZone: config.timezone },
     colorId: ev.colorId,
     reminders: { useDefault: false, overrides: [] },
-    extendedProperties: { private: { orbit: "1", blockId: String(ev.blockId) } },
+    extendedProperties: { private: ev.meetupId !== undefined ? { orbit: "1", meetup: "1", meetupId: String(ev.meetupId) } : { orbit: "1", blockId: String(ev.blockId ?? "") } },
   });
   return j.id;
 }
 
-/** IDs aller von Orbit angelegten Einträge im Orbit-Kalender ab jetzt (eigene Einträge von Max bleiben unberührt). */
-export async function listFutureOrbitEventIds(db: Db, calId: string, from: Date): Promise<string[]> {
+/**
+ * IDs aller von Orbit angelegten Einträge im Orbit-Kalender ab jetzt (eigene Einträge von Max bleiben unberührt).
+ * `kind` trennt Lernblöcke von Treffen mit Freunden, damit der Abgleich der einen nicht die anderen löscht.
+ */
+export async function listFutureOrbitEventIds(db: Db, calId: string, from: Date, kind: "block" | "meetup" = "block"): Promise<string[]> {
   if (isDemo()) return [];
   const ids: string[] = [];
   let pageToken: string | undefined;
@@ -324,7 +331,10 @@ export async function listFutureOrbitEventIds(db: Db, calId: string, from: Date)
     const q: Record<string, string> = { timeMin: from.toISOString(), singleEvents: "true", maxResults: "250", fields: "items(id,extendedProperties/private),nextPageToken" };
     if (pageToken) q.pageToken = pageToken;
     const j = await api<{ items: { id: string; extendedProperties?: { private?: Record<string, string> } }[]; nextPageToken?: string }>(db, "GET", `/calendars/${encodeURIComponent(calId)}/events`, undefined, q);
-    for (const e of j.items ?? []) if (e.extendedProperties?.private?.orbit === "1") ids.push(e.id);
+    for (const e of j.items ?? []) {
+      const p = e.extendedProperties?.private;
+      if (p?.orbit === "1" && (p.meetup === "1") === (kind === "meetup")) ids.push(e.id);
+    }
     pageToken = j.nextPageToken;
   } while (pageToken);
   return ids;
@@ -334,6 +344,7 @@ export async function patchOrbitEvent(db: Db, calId: string, eventId: string, pa
   const body: Record<string, unknown> = {};
   if (patch.title) body.summary = patch.title;
   if (patch.description !== undefined) body.description = patch.description;
+  if (patch.location !== undefined) body.location = patch.location || null;
   if (patch.start) body.start = { dateTime: patch.start.toISOString(), timeZone: config.timezone };
   if (patch.end) body.end = { dateTime: patch.end.toISOString(), timeZone: config.timezone };
   if (patch.colorId) body.colorId = patch.colorId;

@@ -5,9 +5,9 @@
 import type { Db } from "../db.js";
 import { HttpError } from "../lib/http.js";
 import { addDays, hm, parseHm, ymd } from "../lib/time.js";
-import { NotConfigured, NotYetOpen, Session, SESSION_KEY, SessionExpired, bookRange, loadRoom, ownBookings, parseRefreshToken, parseSessionFile, withLock } from "./anny.js";
+import { AnnyError, NotConfigured, NotYetOpen, Session, SESSION_KEY, SessionExpired, bookRange, cancelBooking, loadRoom, ownBookings, parseRefreshToken, parseSessionFile, pastBookings, upcomingBookings, withLock, type OwnBooking } from "./anny.js";
 import { eventsFor } from "./briefing.js";
-import { bookingJobs, getLibraryPrefs, rangeLabel, seatDays, setBooked, setScriptStatus, type SeatDay } from "./library.js";
+import { bookingJobs, checkinUntil, getLibraryPrefs, isOrbitBooking, manualBookings, orbitBookings, rangeLabel, recordOrbitBooking, seatDays, setBookDecision, setBooked, setScriptStatus, type SeatDay } from "./library.js";
 import { sendPush } from "./push.js";
 
 /** Wann der Server nach offenen Zeiten sieht: morgens (hält die Anmeldung am Leben, fängt verspätet freie Tage ab) und rund um 20 Uhr, wenn anny freischaltet. */
@@ -119,6 +119,7 @@ async function run(db: Db, days: SeatDay[], now: Date, push: boolean): Promise<R
           }
           setBooked(db, new Date(j.start), new Date(j.end), true, now);
           if (r.kind === "booked") {
+            recordOrbitBooking(db, { id: r.id, number: r.number, start: j.start, end: j.end, seat: r.seat }, now);
             res.booked++;
             log(`Gebucht: ${label}, Platz ${r.seat}${r.number ? ` (${r.number})` : ""}${r.wish ? "" : ", kein Wunschplatz frei"}.`);
             if (push) await sendPush(db, { title: "Bib-Platz gebucht", body: `${label}, Platz ${r.seat}${r.number ? ` (${r.number})` : ""}. Check-in am Terminal nicht vergessen.`, url: "/bib", tag: `library-booked-${j.date}` }).catch(() => undefined);
@@ -172,31 +173,138 @@ export async function autoBookNow(db: Db, now = new Date(), opts: { push?: boole
   return autoBook(db, await openDays(db, now), now, opts);
 }
 
-/** Deine kommenden Buchungen bei anny für die Oberfläche (Platz, Zeit, Check-in-Code). Kurz zwischengespeichert, damit das Neuladen anny nicht belastet. */
-export interface AnnyBookingView {
-  id: number;
+/** Eine Buchung bei anny für die Oberfläche, ergänzt um Orbits Sicht darauf. */
+export interface AnnyBookingView extends OwnBooking {
+  /** Von Orbit selbst gebucht, oder bei anny (von Hand oder per Skript) */
+  origin: "orbit" | "anny";
+  /** Orbit hat diese Zeit als gebucht vermerkt (Lernblöcke bleiben beim Neuplanen liegen) */
+  inOrbit: boolean;
+  /** Spätester Zeitpunkt zum Einchecken am Terminal (ISO) */
+  checkinUntil: string;
+  /** Lässt sich noch stornieren: aktiv, nicht vorbei, nicht eingecheckt */
+  canCancel: boolean;
+}
+
+export interface AnnyBookingsResult {
+  configured: boolean;
+  bookings: AnnyBookingView[];
+  past: AnnyBookingView[];
+  /** Fehler beim Laden der kommenden Buchungen (Anmeldung abgelaufen, anny nicht erreichbar) */
+  error: string | null;
+  /** die Anmeldung gilt nicht mehr: neu anmelden */
+  expired: boolean;
+  /** Fehler nur beim Laden der vergangenen Buchungen */
+  pastError: string | null;
+  /** Wann Orbit bei anny nachgesehen hat (ISO) */
+  fetchedAt: string | null;
+  /** Buchungsseite des Lesesaals bei anny: die Buchungen stehen dort unter „Buchungen“ */
+  link: string;
+}
+
+// kurz zwischengespeichert, damit das Neuladen anny nicht belastet
+const viewCache = new Map<string, { at: number; upcoming: OwnBooking[]; past: OwnBooking[] | null; pastError: string | null }>();
+const VIEW_TTL_MS = 60_000;
+const ACTIVE_STATUS = ["reserved", "requested", "accepted", ""];
+
+function present(db: Db, list: OwnBooking[], now: Date): AnnyBookingView[] {
+  const manual = manualBookings(db, now);
+  const mine = orbitBookings(db, now);
+  return list.map((b) => ({
+    ...b,
+    origin: isOrbitBooking(mine, b) ? "orbit" : "anny",
+    inOrbit: manual.some((m) => Date.parse(m.start) <= Date.parse(b.start) && Date.parse(m.end) >= Date.parse(b.end)),
+    checkinUntil: checkinUntil(b.start),
+    canCancel: ACTIVE_STATUS.includes(b.status) && !b.checkedIn && Date.parse(b.end) > now.getTime() && b.id != null,
+  }));
+}
+
+const expiredText = (e: unknown) => (e instanceof SessionExpired ? `Die Anmeldung bei anny gilt nicht mehr: ${e.message}` : `anny ist gerade nicht erreichbar: ${(e as Error).message}`);
+
+/** Deine Buchungen bei anny (kommende und vergangene) mit Platz, Zeit, Status und Check-in-Code. Nur lesend. */
+export async function annyBookingsView(db: Db, now = new Date()): Promise<AnnyBookingsResult> {
+  const link = getLibraryPrefs(db).annyRoom;
+  const base = { link, past: [] as AnnyBookingView[], pastError: null as string | null, fetchedAt: null as string | null, expired: false };
+  if (!annyConfigured(db)) return { ...base, configured: false, bookings: [], error: null };
+  const hit = viewCache.get(db.file);
+  if (hit && now.getTime() - hit.at < VIEW_TTL_MS && db.file !== ":memory:") {
+    return { ...base, configured: true, bookings: present(db, hit.upcoming, now), past: present(db, hit.past ?? [], now), pastError: hit.pastError, fetchedAt: new Date(hit.at).toISOString(), error: null };
+  }
+  let session: Session;
+  try {
+    session = new Session(db, db.file);
+    const upcoming = (await upcomingBookings(session)).filter((b) => Date.parse(b.end) > now.getTime()).sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+    let past: OwnBooking[] | null = null;
+    let pastError: string | null = null;
+    try {
+      past = await pastBookings(session, now);
+    } catch (e) {
+      pastError = e instanceof SessionExpired ? expiredText(e) : `Die vergangenen Buchungen lassen sich gerade nicht laden: ${(e as Error).message}`;
+    }
+    viewCache.set(db.file, { at: now.getTime(), upcoming, past, pastError });
+    return { ...base, configured: true, bookings: present(db, upcoming, now), past: present(db, past ?? [], now), pastError, fetchedAt: now.toISOString(), error: null };
+  } catch (e) {
+    return {
+      ...base,
+      configured: true,
+      bookings: present(db, hit?.upcoming ?? [], now),
+      past: present(db, hit?.past ?? [], now),
+      fetchedAt: hit ? new Date(hit.at).toISOString() : null,
+      expired: e instanceof SessionExpired,
+      error: expiredText(e),
+    };
+  }
+}
+
+export interface CancelResult {
+  /** Beschriftung der stornierten Buchung, zum Beispiel für die Meldung */
+  seat: string;
   number: string | null;
   start: string;
   end: string;
-  seat: string;
-  seatName: string;
-  code: string | null;
-  checkedIn: boolean;
+  /** Tag (YYYY-MM-DD), den Orbit jetzt als „abgelehnt“ führt, damit er nicht gleich wieder bucht */
+  date: string;
 }
-const viewCache = new Map<string, { at: number; list: AnnyBookingView[] }>();
-const VIEW_TTL_MS = 60_000;
 
-export async function annyBookingsView(db: Db, now = new Date()): Promise<{ bookings: AnnyBookingView[]; error: string | null }> {
-  if (!annyConfigured(db)) return { bookings: [], error: null };
-  const hit = viewCache.get(db.file);
-  if (hit && now.getTime() - hit.at < VIEW_TTL_MS && db.file !== ":memory:") return { bookings: hit.list, error: null };
-  try {
-    const list = (await ownBookings(new Session(db, db.file)))
-      .filter((b) => Date.parse(b.end) > now.getTime())
-      .sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
-    viewCache.set(db.file, { at: now.getTime(), list });
-    return { bookings: list, error: null };
-  } catch (e) {
-    return { bookings: hit?.list ?? [], error: e instanceof SessionExpired ? `Die Anmeldung bei anny gilt nicht mehr: ${e.message}` : `anny ist gerade nicht erreichbar: ${(e as Error).message}` };
-  }
+/**
+ * Storniert eine eigene, kommende Buchung bei anny. Vorher sieht Orbit bei anny nach, dass es genau diese Buchung noch gibt
+ * (Kennung und Beginn stimmen mit dem überein, was die Oberfläche zeigte). Danach wird der Tag in Orbit wieder offen und
+ * als „abgelehnt“ markiert, sonst würde der nächste Lauf ihn sofort neu buchen. Läuft nie gleichzeitig mit dem Buchen.
+ */
+export async function cancelAnnyBooking(db: Db, id: string, expectedStart: string, now = new Date()): Promise<CancelResult> {
+  if (!annyConfigured(db)) throw new HttpError(400, "Die Anmeldung bei anny ist nicht eingerichtet.");
+  return withLock(`run:${db.file}`, async () => {
+    let session: Session;
+    let found: OwnBooking | undefined;
+    try {
+      session = new Session(db, db.file);
+      found = (await upcomingBookings(session)).find((b) => String(b.id) === id);
+    } catch (e) {
+      throw new HttpError(e instanceof SessionExpired ? 400 : 502, expiredText(e));
+    }
+    if (!found) throw new HttpError(404, "Diese Buchung gibt es bei anny nicht mehr (schon storniert oder vorbei). Lade die Seite neu.");
+    if (Date.parse(found.start) !== Date.parse(expectedStart)) throw new HttpError(409, "Die Buchung hat sich bei anny geändert. Lade die Seite neu und prüfe sie noch einmal.");
+    if (found.checkedIn) throw new HttpError(409, "Du bist schon eingecheckt. Diese Buchung lässt sich nicht mehr stornieren.");
+    if (Date.parse(found.end) <= now.getTime()) throw new HttpError(409, "Diese Buchung ist schon vorbei.");
+    let after: string | null = null;
+    try {
+      after = (await cancelBooking(session, found.id)).status;
+    } catch (e) {
+      if (e instanceof SessionExpired) throw new HttpError(400, expiredText(e));
+      if (e instanceof AnnyError && e.status && [400, 403, 404, 409, 422].includes(e.status)) {
+        throw new HttpError(409, `anny lässt das Stornieren nicht zu: ${e.message}`);
+      }
+      // unklar, ob storniert wurde (Zeitüberschreitung, Serverfehler): bei anny nachsehen, nie blind weitermachen
+      const still = await upcomingBookings(session).then((l) => l.some((b) => String(b.id) === id), () => true);
+      if (still) throw new HttpError(502, `Unklar, ob die Buchung storniert wurde (${(e as Error).message}). Sieh bitte bei anny nach.`);
+    }
+    // anny nennt in der Antwort den neuen Stand: alles außer „storniert“ ist nicht geglückt
+    if (after && !/^cancel+ed$/.test(after)) throw new HttpError(409, `anny meldet nach dem Stornieren den Stand „${after}“. Sieh bitte bei anny nach.`);
+    // gelungen: Orbit führt den Tag wieder als offen, bucht ihn aber nicht neu
+    const start = new Date(found.start);
+    const date = ymd(start);
+    setBooked(db, start, new Date(found.end), false, now);
+    setBookDecision(db, date, "no", now);
+    viewCache.delete(db.file);
+    return { seat: found.seat, number: found.number, start: found.start, end: found.end, date };
+  });
 }

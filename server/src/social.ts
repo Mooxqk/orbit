@@ -458,7 +458,8 @@ export class SocialHub {
       url: "/freunde",
       tag: `meetup-${meetupId}-${me}`,
     });
-    this.changed([me]);
+    // Der Ersteller sieht im Kalender, wer dabei ist („mit Lena“)
+    this.changed([me, row.creator]);
     return this.meetup(meetupId, now)!;
   }
 
@@ -484,7 +485,7 @@ export class SocialHub {
     } else if (text !== null) {
       for (const x of others) this.notify(x, { title: `Linie für ${row.title}`, body: `${this.account(me).name} schlägt ${text} vor.`, url: "/freunde", tag: `meetup-${meetupId}-line` });
     }
-    this.changed([me]);
+    this.changed([...new Set([me, row.creator, ...invites.filter((i) => i.response === "yes").map((i) => i.account)])]);
     return this.meetup(meetupId, now)!;
   }
 
@@ -564,8 +565,18 @@ export class SocialHub {
     return this.meetups(from, to, id).filter((m) => m.myResponse === "yes" && new Date(m.start) < to);
   }
 
+  /** Treffen, bei denen das Konto dabei ist (Ersteller oder zugesagt), ab jetzt. Unabhängig vom Schalter „Treffen im Lernplan“. */
+  confirmed(id: string, from: Date): MeetupView[] {
+    return this.meetups(from, null, id).filter((m) => m.myResponse === "yes");
+  }
+
   /** Konto gelöscht: Freundschaften, Status, Einladungen und Mitgliedschaften weg, eigene Treffen abgesagt */
   forgetAccount(id: string) {
+    // Wessen Kalender betrifft das? Zusagende bei Treffen dieses Kontos und Ersteller von Treffen, bei denen es zugesagt hatte
+    const affected = [
+      ...this.main.all<{ account: string }>("SELECT i.account FROM meetup_invites i JOIN meetups m ON m.id = i.meetup_id WHERE m.creator = ? AND m.cancelled = 0", id).map((r) => r.account),
+      ...this.main.all<{ creator: string }>("SELECT m.creator FROM meetups m JOIN meetup_invites i ON i.meetup_id = m.id WHERE i.account = ? AND m.cancelled = 0", id).map((r) => r.creator),
+    ].filter((x) => x !== id);
     this.profiles.forget(id);
     this.main.run("DELETE FROM friendships WHERE a = ? OR b = ?", id, id);
     this.main.run("DELETE FROM social_status WHERE account = ?", id);
@@ -573,6 +584,7 @@ export class SocialHub {
     this.main.run("UPDATE meetups SET cancelled = 1 WHERE creator = ?", id);
     this.main.run("DELETE FROM friend_group_members WHERE account = ?", id);
     this.main.run("DELETE FROM friend_groups WHERE id NOT IN (SELECT group_id FROM friend_group_members)");
+    this.changed(affected);
   }
 
   /** Zu welchem Konto gehört diese Datenbank? (Jobs und Lernplan kennen nur die Datenbank) */
@@ -657,13 +669,16 @@ export function socialHub(): SocialHub | null {
   return hub;
 }
 
+/** Titel im Kalender: „🍽️ Mensa mit Lena und Tom“ (nur wer zugesagt hat; bei mehr als zwei „und 2 weiteren“) */
+export function meetupTitle(m: MeetupView, me: string): string {
+  const others = m.people.filter((p) => p.id !== me && p.response === "yes").map((p) => p.name);
+  const withText = others.length ? ` mit ${others.length > 2 ? `${others.slice(0, 2).join(", ")} und ${others.length - 2} weiteren` : others.join(" und ")}` : "";
+  return `${m.emoji} ${m.title}${withText}`;
+}
+
 /** Zugesagte Treffen des Kontos dieser Datenbank als Termine (für Tagesablauf und Lernplan) */
 export function meetupEvents(db: Db, from: Date, to: Date): { title: string; start: string; end: string; allDay: false; location?: string; meetupId: number }[] {
   const me = hub?.accountOf(db);
   if (!hub || !me) return [];
-  return hub.accepted(me, from, to).map((m) => {
-    const others = m.people.filter((p) => p.id !== me && p.response === "yes").map((p) => p.name);
-    const withText = others.length ? ` mit ${others.length > 2 ? `${others.slice(0, 2).join(", ")} und ${others.length - 2} weiteren` : others.join(" und ")}` : "";
-    return { title: `${m.emoji} ${m.title}${withText}`, start: m.start, end: m.end, allDay: false as const, ...(m.place ? { location: m.place } : {}), meetupId: m.id };
-  });
+  return hub.accepted(me, from, to).map((m) => ({ title: meetupTitle(m, me), start: m.start, end: m.end, allDay: false as const, ...(m.place ? { location: m.place } : {}), meetupId: m.id }));
 }

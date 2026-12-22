@@ -6,6 +6,9 @@ import { useLocation } from "./lib/router";
 import { StoreProvider } from "./lib/store";
 import { Shell } from "./components/Shell";
 import { Spinner, Toaster } from "./components/ui";
+import { BusyBar, BusyButton } from "./components/Busy";
+import { PageSkeleton } from "./components/Skeleton";
+import { OUTBOX_KEY } from "./lib/busy";
 import { Login } from "./pages/Login";
 import { Today } from "./pages/Today";
 import { Tasks } from "./pages/Tasks";
@@ -28,11 +31,13 @@ const PlannerRulesPage = lazy(() => import("./pages/settings/PlannerRules").then
 const MensaSettings = lazy(() => import("./pages/settings/MensaSettings").then((m) => ({ default: m.MensaSettings })));
 const Shortcuts = lazy(() => import("./pages/settings/Shortcuts").then((m) => ({ default: m.Shortcuts })));
 const Ilias = lazy(() => import("./pages/settings/Ilias").then((m) => ({ default: m.Ilias })));
+const Cas = lazy(() => import("./pages/settings/Cas").then((m) => ({ default: m.Cas })));
 const Briefings = lazy(() => import("./pages/settings/Briefings").then((m) => ({ default: m.Briefings })));
 const Everyday = lazy(() => import("./pages/Everyday").then((m) => ({ default: m.Everyday })));
 const Library = lazy(() => import("./pages/Library").then((m) => ({ default: m.Library })));
 const BriefingPage = lazy(() => import("./pages/BriefingPage").then((m) => ({ default: m.BriefingPage })));
 const WeatherPage = lazy(() => import("./pages/settings/WeatherPage").then((m) => ({ default: m.WeatherPage })));
+const VoicePage = lazy(() => import("./pages/settings/Voice").then((m) => ({ default: m.VoicePage })));
 const AiSettings = lazy(() => import("./pages/settings/AiSettings").then((m) => ({ default: m.AiSettings })));
 const NotionSettings = lazy(() => import("./pages/settings/NotionSettings").then((m) => ({ default: m.NotionSettings })));
 const ProfilePage = lazy(() => import("./pages/settings/Profile").then((m) => ({ default: m.ProfilePage })));
@@ -72,6 +77,7 @@ const routes: [RegExp, (m: RegExpMatchArray) => ReactNode][] = [
   [/^\/mehr\/mensa$/, () => <MensaSettings />],
   [/^\/mehr\/kurzbefehle$/, () => <Shortcuts />],
   [/^\/mehr\/ilias$/, () => <Ilias />],
+  [/^\/mehr\/campus$/, () => <Cas />],
   [/^\/mehr\/briefings$/, () => <Briefings />],
   [/^\/mehr\/briefings\/(\d+)$/, (m) => <BriefingPage key={m[1]} id={Number(m[1])} />],
   [/^\/briefing$/, () => <BriefingPage />],
@@ -84,6 +90,7 @@ const routes: [RegExp, (m: RegExpMatchArray) => ReactNode][] = [
   [/^\/mehr\/wetter$/, () => <WeatherPage />],
   [/^\/mehr\/notion$/, () => <NotionSettings />],
   [/^\/mehr\/ki$/, () => <AiSettings />],
+  [/^\/mehr\/stimme$/, () => <VoicePage />],
   [/^\/mehr\/einrichtung$/, () => <SetupPage />],
   [/^\/mehr\/sicherung$/, () => <BackupPage />],
   [/^\/mehr\/studium$/, () => <Studies />],
@@ -113,7 +120,7 @@ function Router() {
   }
   return (
     <ErrorBoundary key={path}>
-      <Suspense fallback={<Spinner />}>{page}</Suspense>
+      <Suspense fallback={<PageSkeleton />}>{page}</Suspense>
     </ErrorBoundary>
   );
 }
@@ -214,7 +221,7 @@ export function App() {
     <StoreProvider name={auth.name}>
       <Shell>
         {(offline || pending > 0) && (
-          <div className="warn-box hstack between" style={{ marginBottom: 12, flexWrap: "nowrap" }}>
+          <div className="warn-box hstack between" role="status" style={{ marginBottom: 12, flexWrap: "nowrap" }}>
             <span>
               {offline
                 ? navigator.onLine
@@ -224,9 +231,9 @@ export function App() {
               {pending > 0 && ` ${pending === 1 ? "Eine gemerkte Aktion wird" : `${pending} gemerkte Aktionen werden`} gesendet, sobald es wieder geht.`}
             </span>
             {pending > 0 && !offline && (
-              <button className="btn small" style={{ flex: "none" }} onClick={() => void flushOutbox().then(() => setPending(readOutbox().length))}>
+              <BusyButton className="btn small" style={{ flex: "none" }} op={OUTBOX_KEY} busyText="Sende …" onClick={() => void flushOutbox().then(() => setPending(readOutbox().length))}>
                 Senden
-              </button>
+              </BusyButton>
             )}
           </div>
         )}
@@ -236,6 +243,7 @@ export function App() {
       <PracticeSheetHost />
       <BlockDoneSheetHost />
       <LongTimerSheetHost />
+      <BusyBar />
       <Toaster />
     </StoreProvider>
   );

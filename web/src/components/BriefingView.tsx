@@ -41,11 +41,11 @@ function itemsOf(events: BriefingEvent[], blocks: BriefingBlock[]): Item[] {
 }
 
 export function blockKind(kind: string) {
-  return kind === "review" ? "Wiederholung" : kind === "exam_prep" ? "Klausurvorbereitung" : kind === "project" ? "Projektarbeit" : "Lernblock";
+  return kind === "review" ? "Wiederholung" : kind === "exam_prep" ? "Klausurvorbereitung" : kind === "project" ? "Projektarbeit" : kind === "sheet" ? "Übungsblatt" : "Lernblock";
 }
 
 export function activityForBlock(kind: string) {
-  return kind === "review" ? "Wiederholung" : kind === "exam_prep" ? "Altklausur" : kind === "project" ? "Programmieren" : "Lernen";
+  return kind === "review" ? "Wiederholung" : kind === "exam_prep" ? "Altklausur" : kind === "project" ? "Programmieren" : kind === "sheet" ? "Übungsblatt" : "Lernen";
 }
 
 const STATUS_MARK: Record<string, string> = { done: "✓ ", partial: "◐ ", missed: "✗ " };
@@ -115,9 +115,19 @@ export function Timeline({ events, blocks, live = true }: { events: BriefingEven
       out.push(<NowLine key="now" now={now} />);
     }
     const past = live && it.end <= now;
+    // Läuft der Termin gerade, wandert die rote Linie darin nach unten, statt hinter den Termin zu springen.
+    const running = !nowShown && it.start <= now && now < it.end;
+    if (running) nowShown = true;
+    const progress = running ? runningProgress(it.start, it.end, now) : 0;
     const mark = it.type === "block" ? (STATUS_MARK[it.block.status] ?? "") : "";
     out.push(
-      <div key={i} className={`tl-item${past ? " past" : ""}`}>
+      <div key={i} className={`tl-item${past ? " past" : ""}${running ? " running" : ""}`}>
+        {running && (
+          <div className="tl-live" style={{ top: `${progress}%` }} aria-hidden="true">
+            <span className="tl-time">{hm(now)}</span>
+            <span className="line" />
+          </div>
+        )}
         <div className="tl-time">{hm(it.start)}</div>
         <div className="tl-bar" style={{ background: it.color }} />
         <div className="tl-body">
@@ -148,6 +158,14 @@ export function Timeline({ events, blocks, live = true }: { events: BriefingEven
       {out}
     </div>
   );
+}
+
+/** Wie weit ein laufender Termin ist, in Prozent der Höhe; bleibt zwischen 8 und 92, damit die Linie sichtbar im Kasten liegt. */
+export function runningProgress(start: Date, end: Date, now: Date): number {
+  const total = end.getTime() - start.getTime();
+  if (total <= 0) return 8;
+  const p = ((now.getTime() - start.getTime()) / total) * 100;
+  return Math.min(92, Math.max(8, p));
 }
 
 function NowLine({ now }: { now: Date }) {

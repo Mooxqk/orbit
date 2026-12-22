@@ -10,8 +10,9 @@ import { buildBriefing, eventsFor, pushText, saveBriefing } from "./briefing.js"
 import { lunchWindow, rainHints } from "./hints.js";
 import { inQuietHours, sendPush } from "./push.js";
 import { refreshMensa, shortTitle } from "./mensa.js";
-import { scanIlias } from "./ilias.js";
-import { applyPlan, markMissed, NIGHTLY_AT, replanIfCalendarChanged, StudyBlock } from "./study.js";
+import { processIlias, syncIlias, watchPferd } from "./ilias-sync.js";
+import { syncMeetupsToGoogle } from "./meetup-sync.js";
+import { applyPlan, hasPlanWork, markMissed, NIGHTLY_AT, replanAfterSheetChange, replanIfCalendarChanged, StudyBlock } from "./study.js";
 import { runningEntry } from "./timetracking.js";
 import { Task } from "./tasks.js";
 import { dueDeadlineReminders, listSubjects, markDeadlineReminderSent, upcomingExams } from "./subjects.js";
@@ -20,6 +21,7 @@ import { buildWeekReview, reviewPushText } from "./review.js";
 import { makeBackup } from "./backup.js";
 import { aiEnabled } from "./ai.js";
 import { annyConfigured, autoBookNow, dueRunTime } from "./bib-run.js";
+import { casJob } from "./cas.js";
 import { writeAiStory } from "./ai-briefing.js";
 import { bookingReminderText, checkinsDue, getLibraryPrefs, getScriptStatus, scriptView, seatDays } from "./library.js";
 
@@ -364,10 +366,11 @@ export async function tick(db: Db, now = new Date()) {
 
   // Nachts: verpasste Blöcke markieren und neu planen
   if (time >= NIGHTLY_AT && once(db, "nightly", today)) {
+    await safe("Treffen in Google", () => syncMeetupsToGoogle(db, { now, scanOrphans: true }));
     await safe("Nachtlauf", async () => {
       const missed = markMissed(db, now);
       const auto = db.getSetting<boolean>("planner.autoReplan", true);
-      if (auto && upcomingExams(db, now).length > 0 && db.getSetting("planner.lastApplied", null)) {
+      if (auto && hasPlanWork(db, now) && db.getSetting("planner.lastApplied", null)) {
         const r = await applyPlan(db, now);
         if (missed > 0 && !inQuietHours(db, now)) {
           await sendPush(db, { title: "Lernplan angepasst", body: `${missed} verpasste Blöcke neu eingeplant. ${r.plan.unplaced.length ? "Achtung: nicht alles passt mehr." : "Der Plan geht noch auf."}`, url: "/lernen" });
@@ -377,12 +380,23 @@ export async function tick(db: Db, now = new Date()) {
   }
 }
 
+/** Notion abgleichen. Haben sich dabei Übungsblätter geändert, passt Orbit den Lernplan gleich an. */
+async function syncNotionAndPlan(db: Db) {
+  const r = await syncNotion(db);
+  const s = r.sheets;
+  if (s && s.imported + s.updated + s.removed > 0) await replanAfterSheetChange(db);
+  return r;
+}
+
 /**
  * Kalender alle 15 Minuten prüfen: Fällt ein Termin weg oder kommt einer dazu, plant Orbit sofort neu
  * (statt erst nachts) und sagt Bescheid, wenn sich heute oder morgen etwas ändert.
  */
 export async function calendarWatch(db: Db, now = new Date()) {
   if (isIdle(db, now)) return;
+  // Treffen mit Freunden nachholen, falls ein früherer Abgleich mit Google gescheitert ist (ohne Aufruf, wenn nichts zu tun ist)
+  const sync = await syncMeetupsToGoogle(db, { now });
+  if (!sync.ok && !/nicht verbunden/.test(sync.error ?? "")) console.warn("[jobs] Treffen in Google:", sync.error);
   const r = await replanIfCalendarChanged(db, now);
   if (!r.changed || !r.result) return;
   const text = calendarChangeText(db, r, now);
@@ -422,15 +436,20 @@ export function startJobs(db: Db) {
     new Cron("* * * * *", opts, () => safe("tick", () => tick(db))),
     new Cron("15 6,10 * * 1-5", opts, () => safe("Mensa", () => refreshMensa(db))),
     new Cron("*/30 * * * *", opts, () => safe("Wetter", () => getWeather(db, 25))),
-    new Cron("*/15 * * * *", opts, () => safe("ILIAS", () => config.iliasDir && scanIlias(db))),
-    new Cron("*/10 * * * *", opts, () => safe("Notion", () => notionConfigured() && syncNotion(db))),
+    new Cron("*/15 * * * *", opts, () => safe("ILIAS", () => config.iliasDir && syncIlias(db))),
+    // PDF-Text für die Suche in kleinen Häppchen, und PFERD beobachten (fertiger Lauf, abgelaufenes Passwort)
+    new Cron("*/3 * * * *", opts, () => safe("ILIAS-Text", () => config.iliasDir && processIlias(db))),
+    new Cron("* * * * *", opts, () => safe("PFERD", () => config.pferdDir && watchPferd(db))),
+    new Cron("*/10 * * * *", opts, () => safe("Notion", () => notionConfigured() && syncNotionAndPlan(db))),
     new Cron("7,22,37,52 6-21 * * *", opts, () => safe("Kalender-Abgleich", () => calendarWatch(db))),
+    // Campus-Kalender des KIT (nur wenn verbunden): dreimal täglich, tagsüber
+    new Cron("23 8,13,18 * * *", opts, () => safe("Campus-Kalender", () => casJob(db))),
   ];
   // Beim Start einmal Daten holen
   void safe("Start-Mensa", () => refreshMensa(db));
   void safe("Start-Wetter", () => getWeather(db, 25));
-  if (config.iliasDir) void safe("Start-ILIAS", () => scanIlias(db));
-  if (notionConfigured()) void safe("Start-Notion", () => syncNotion(db));
+  if (config.iliasDir) void safe("Start-ILIAS", () => syncIlias(db));
+  if (notionConfigured()) void safe("Start-Notion", () => syncNotionAndPlan(db));
   void startOfDay;
   return jobs;
 }

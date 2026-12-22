@@ -18,6 +18,8 @@ export const config = {
   userName: env("ORBIT_NAME", "Max")!,
   /** Ordner, in den PFERD die ILIAS-Dateien synchronisiert (im Container gemountet). */
   iliasDir: env("ORBIT_ILIAS_DIR"),
+  /** Ordner, in dem der PFERD-Container seinen Status ablegt und Anstöße von Orbit abholt (gemeinsam gemountet). */
+  pferdDir: env("ORBIT_PFERD_DIR"),
   google: {
     clientId: env("GOOGLE_CLIENT_ID"),
     clientSecret: env("GOOGLE_CLIENT_SECRET"),

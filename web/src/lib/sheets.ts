@@ -17,6 +17,10 @@ export interface Sheet {
   status: SheetStatus;
   kind: SheetKind;
   note: string | null;
+  /** geschätzter Aufwand in Minuten für den Lernplan; leer = Wert vom Fach oder Standard */
+  est_minutes?: number | null;
+  /** Aufwand, mit dem der Lernplan rechnet, und woher er kommt */
+  est?: { minutes: number; source: "sheet" | "subject" | "default" };
   notion_id: string | null;
   notion_url: string | null;
   subject: { id: number; code: string; color: string } | null;
@@ -56,6 +60,8 @@ export interface SheetSummary {
 }
 
 export interface SheetsData {
+  /** Aufwand pro Blatt je Fach (Schlüssel = Fach-ID), in Minuten */
+  sheetMinutes?: Record<string, number>;
   sheets: Sheet[];
   summary: SheetSummary[];
   notion: {

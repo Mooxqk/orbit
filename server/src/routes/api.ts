@@ -15,6 +15,7 @@ import type { SocialHub } from "../social.js";
 import { socialRoutes } from "./social.js";
 import { profileRoutes, type ProfileOpts } from "./profile.js";
 import { buildIcs, checkFeedSecret } from "../services/ics.js";
+import { syncMeetupsToGoogle } from "../services/meetup-sync.js";
 import { accountRoutes } from "./accounts-routes.js";
 import { briefingRoutes } from "./briefing.js";
 import { alltagRoutes } from "./alltag.js";
@@ -96,6 +97,7 @@ export function apiRoutes(db: Db, opts: { accounts?: AccountsApi; social?: Socia
     try {
       await google.exchangeCode(db, code);
       google.invalidateEventCache(db);
+      void syncMeetupsToGoogle(db, { scanOrphans: true }); // schon zugesagte Treffen nachtragen
       return c.redirect("/mehr/verbindungen?google=ok");
     } catch (e) {
       return c.redirect(`/mehr/verbindungen?google=${encodeURIComponent((e as Error).message)}`);
