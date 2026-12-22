@@ -50,6 +50,8 @@ export interface Sheet {
   status: SheetStatus;
   kind: SheetKind;
   note: string | null;
+  /** geschätzter Aufwand in Minuten für den Lernplan; leer = Wert vom Fach oder Standard */
+  est_minutes: number | null;
   notion_id: string | null;
   notion_url: string | null;
   notion_edited_at: string | null;
@@ -86,6 +88,7 @@ export interface SheetInput {
   status?: SheetStatus;
   kind?: SheetKind;
   note?: string | null;
+  est_minutes?: number | null;
 }
 
 /** Nummer aus „TGI - Übungsblatt 7“, „Blatt 07“, „Übung 3“ */
@@ -115,7 +118,7 @@ export function createSheet(db: Db, input: SheetInput, now = new Date()): Sheet 
   const number = input.number ?? (input.title ? sheetNumber(input.title) : null);
   const title = input.title?.trim() || (number ? `Blatt ${number}` : "Übungsblatt");
   const id = db.run(
-    "INSERT INTO sheets (subject_id, number, title, due_at, due_all_day, points, max_points, status, kind, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO sheets (subject_id, number, title, due_at, due_all_day, points, max_points, status, kind, note, est_minutes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     input.subject_id ?? null,
     number,
     title.slice(0, 120),
@@ -126,6 +129,7 @@ export function createSheet(db: Db, input: SheetInput, now = new Date()): Sheet 
     impliedStatus(input) ?? "open",
     input.kind ?? "normal",
     input.note?.trim().slice(0, 500) || null,
+    input.est_minutes ?? null,
     now.toISOString(),
     now.toISOString(),
   ).lastInsertRowid;
@@ -147,9 +151,10 @@ export function updateSheet(db: Db, id: number, patch: SheetInput, now = new Dat
     status: status ?? cur.status,
     kind: patch.kind ?? cur.kind,
     note: patch.note !== undefined ? patch.note?.trim().slice(0, 500) || null : cur.note,
+    est_minutes: patch.est_minutes !== undefined ? patch.est_minutes : cur.est_minutes,
   };
   db.run(
-    "UPDATE sheets SET subject_id = ?, number = ?, title = ?, due_at = ?, due_all_day = ?, points = ?, max_points = ?, status = ?, kind = ?, note = ?, updated_at = ? WHERE id = ?",
+    "UPDATE sheets SET subject_id = ?, number = ?, title = ?, due_at = ?, due_all_day = ?, points = ?, max_points = ?, status = ?, kind = ?, note = ?, est_minutes = ?, updated_at = ? WHERE id = ?",
     next.subject_id,
     next.number,
     next.title,
@@ -160,6 +165,7 @@ export function updateSheet(db: Db, id: number, patch: SheetInput, now = new Dat
     next.status,
     next.kind,
     next.note,
+    next.est_minutes,
     now.toISOString(),
     id,
   );

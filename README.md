@@ -32,7 +32,7 @@ Du sagst Orbit einmal, welche Fächer und Klausuren du hast. Orbit verteilt dann
 | Bereich | Wofür |
 |---|---|
 | Heute | Briefing, Tagesablauf, nächster Block, Abendcheck |
-| Lernen | Fächer mit Fortschritt, Lernplan (Blöcke ziehen zum Verschieben), Karteikarten, Altklausuren |
+| Lernen | Fächer mit Fortschritt, Lernplan (Blöcke ziehen zum Verschieben), Karteikarten, Altklausuren. Offene Übungsblätter mit Abgabe plant Orbit selbst ein: eine Woche vor der Abgabe, verteilt bis zum Vortag, mit deinem Aufwand pro Blatt (am Blatt oder im Schein-Ziel des Fachs, sonst drei Stunden). Gibst du das Blatt ab, verschwinden die Blöcke wieder. |
 | Zeit | Timer, Statistiken, Wochenziele |
 | Aufgaben | Alles mit Frist, auf Wunsch mit Notion abgeglichen |
 | Freunde | Status teilen, Mensa oder Lernen ausmachen, Gruppen wie das PSE-Team |

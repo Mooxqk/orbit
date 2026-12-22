@@ -4,6 +4,7 @@ import { useState } from "react";
 import { act, del, post, put, toast } from "../lib/api";
 import { useApi } from "../lib/useApi";
 import { useStore } from "../lib/store";
+import { navigate, useLocation } from "../lib/router";
 import { addDays, fromLocalInput, relDay, shortDate, startOfDay, toLocalInput, ymd } from "../lib/format";
 import {
   dayKey,
@@ -117,7 +118,19 @@ function SummaryCard({ s, onGoal }: { s: SheetSummary; onGoal: () => void }) {
 
 const numIn = (v: string) => (v.trim() ? Number(v.replace(",", ".")) : null);
 
-function GoalSheet({ s, goalSource, onClose }: { s: SheetSummary; goalSource: string | null; onClose: () => void }) {
+/** Aufwand für den Lernplan: Stunden im Eingabefeld, Minuten auf dem Server */
+const DEFAULT_SHEET_MINUTES = 180;
+const hoursText = (min: number | null | undefined) => (min ? String(Math.round((min / 60) * 100) / 100).replace(".", ",") : "");
+/** null = leer, undefined = ungültig */
+function minutesFromHours(v: string): number | null | undefined {
+  const h = numIn(v);
+  if (h == null) return null;
+  const m = Math.round(h * 60);
+  return Number.isFinite(m) && m >= 15 && m <= 1200 ? m : undefined;
+}
+const EST_RANGE_TEXT = "Der Aufwand pro Blatt liegt zwischen einer Viertelstunde und 20 Stunden.";
+
+function GoalSheet({ s, goalSource, minutes, onClose }: { s: SheetSummary; goalSource: string | null; minutes: number | null; onClose: () => void }) {
   const [mode, setMode] = useState<GoalKind>(s.mode ?? "points");
   const [points, setPoints] = useState(s.mode === "points" && s.target != null ? String(s.target) : "");
   const [pct, setPct] = useState(s.targetPct != null ? String(s.targetPct) : "50");
@@ -125,9 +138,12 @@ function GoalSheet({ s, goalSource, onClose }: { s: SheetSummary; goalSource: st
   const [passPct, setPassPct] = useState(s.passPct != null ? String(s.passPct) : "50");
   const [expected, setExpected] = useState(s.expected != null ? String(s.expected) : "");
   const [drop, setDrop] = useState(s.dropWorst ? String(s.dropWorst) : "");
+  const [hours, setHours] = useState(hoursText(minutes));
   const save = async (clear = false) => {
-    const values = [points, pct, required, passPct, expected, drop].filter((v) => v.trim());
+    const values = [points, pct, required, passPct, expected, drop, hours].filter((v) => v.trim());
     if (!clear && values.some((v) => Number.isNaN(Number(v.replace(",", "."))))) return toast("Bitte nur Zahlen eintragen.");
+    const est = minutesFromHours(hours);
+    if (!clear && est === undefined) return toast(EST_RANGE_TEXT);
     const body = clear
       ? { goal_kind: null, target_points: null, target_pct: null, required_sheets: null, pass_pct: null, drop_worst: null, expected_sheets: null }
       : {
@@ -137,7 +153,11 @@ function GoalSheet({ s, goalSource, onClose }: { s: SheetSummary; goalSource: st
           ...(mode === "pct" ? { target_pct: numIn(pct) } : {}),
           ...(mode === "sheets" ? { required_sheets: numIn(required), pass_pct: numIn(passPct) } : { drop_worst: numIn(drop) }),
         };
-    const r = await act(() => put<{ notionError: string | null }>(`/sheets/goals/${s.subjectId}`, body), clear ? "Ziel entfernt" : "Ziel gespeichert");
+    const r = await act(async () => {
+      // Aufwand pro Blatt gehört zum Lernplan, nicht zum Schein: nur ändern, wenn er sich geändert hat
+      if (!clear && est !== undefined && est !== minutes) await put(`/sheets/minutes/${s.subjectId}`, { minutes: est });
+      return put<{ notionError: string | null }>(`/sheets/goals/${s.subjectId}`, body);
+    }, clear ? "Ziel entfernt" : "Ziel gespeichert");
     if (r && "notionError" in r && r.notionError) toast(`In Orbit gespeichert, Notion meldet: ${r.notionError}`);
     if (r) onClose();
   };
@@ -187,6 +207,9 @@ function GoalSheet({ s, goalSource, onClose }: { s: SheetSummary; goalSource: st
             </Field>
           )}
         </div>
+        <Field label="Zeit pro Blatt in Stunden" hint={`Damit plant Orbit Lernblöcke vor jeder Abgabe. Leer: ${hoursText(DEFAULT_SHEET_MINUTES)} Stunden. Einzelne Blätter kannst du abweichend schätzen.`}>
+          <input className="input" inputMode="decimal" value={hours} placeholder={hoursText(DEFAULT_SHEET_MINUTES)} onChange={(e) => setHours(e.target.value)} />
+        </Field>
         {fromNotion && mode !== "points" && <div className="small muted">In Notion ({goalSource}) steht ein Punkteziel. Orbit rechnet hier mit deiner Wahl, Notion bleibt unverändert.</div>}
         <div className="small muted">Einzelne Blätter kannst du als Bonus oder „zählt nicht“ markieren: Blatt antippen.</div>
         <button className="btn primary block" onClick={() => void save()}>
@@ -204,7 +227,7 @@ function GoalSheet({ s, goalSource, onClose }: { s: SheetSummary; goalSource: st
 
 const KINDS: SheetKind[] = ["normal", "bonus", "excluded"];
 
-function SheetEditor({ sheet, defaults, onClose }: { sheet: Sheet | null; defaults?: { subject_id?: number; due?: Date }; onClose: () => void }) {
+function SheetEditor({ sheet, defaults, subjectMinutes, onClose }: { sheet: Sheet | null; defaults?: { subject_id?: number; due?: Date }; subjectMinutes: Record<string, number>; onClose: () => void }) {
   const { subjects } = useStore();
   const [subjectId, setSubjectId] = useState<number | null>(sheet?.subject_id ?? defaults?.subject_id ?? subjects[0]?.id ?? null);
   const [number, setNumber] = useState(sheet?.number != null ? String(sheet.number) : "");
@@ -216,8 +239,11 @@ function SheetEditor({ sheet, defaults, onClose }: { sheet: Sheet | null; defaul
   const [status, setStatus] = useState<SheetStatus>(sheet?.status ?? "open");
   const [kind, setKind] = useState<SheetKind>(sheet?.kind ?? "normal");
   const [note, setNote] = useState(sheet?.note ?? "");
+  const [hours, setHours] = useState(hoursText(sheet?.est_minutes));
   const save = async () => {
     if ([points, max, number].some((v) => v.trim() && Number.isNaN(numIn(v)))) return toast("Punkte und Nummer bitte als Zahl.");
+    const est = minutesFromHours(hours);
+    if (est === undefined || Number.isNaN(numIn(hours))) return toast(EST_RANGE_TEXT);
     const dueAt = !due ? null : allDay ? new Date(`${due.slice(0, 10)}T00:00`).toISOString() : fromLocalInput(due);
     const body = {
       subject_id: subjectId,
@@ -230,6 +256,7 @@ function SheetEditor({ sheet, defaults, onClose }: { sheet: Sheet | null; defaul
       status: numIn(points) != null && (status === "open" || status === "working" || status === "submitted") ? "graded" : status,
       kind,
       note: note.trim() || null,
+      est_minutes: est,
     };
     const r = await act(() => (sheet ? put<{ notionError: string | null }>(`/sheets/${sheet.id}`, body) : post<{ notionError: string | null }>("/sheets", body)), sheet ? "Gespeichert" : "Blatt angelegt");
     if (r && "notionError" in r && r.notionError) toast(`In Orbit gespeichert, Notion meldet: ${r.notionError}`);
@@ -299,6 +326,9 @@ function SheetEditor({ sheet, defaults, onClose }: { sheet: Sheet | null; defaul
             {kind === "bonus" ? "Punkte zählen obendrauf, das Blatt erhöht aber nicht das Ziel." : kind === "excluded" ? "Steht im Kalender, zählt aber nicht für den Schein (z. B. Probeklausur)." : "Zählt ganz normal für den Schein."}
           </div>
         </div>
+        <Field label="Aufwand in Stunden" hint="Damit plant Orbit Lernblöcke vor der Abgabe. Sobald du das Blatt abgibst, verschwinden sie.">
+          <input className="input" inputMode="decimal" value={hours} placeholder={hoursText((subjectId != null ? subjectMinutes[String(subjectId)] : undefined) ?? DEFAULT_SHEET_MINUTES)} onChange={(e) => setHours(e.target.value)} />
+        </Field>
         <Field label="Notiz">
           <textarea className="input" rows={2} value={note} maxLength={500} placeholder="z. B. Aufgabe 3 mit Lena zusammen" onChange={(e) => setNote(e.target.value)} />
         </Field>
@@ -894,6 +924,11 @@ export function Sheets() {
   const [goal, setGoal] = useState<SheetSummary | null>(null);
   const [series, setSeries] = useState(false);
   const [filter, setFilter] = useState<number | null>(null);
+  // Verweis aus dem Lernplan: /blaetter?blatt=12 öffnet das Blatt
+  const { query } = useLocation();
+  const wanted = Number(query.get("blatt")) || null;
+  const [seen, setSeen] = useState<number | null>(null);
+  const linked = wanted && seen !== wanted ? (data?.sheets.find((x) => x.id === wanted) ?? null) : null;
 
   if (error && !data) return <><PageHead title="Übungsblätter" /><ErrorBox error={error} onRetry={reload} /></>;
   if (!data) return <><PageHead title="Übungsblätter" /><Spinner /></>;
@@ -1033,8 +1068,22 @@ export function Sheets() {
         </>
       )}
 
-      {edit && <SheetEditor key={edit.sheet?.id ?? "neu"} sheet={edit.sheet} defaults={{ due: edit.due, subject_id: edit.subject_id }} onClose={() => setEdit(null)} />}
-      {goal && <GoalSheet s={goal} goalSource={data.notion.mapping?.goals?.sourceName ?? null} onClose={() => setGoal(null)} />}
+      {(edit || linked) && (
+        <SheetEditor
+          key={edit?.sheet?.id ?? linked?.id ?? "neu"}
+          sheet={edit ? edit.sheet : linked}
+          defaults={{ due: edit?.due, subject_id: edit?.subject_id }}
+          subjectMinutes={data.sheetMinutes ?? {}}
+          onClose={() => {
+            setEdit(null);
+            if (linked) {
+              setSeen(linked.id);
+              navigate("/blaetter", { replace: true });
+            }
+          }}
+        />
+      )}
+      {goal && <GoalSheet s={goal} goalSource={data.notion.mapping?.goals?.sourceName ?? null} minutes={data.sheetMinutes?.[String(goal.subjectId)] ?? null} onClose={() => setGoal(null)} />}
       {series && <SeriesSheet notion={Boolean(data.notion.mapping?.pushNew)} onClose={() => setSeries(false)} />}
     </>
   );

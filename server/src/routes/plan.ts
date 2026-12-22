@@ -69,7 +69,7 @@ export function planRoutes(db: Db) {
     // Geänderte Regeln gleich anwenden, wenn es schon einen Plan gibt (sonst merkt man nichts davon)
     let replanned = false;
     let changes: { added: number; removed: number; moved: number } | undefined;
-    if (JSON.stringify(study.getRules(db)) !== before && db.getSetting("planner.lastApplied", null) && upcomingExams(db).length > 0) {
+    if (JSON.stringify(study.getRules(db)) !== before && db.getSetting("planner.lastApplied", null) && study.hasPlanWork(db)) {
       const r = await study.applyPlan(db);
       replanned = true;
       changes = { added: r.plan.diff.added.length, removed: r.plan.diff.removed.length, moved: r.plan.diff.moved.length };

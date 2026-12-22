@@ -6,7 +6,7 @@ Für alle, die am Code arbeiten. Wie man Orbit benutzt, steht in der [README](..
 
 ```
 server/   Node 22 + TypeScript (Hono, eingebautes SQLite, Web Push, Cron-Jobs)
-  src/services/   mensa, weather, google, notion, planner, study, timetracking, tasks, cards, briefing, review, search, ics, push, ilias, jobs, library, anny, bib-run (Bib-Platz und Buchen), ai, ai-features, ai-briefing (KI auf Wunsch)
+  src/services/   mensa, weather, google, notion, planner, study, sheets und sheet-plan (Übungsblätter und ihre Lernblöcke), timetracking, tasks, cards, briefing, review, search, ics, push, ilias, jobs, library, anny, bib-run (Bib-Platz und Buchen), ai, ai-features, ai-briefing (KI auf Wunsch)
   src/routes/     REST-API unter /api
   src/doctor.ts   Einrichtungsprüfung im Terminal (docker compose exec orbit node dist/doctor.js)
   test/           Tests (Vitest), inkl. echtem Mensa-Ausschnitt als Testdaten

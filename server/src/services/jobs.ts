@@ -11,7 +11,7 @@ import { lunchWindow, rainHints } from "./hints.js";
 import { inQuietHours, sendPush } from "./push.js";
 import { refreshMensa, shortTitle } from "./mensa.js";
 import { scanIlias } from "./ilias.js";
-import { applyPlan, markMissed, NIGHTLY_AT, replanIfCalendarChanged, StudyBlock } from "./study.js";
+import { applyPlan, hasPlanWork, markMissed, NIGHTLY_AT, replanAfterSheetChange, replanIfCalendarChanged, StudyBlock } from "./study.js";
 import { runningEntry } from "./timetracking.js";
 import { Task } from "./tasks.js";
 import { dueDeadlineReminders, listSubjects, markDeadlineReminderSent, upcomingExams } from "./subjects.js";
@@ -367,7 +367,7 @@ export async function tick(db: Db, now = new Date()) {
     await safe("Nachtlauf", async () => {
       const missed = markMissed(db, now);
       const auto = db.getSetting<boolean>("planner.autoReplan", true);
-      if (auto && upcomingExams(db, now).length > 0 && db.getSetting("planner.lastApplied", null)) {
+      if (auto && hasPlanWork(db, now) && db.getSetting("planner.lastApplied", null)) {
         const r = await applyPlan(db, now);
         if (missed > 0 && !inQuietHours(db, now)) {
           await sendPush(db, { title: "Lernplan angepasst", body: `${missed} verpasste Blöcke neu eingeplant. ${r.plan.unplaced.length ? "Achtung: nicht alles passt mehr." : "Der Plan geht noch auf."}`, url: "/lernen" });
@@ -375,6 +375,14 @@ export async function tick(db: Db, now = new Date()) {
       }
     });
   }
+}
+
+/** Notion abgleichen. Haben sich dabei Übungsblätter geändert, passt Orbit den Lernplan gleich an. */
+async function syncNotionAndPlan(db: Db) {
+  const r = await syncNotion(db);
+  const s = r.sheets;
+  if (s && s.imported + s.updated + s.removed > 0) await replanAfterSheetChange(db);
+  return r;
 }
 
 /**
@@ -423,14 +431,14 @@ export function startJobs(db: Db) {
     new Cron("15 6,10 * * 1-5", opts, () => safe("Mensa", () => refreshMensa(db))),
     new Cron("*/30 * * * *", opts, () => safe("Wetter", () => getWeather(db, 25))),
     new Cron("*/15 * * * *", opts, () => safe("ILIAS", () => config.iliasDir && scanIlias(db))),
-    new Cron("*/10 * * * *", opts, () => safe("Notion", () => notionConfigured() && syncNotion(db))),
+    new Cron("*/10 * * * *", opts, () => safe("Notion", () => notionConfigured() && syncNotionAndPlan(db))),
     new Cron("7,22,37,52 6-21 * * *", opts, () => safe("Kalender-Abgleich", () => calendarWatch(db))),
   ];
   // Beim Start einmal Daten holen
   void safe("Start-Mensa", () => refreshMensa(db));
   void safe("Start-Wetter", () => getWeather(db, 25));
   if (config.iliasDir) void safe("Start-ILIAS", () => scanIlias(db));
-  if (notionConfigured()) void safe("Start-Notion", () => syncNotion(db));
+  if (notionConfigured()) void safe("Start-Notion", () => syncNotionAndPlan(db));
   void startOfDay;
   return jobs;
 }

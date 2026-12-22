@@ -363,6 +363,12 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (meetup_id, account)
   );
   `,
+  // 17: Übungsblätter im Lernplan: geschätzter Aufwand am Blatt, Lernblöcke verweisen auf ihr Blatt
+  `
+  ALTER TABLE sheets ADD COLUMN est_minutes INTEGER;
+  ALTER TABLE study_blocks ADD COLUMN sheet_id INTEGER REFERENCES sheets(id) ON DELETE SET NULL;
+  CREATE INDEX IF NOT EXISTS study_blocks_sheet ON study_blocks(sheet_id);
+  `,
 ];
 
 export class Db {

@@ -6,6 +6,9 @@ import { listSubjects, upcomingExams } from "./subjects.js";
 import { calendarBusy, examStatus, getBlock, getRules, listBlocks } from "./study.js";
 import { examProgress } from "./story.js";
 import { listMilestones, projectWeeklyMinutes } from "./projects.js";
+import { getSheet } from "./sheets.js";
+import { sheetCreditMinutes, sheetEstimate, sheetLabel, subjectSheetMinutes, SHEET_DEFAULT_MINUTES } from "./sheet-plan.js";
+import { SHEET_LEAD_DAYS } from "./planner.js";
 
 export interface BlockWhy {
   blockId: number;
@@ -13,6 +16,8 @@ export interface BlockWhy {
   sentences: string[];
   /** Kurze Fakten zum Fach, für eine Zeile unter dem Text */
   facts: { label: string; value: string }[];
+  /** Verweis in der App, z. B. auf das Übungsblatt */
+  link?: { label: string; url: string };
 }
 
 const dm = (d: Date) => `${d.getDate()}.${d.getMonth() + 1}.`;
@@ -54,6 +59,9 @@ export function explainBlock(db: Db, id: number, now = new Date()): BlockWhy | n
     facts.unshift({ label: "Block", value: `${day === ymd(now) ? "heute" : dm(start)} ${hm(start)}–${hm(new Date(b.end_at))}` }, { label: "Pro Woche", value: formatDuration(weekly) });
     return { blockId: b.id, title: b.title, sentences: out, facts };
   }
+
+  // Übungsblatt: Abgabe, Aufwand und was noch offen ist
+  if (b.kind === "sheet") return explainSheetBlock(db, b, now);
 
   // 1. Was für ein Block ist das?
   if (b.pinned) {
@@ -128,6 +136,50 @@ export function explainBlock(db: Db, id: number, now = new Date()): BlockWhy | n
   }
   facts.unshift({ label: "Block", value: `${day === ymd(now) ? "heute" : dm(start)} ${hm(start)}–${hm(new Date(b.end_at))}` });
   return { blockId: b.id, title: b.title, sentences: out, facts };
+}
+
+/** Erklärung für einen Arbeitsblock an einem Übungsblatt */
+function explainSheetBlock(db: Db, b: NonNullable<ReturnType<typeof getBlock>>, now: Date): BlockWhy {
+  const rules = getRules(db);
+  const code = listSubjects(db, true).find((s) => s.id === b.subject_id)?.code ?? "Das Fach";
+  const start = new Date(b.start_at);
+  const day = ymd(start);
+  const out: string[] = [];
+  const facts: BlockWhy["facts"] = [{ label: "Block", value: `${day === ymd(now) ? "heute" : dm(start)} ${hm(start)}–${hm(new Date(b.end_at))}` }];
+  const sheet = b.sheet_id ? getSheet(db, b.sheet_id) : undefined;
+  if (b.pinned) out.push(`Diesen Block hast du selbst hierhin gezogen. Orbit lässt ihn beim Neuplanen da liegen.`);
+  if (!sheet) {
+    out.push(`Das Übungsblatt zu diesem Block gibt es nicht mehr. Beim nächsten Neuplanen verschwindet der Block.`);
+    return { blockId: b.id, title: b.title, sentences: out, facts };
+  }
+  const label = sheetLabel(sheet);
+  const due = sheet.due_at ? new Date(sheet.due_at) : null;
+  const est = sheetEstimate(sheet, subjectSheetMinutes(db));
+  const done = Math.round(sheetCreditMinutes(db, now).get(sheet.id) ?? 0);
+  const open = Math.max(0, est.minutes - done);
+  if (due) {
+    const left = Math.round((startOfDay(due).getTime() - startOfDay(start).getTime()) / 86_400_000);
+    const when = sheet.due_all_day ? dm(due) : `${dm(due)} um ${hm(due)} Uhr`;
+    facts.push({ label: "Abgabe", value: sheet.due_all_day ? dm(due) : `${dm(due)} ${hm(due)}` });
+    out.push(`${code} ${label} ist am ${when} fällig, das ${left <= 0 ? "ist der Tag dieses Blocks" : left === 1 ? "ist einen Tag nach diesem Block" : `sind ${left} Tage nach diesem Block`}. Orbit legt die Arbeit davor, damit du nicht in der Nacht vor der Abgabe sitzt.`);
+  }
+  facts.push({ label: "Aufwand", value: formatDuration(est.minutes) }, { label: "Noch offen", value: formatDuration(open) });
+  out.push(
+    est.source === "sheet"
+      ? `Der Aufwand von ${formatDuration(est.minutes)} ist deine Schätzung für dieses Blatt.`
+      : est.source === "subject"
+        ? `Der Aufwand von ${formatDuration(est.minutes)} ist deine Schätzung für Blätter in ${code}. Am Blatt selbst kannst du ihn anpassen.`
+        : `Orbit rechnet ohne deine Angabe mit ${formatDuration(SHEET_DEFAULT_MINUTES)} pro Blatt. Trag am Blatt oder im Schein-Ziel von ${code} ein, wie lange du wirklich brauchst.`,
+  );
+  if (done > 0) out.push(`Davon sind schon ${formatDuration(done)} erledigt oder fest eingeplant.`);
+  out.push(
+    rules.spread
+      ? `Die Blöcke verteilt Orbit auf die Tage bis zum Vortag der Abgabe, frühestens ${SHEET_LEAD_DAYS} Tage vorher (angefangene Blätter ab sofort). Wird die Zeit knapp, rückt es vor anderen Stoff.`
+      : `Orbit plant das Blatt so früh wie möglich, frühestens ${SHEET_LEAD_DAYS} Tage vor der Abgabe.`,
+  );
+  out.push(`Sobald du das Blatt als abgegeben markierst, räumt Orbit die übrigen Blöcke weg.`);
+  if (!b.pinned) out.push(`Die Uhrzeit ist eine freie Lücke in deinen Lernzeiten, mit ${rules.bufferMinutes} Minuten Abstand zu Terminen. Passt sie dir nicht, zieh den Block im Wochenplan woanders hin.`);
+  return { blockId: b.id, title: b.title, sentences: out, facts, link: { label: `${code} ${label} öffnen`, url: `/blaetter?blatt=${sheet.id}` } };
 }
 
 const WD = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];

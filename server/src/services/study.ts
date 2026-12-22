@@ -1,6 +1,6 @@
 import { HttpError, netErrorText } from "../lib/http.js";
 import type { Db } from "../db.js";
-import { addDays, Interval, MINUTE, parseYmd, startOfDay, ymd } from "../lib/time.js";
+import { addDays, hm, Interval, MINUTE, parseYmd, startOfDay, ymd } from "../lib/time.js";
 import { dropFreeLectures, isSeatBooking } from "./lectures.js";
 import { campusDays, commuteMinutes, travelIntervals } from "./travel.js";
 import { BlockPart, DEFAULT_RULES, planStudy, PlannedBlock, PlannerExam, PlannerInput, PlannerProject, PlannerReview, PlannerRules, PlannerTopic, PlanResult, REVIEW_ONLY_SHARE, spacedReviewDates } from "./planner.js";
@@ -10,6 +10,8 @@ import * as time from "./timetracking.js";
 import { practiceFiles } from "./practice.js";
 import { listMilestones, projectWeeklyMinutes } from "./projects.js";
 import { meetupEvents } from "../social.js";
+import { isWorkable, plannerSheets, sheetLabel } from "./sheet-plan.js";
+import { listSheets, type Sheet } from "./sheets.js";
 
 export interface StudyBlock {
   id: number;
@@ -23,6 +25,8 @@ export interface StudyBlock {
   gcal_event_id: string | null;
   reminded: number;
   parts: string | null;
+  /** Bei Blöcken der Art „sheet“: das Übungsblatt, an dem gearbeitet wird */
+  sheet_id?: number | null;
   /** 1 = von Hand verschoben, bleibt beim Neuplanen liegen */
   pinned?: number;
   /** Bei „teilweise“: so viele Minuten wurden wirklich gelernt (Timer oder Angabe); leer = halbe Blocklänge */
@@ -252,7 +256,7 @@ export function buildPlannerInput(db: Db, now: Date, busy: Interval[]): PlannerI
       now.toISOString(),
     )
     .map((b) => ({ subjectId: b.subject_id, start: new Date(b.start_at) }));
-  const previous = futurePlanned(db, now).map((b) => ({ start: new Date(b.start_at), subjectId: b.subject_id, kind: b.kind }));
+  const previous = futurePlanned(db, now).map((b) => ({ start: new Date(b.start_at), subjectId: b.subject_id, kind: b.kind, sheetId: b.sheet_id ?? null }));
   return {
     now,
     rules: getRules(db),
@@ -265,7 +269,13 @@ export function buildPlannerInput(db: Db, now: Date, busy: Interval[]): PlannerI
     daysOff: getDaysOff(db, now),
     extraDays: getExtraDays(db, now),
     projects: plannerProjects(db, now),
+    sheets: plannerSheets(db, now),
   };
+}
+
+/** Gibt es etwas zu planen? Eine kommende Klausur oder ein offenes Übungsblatt mit Abgabe. */
+export function hasPlanWork(db: Db, now = new Date()): boolean {
+  return upcomingExams(db, now).length > 0 || plannerSheets(db, now).length > 0;
 }
 
 /** Projektfächer (PSE) mit offenen, datierten Meilensteinen und ihrem Wochenziel */
@@ -340,6 +350,38 @@ export function diffPlan(old: StudyBlock[], next: PlannedBlock[]): PlanDiff {
   removed.sort(byStart);
   moved.sort((x, y) => x.to.start.localeCompare(y.to.start));
   return { added, removed, moved, kept };
+}
+
+/**
+ * Offene Blätter-Blöcke in der Zukunft, deren Blatt erledigt, gelöscht oder ohne Abgabe ist (auch angeheftete):
+ * Wer das Blatt abgegeben hat, braucht die Arbeitsblöcke nicht mehr.
+ */
+function staleSheetBlocks(db: Db, now: Date): StudyBlock[] {
+  const rows = db.all<StudyBlock>("SELECT * FROM study_blocks WHERE kind = 'sheet' AND status = 'planned' AND start_at > ?", now.toISOString());
+  const sheets = new Map(listSheets(db).map((x) => [x.id, x]));
+  return rows.filter((b) => {
+    const sh = b.sheet_id ? sheets.get(b.sheet_id) : undefined;
+    return !sh || !isWorkable(sh) || !sh.due_at;
+  });
+}
+
+/**
+ * Nach einer Änderung an einem Übungsblatt (neu, Abgabe verschoben, abgegeben, gelöscht): neu planen, wenn der
+ * Lernplan schon läuft, sonst nur die Blöcke erledigter Blätter wegräumen. Läuft nacheinander mit allem
+ * anderen (applyPlan und der Kalenderabgleich sind seriell), also keine doppelten Kalendereinträge.
+ */
+export async function replanAfterSheetChange(db: Db, now = new Date()): Promise<{ replanned: boolean; removed: number }> {
+  if (db.getSetting("planner.lastApplied", null) && db.getSetting<boolean>("planner.autoReplan", true)) {
+    const r = await applyPlan(db, now);
+    return { replanned: true, removed: r.removed };
+  }
+  return serialized(async () => {
+    const stale = staleSheetBlocks(db, now);
+    for (const b of stale) db.run("DELETE FROM study_blocks WHERE id = ?", b.id);
+    const ids = stale.map((b) => b.gcal_event_id).filter((x): x is string => Boolean(x));
+    if (ids.length) await syncBlocksNow(db, ids, []);
+    return { replanned: false, removed: stale.length };
+  });
 }
 
 /** Zukünftige offene Blöcke, die der Planer neu verteilen darf (von Hand verschobene bleiben liegen). */
@@ -541,7 +583,9 @@ function planHorizon(db: Db, now: Date): Date {
   const last = exams.length ? new Date(exams[exams.length - 1].starts_at) : addDays(now, 1);
   // Projektarbeit (PSE) geht bis zum letzten Meilenstein, auch nach der letzten Klausur
   const ms = plannerProjects(db, now).flatMap((p) => p.milestones.map((m) => m.due.getTime()));
-  return new Date(Math.max(last.getTime(), ...ms));
+  // Übungsblätter bis zur letzten Abgabe
+  const sheets = plannerSheets(db, now).map((x) => x.due.getTime() + (x.allDay ? 86_400_000 : 0));
+  return new Date(Math.max(last.getTime(), ...ms, ...sheets));
 }
 
 /** Kommende Termine als „Beginn|Ende“, um Änderungen im Kalender zu bemerken */
@@ -564,7 +608,7 @@ export function calendarChanges(stored: string[], current: string[], now: Date):
 export async function replanIfCalendarChanged(db: Db, now = new Date()): Promise<{ changed: boolean; added: number; removed: number; result?: ApplyResult }> {
   const none = { changed: false, added: 0, removed: 0 };
   if (!db.getSetting("planner.lastApplied", null) || !db.getSetting<boolean>("planner.autoReplan", true)) return none;
-  if (upcomingExams(db, now).length === 0) return none;
+  if (!hasPlanWork(db, now)) return none;
   const { busy, calendarError, calendarMissing } = await calendarBusy(db, now, planHorizon(db, now));
   if (calendarError && !calendarMissing) return none;
   const current = busyKeys(busy, now);
@@ -643,6 +687,9 @@ export function applyPlan(db: Db, now = new Date()): Promise<ApplyResult> {
 async function applyPlanNow(db: Db, now: Date): Promise<ApplyResult> {
   const { busyKeys: keys, ...plan } = await previewWithBusy(db, now);
   if (keys) db.setSetting("planner.busyKeys", keys);
+  // Blätter, die erledigt oder gelöscht sind: ihre offenen Blöcke fallen weg, auch angeheftete
+  const stale = staleSheetBlocks(db, now);
+  for (const b of stale) db.run("DELETE FROM study_blocks WHERE id = ?", b.id);
   const old = futurePlanned(db, now);
   const bySlot = new Map<string, StudyBlock>();
   for (const o of old) if (!bySlot.has(`${o.start_at}|${o.end_at}`)) bySlot.set(`${o.start_at}|${o.end_at}`, o);
@@ -655,14 +702,14 @@ async function applyPlanNow(db: Db, now: Date): Promise<ApplyResult> {
       const o = bySlot.get(`${b.start.toISOString()}|${b.end.toISOString()}`);
       if (o && !keep.has(o.id)) {
         keep.add(o.id);
-        if (o.subject_id !== b.subjectId || o.topic_id !== b.topicId || o.kind !== b.kind || o.title !== b.title || (o.parts ?? null) !== parts) {
-          db.run("UPDATE study_blocks SET subject_id = ?, topic_id = ?, kind = ?, title = ?, parts = ?, reminded = 0 WHERE id = ?", b.subjectId, b.topicId, b.kind, b.title, parts, o.id);
+        if (o.subject_id !== b.subjectId || o.topic_id !== b.topicId || o.kind !== b.kind || o.title !== b.title || (o.parts ?? null) !== parts || (o.sheet_id ?? null) !== (b.sheetId ?? null)) {
+          db.run("UPDATE study_blocks SET subject_id = ?, topic_id = ?, kind = ?, title = ?, parts = ?, sheet_id = ?, reminded = 0 WHERE id = ?", b.subjectId, b.topicId, b.kind, b.title, parts, b.sheetId ?? null, o.id);
           if (o.gcal_event_id) changed.push(o.id);
         }
         continue;
       }
       db.run(
-        "INSERT INTO study_blocks(subject_id, topic_id, kind, title, start_at, end_at, status, parts, created_at) VALUES(?, ?, ?, ?, ?, ?, 'planned', ?, ?)",
+        "INSERT INTO study_blocks(subject_id, topic_id, kind, title, start_at, end_at, status, parts, sheet_id, created_at) VALUES(?, ?, ?, ?, ?, ?, 'planned', ?, ?, ?)",
         b.subjectId,
         b.topicId,
         b.kind,
@@ -670,12 +717,13 @@ async function applyPlanNow(db: Db, now: Date): Promise<ApplyResult> {
         b.start.toISOString(),
         b.end.toISOString(),
         parts,
+        b.sheetId ?? null,
         ts,
       );
     }
     for (const o of old) if (!keep.has(o.id)) db.run("DELETE FROM study_blocks WHERE id = ?", o.id);
   });
-  const removed = old.filter((o) => !keep.has(o.id));
+  const removed = [...old.filter((o) => !keep.has(o.id)), ...stale];
   db.setSetting("planner.lastApplied", { at: new Date().toISOString(), blocks: plan.blocks.length });
   db.setSetting("planner.lastReport", { at: new Date().toISOString(), exams: plan.exams, unplaced: plan.unplaced, calendarError: plan.calendarError });
   const sync = await syncBlocksNow(
@@ -686,11 +734,26 @@ async function applyPlanNow(db: Db, now: Date): Promise<ApplyResult> {
   return { created: plan.blocks.length, removed: removed.length, kept: keep.size, synced: sync.ok, syncError: sync.error, plan };
 }
 
-function blockDescription(b: StudyBlock, topics: Map<number, { title: string }>): string {
+const dmy = (d: Date) => `${d.getDate()}.${d.getMonth() + 1}.`;
+
+/** Beschreibung im Kalender: welches Blatt, wann die Abgabe ist */
+function sheetBlockDescription(sheet: Sheet | undefined): string {
+  const due = sheet?.due_at ? new Date(sheet.due_at) : null;
+  return [
+    sheet ? `Übungsblatt bearbeiten: ${sheetLabel(sheet)}.` : "Übungsblatt bearbeiten.",
+    due ? `Abgabe: ${dmy(due)}${sheet!.due_all_day ? "" : ` um ${hm(due)} Uhr`}.` : "",
+    "Geplant von Orbit. Abhaken oder verschieben in der App.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function blockDescription(b: StudyBlock, topics: Map<number, { title: string }>, sheets: Map<number, Sheet>): string {
   const topic = b.topic_id ? topics.get(b.topic_id) : undefined;
   const parts = parseParts(b.parts);
   const topicLine =
     parts.length > 1 ? `Themen: ${parts.map((p) => `${(p.topicId && topics.get(p.topicId)?.title) || "Stoff"} (${Math.round(p.minutes)} min)`).join(", ")}` : topic ? `Thema: ${topic.title}` : "";
+  if (b.kind === "sheet") return sheetBlockDescription(b.sheet_id ? sheets.get(b.sheet_id) : undefined);
   return [
     b.kind === "exam_prep"
       ? b.title.endsWith(" rechnen")
@@ -725,11 +788,12 @@ async function syncBlocksNow(db: Db, removeEventIds: string[], changedBlockIds: 
       pendingDeletes.shift();
     }
     const topics = new Map(listTopics(db).map((t) => [t.id, t]));
+    const sheets = new Map(listSheets(db).map((x) => [x.id, x]));
     for (const id of changedBlockIds) {
       const b = getBlock(db, id);
       if (!b?.gcal_event_id || b.status !== "planned") continue;
       try {
-        await google.patchOrbitEvent(db, calId, b.gcal_event_id, { title: b.title, description: blockDescription(b, topics) });
+        await google.patchOrbitEvent(db, calId, b.gcal_event_id, { title: b.title, description: blockDescription(b, topics, sheets) });
       } catch (e) {
         // Eintrag fehlt in Google (gelöscht): neu anlegen lassen
         const st = (e as { status?: number }).status;
@@ -739,7 +803,7 @@ async function syncBlocksNow(db: Db, removeEventIds: string[], changedBlockIds: 
     }
     const pending = db.all<StudyBlock>("SELECT * FROM study_blocks WHERE end_at > ? AND status = 'planned' AND gcal_event_id IS NULL ORDER BY start_at", new Date().toISOString());
     for (const b of pending) {
-      const eventId = await google.insertOrbitEvent(db, calId, { title: b.title, description: blockDescription(b, topics), start: new Date(b.start_at), end: new Date(b.end_at), blockId: b.id });
+      const eventId = await google.insertOrbitEvent(db, calId, { title: b.title, description: blockDescription(b, topics, sheets), start: new Date(b.start_at), end: new Date(b.end_at), blockId: b.id });
       db.run("UPDATE study_blocks SET gcal_event_id = ? WHERE id = ?", eventId, b.id);
       created++;
     }
@@ -811,7 +875,7 @@ export function syncBlockTime(db: Db, b: StudyBlock, status: StudyBlock["status"
   // Vorab abgehakt (früher gelernt als geplant): die Zeit endet jetzt statt in der Zukunft
   const from = start > now ? new Date(now.getTime() - minutes * MINUTE) : start;
   const activity =
-    b.kind === "review" ? "Wiederholung" : b.kind === "exam_prep" ? (/ rechnen$/.test(b.title) ? "Altklausur" : "Wiederholung") : b.kind === "project" ? "Programmieren" : "Lernen";
+    b.kind === "review" ? "Wiederholung" : b.kind === "exam_prep" ? (/ rechnen$/.test(b.title) ? "Altklausur" : "Wiederholung") : b.kind === "project" ? "Programmieren" : b.kind === "sheet" ? "Übungsblatt" : "Lernen";
   db.run(
     "INSERT INTO time_entries(subject_id, activity, topic_id, block_id, start_at, end_at, note, source) VALUES(?, ?, ?, ?, ?, ?, ?, 'plan')",
     b.subject_id,
@@ -874,7 +938,7 @@ export async function updateBlockStatus(db: Db, id: number, status: StudyBlock["
   if (!prev || !b) return undefined;
   let replanned = false;
   const recovered = prev.status === "missed" && (status === "done" || status === "partial");
-  if (recovered && db.getSetting<boolean>("planner.autoReplan", true) && db.getSetting("planner.lastApplied", null) && upcomingExams(db, now).length > 0) {
+  if (recovered && db.getSetting<boolean>("planner.autoReplan", true) && db.getSetting("planner.lastApplied", null) && hasPlanWork(db, now)) {
     await applyPlan(db, now);
     replanned = true;
   }
@@ -952,7 +1016,7 @@ export async function setDaysOff(db: Db, dates: string[], off: boolean, reason: 
   }
   let replanned = false;
   let unplacedMinutes = 0;
-  if (db.getSetting("planner.lastApplied", null) && upcomingExams(db, now).length > 0) {
+  if (db.getSetting("planner.lastApplied", null) && hasPlanWork(db, now)) {
     const r = await applyPlan(db, now);
     replanned = true;
     unplacedMinutes = r.plan.unplaced.reduce((sum, u) => sum + u.minutes, 0);

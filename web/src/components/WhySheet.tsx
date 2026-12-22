@@ -1,6 +1,7 @@
 // „Warum dieser Block?“: zeigt, nach welchen Regeln der Planer einen Block gelegt hat.
 import { useApi } from "../lib/useApi";
 import { toast } from "../lib/api";
+import { Link } from "../lib/router";
 import { Sheet, Spinner } from "./ui";
 
 interface BlockWhy {
@@ -8,6 +9,8 @@ interface BlockWhy {
   title: string;
   sentences: string[];
   facts: { label: string; value: string }[];
+  /** Verweis in der App, z. B. auf das Übungsblatt */
+  link?: { label: string; url: string };
 }
 
 export function WhySheet({ blockId, onClose }: { blockId: number | null; onClose: () => void }) {
@@ -40,6 +43,11 @@ function WhyBody({ id }: { id: number }) {
           {s}
         </p>
       ))}
+      {data.link && (
+        <Link className="btn block" to={data.link.url}>
+          {data.link.label}
+        </Link>
+      )}
       <div className="small muted" style={{ borderTop: "1px solid var(--line)", paddingTop: 12 }}>
         Kommt dir der Block komisch vor? Kopier die Details und schick sie Claude im Chat. Termine stehen darin nur als Uhrzeiten.
       </div>
