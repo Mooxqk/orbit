@@ -50,7 +50,7 @@ describe("Sicherungen", () => {
     db.close();
     // Stand vor Migration 6 nachbauen
     const raw = new DatabaseSync(file);
-    raw.exec("DROP INDEX study_blocks_sheet; ALTER TABLE study_blocks DROP COLUMN sheet_id; ALTER TABLE study_blocks DROP COLUMN pinned; ALTER TABLE study_blocks DROP COLUMN done_minutes; ALTER TABLE exams DROP COLUMN register_by; ALTER TABLE exams DROP COLUMN withdraw_by; ALTER TABLE exams DROP COLUMN registered; ALTER TABLE exams DROP COLUMN reminders_sent; DROP TABLE modules; DROP TABLE milestones; ALTER TABLE subjects DROP COLUMN kind; DROP TABLE meetup_invites; DROP TABLE meetups; DROP TABLE sheets; DROP TABLE sheet_goals; PRAGMA user_version = 5;");
+    raw.exec("DROP INDEX study_blocks_sheet; ALTER TABLE study_blocks DROP COLUMN sheet_id; ALTER TABLE study_blocks DROP COLUMN pinned; ALTER TABLE study_blocks DROP COLUMN done_minutes; ALTER TABLE exams DROP COLUMN register_by; ALTER TABLE exams DROP COLUMN withdraw_by; ALTER TABLE exams DROP COLUMN registered; ALTER TABLE exams DROP COLUMN reminders_sent; DROP TABLE modules; DROP TABLE milestones; ALTER TABLE subjects DROP COLUMN kind; DROP TABLE meetup_invites; DROP TABLE meetups; DROP TABLE sheets; DROP TABLE sheet_goals; ALTER TABLE ilias_files DROP COLUMN kind; ALTER TABLE ilias_files DROP COLUMN auto_sheet; DROP TABLE ilias_text; PRAGMA user_version = 5;");
     raw.close();
     const again = new Db(file);
     const saved = fs.readdirSync(backupDir(file)).filter((f) => f.startsWith("orbit-vor-update-") && f.endsWith("-v5.db"));

@@ -1,4 +1,6 @@
 import type { Db } from "../db.js";
+import { norm } from "../lib/norm.js";
+import { searchIliasText } from "./ilias-text.js";
 
 export interface SearchHit {
   type: "task" | "topic" | "subject" | "exam" | "note" | "file";
@@ -13,15 +15,7 @@ export interface SearchHit {
   score: number;
 }
 
-/** Klein, ohne Akzente: "Übung" -> "ubung", "Lösung" -> "losung". */
-export function norm(s: string): string {
-  return s
-    .toLocaleLowerCase("de-DE")
-    .replace(/ß/g, "ss")
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .replace(/[_\-./]+/g, " ");
-}
+export { norm };
 
 function score(text: string, words: string[]): number {
   const t = norm(text);
@@ -113,6 +107,25 @@ export function search(db: Db, q: string, limitPerType = 6): SearchHit[] {
       score: score(`${f.rel_path} ${codeOf(f.subject_id) ?? ""}`, words),
     })),
   );
+
+  // Treffer im Text der PDFs (nur Dateien, die nicht schon über den Namen gefunden wurden)
+  if (norm(q).length >= 3) {
+    const known = new Set(hits.filter((h) => h.type === "file").map((h) => h.id));
+    hits.push(
+      ...searchIliasText(db, words, limitPerType)
+        .filter((f) => !known.has(f.id))
+        .map((f) => ({
+          type: "file" as const,
+          id: f.id,
+          title: f.name,
+          sub: `ILIAS · im Text${f.snippet ? `: ${f.snippet}` : ""}`,
+          href: `/api/ilias/files/${f.id}/download`,
+          external: true,
+          subjectId: f.subject_id,
+          score: 1,
+        })),
+    );
+  }
 
   return hits;
 }

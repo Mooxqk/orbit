@@ -53,7 +53,7 @@ export function installAccountConfig() {
   if (installed) return;
   installed = true;
   envName = config.userName;
-  const base = { userName: config.userName, password: config.password, iliasDir: config.iliasDir, notionToken: config.notion.token };
+  const base = { userName: config.userName, password: config.password, iliasDir: config.iliasDir, pferdDir: config.pferdDir, notionToken: config.notion.token };
   const friend = () => currentAccount()?.owner === false;
   Object.defineProperty(config, "userName", {
     get: () => (friend() ? currentAccount()!.name : base.userName),
@@ -68,6 +68,11 @@ export function installAccountConfig() {
   Object.defineProperty(config, "iliasDir", {
     get: () => (friend() ? undefined : base.iliasDir),
     set: (v: string | undefined) => (base.iliasDir = v),
+    enumerable: true,
+  });
+  Object.defineProperty(config, "pferdDir", {
+    get: () => (friend() ? undefined : base.pferdDir),
+    set: (v: string | undefined) => (base.pferdDir = v),
     enumerable: true,
   });
   Object.defineProperty(config.notion, "token", {

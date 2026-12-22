@@ -65,7 +65,7 @@ export const GROUPS: NavGroup[] = [
       { to: "/bib", label: "Bib-Platz", sub: "Lernplätze bei anny planen und buchen", icon: IconSeat },
       { to: "/mehr/studium", label: "Noten und ECTS", short: "Noten, ECTS", sub: "ECTS, Notenschnitt, frühere Semester", icon: IconGrad },
       { to: "/rueckblick", label: "Wochenrückblick", short: "Rückblick", sub: "Lernzeit, Ziele und Ausblick pro Woche", icon: IconChart },
-      { to: "/mehr/ilias", label: "ILIAS-Dateien", short: "ILIAS", sub: "Neue Dateien aus PFERD", icon: IconFile, ownerOnly: true },
+      { to: "/mehr/ilias", label: "ILIAS-Dateien", short: "ILIAS", sub: "Neue Dateien und Stand von PFERD", icon: IconFile, ownerOnly: true },
       { to: "/mehr/notion", label: "Notion", sub: "Notizen, Stofflisten, Aufgaben", icon: IconNote, ownerOnly: true },
     ],
   },

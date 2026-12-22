@@ -363,13 +363,24 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (meetup_id, account)
   );
   `,
-  // 17: Übungsblätter im Lernplan: geschätzter Aufwand am Blatt, Lernblöcke verweisen auf ihr Blatt
+  // 17: ILIAS: Art der Datei (Folien, Übungsblatt, Klausur …), Blatt aus der Datei anlegen, Text der PDFs für die Suche
+  `
+  ALTER TABLE ilias_files ADD COLUMN kind TEXT;
+  ALTER TABLE ilias_files ADD COLUMN auto_sheet TEXT;
+  CREATE TABLE IF NOT EXISTS ilias_text (
+    file_id INTEGER PRIMARY KEY REFERENCES ilias_files(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    pages INTEGER NOT NULL DEFAULT 0,
+    indexed_at TEXT NOT NULL
+  );
+  `,
+  // 18: Übungsblätter im Lernplan: geschätzter Aufwand am Blatt, Lernblöcke verweisen auf ihr Blatt
   `
   ALTER TABLE sheets ADD COLUMN est_minutes INTEGER;
   ALTER TABLE study_blocks ADD COLUMN sheet_id INTEGER REFERENCES sheets(id) ON DELETE SET NULL;
   CREATE INDEX IF NOT EXISTS study_blocks_sheet ON study_blocks(sheet_id);
   `,
-  // 18: Campus Management (KIT): welche Kennung (M-/T-…) zu welchem Modul gehört, damit ein erneuter Import nichts doppelt anlegt
+  // 19: Campus Management (KIT): welche Kennung (M-/T-…) zu welchem Modul gehört, damit ein erneuter Import nichts doppelt anlegt
   `
   CREATE TABLE IF NOT EXISTS cas_links (
     code TEXT PRIMARY KEY,
