@@ -499,6 +499,29 @@ export interface IliasFile {
   read_at: string | null;
   subject_id: number | null;
   notion_url?: string | null;
+  kind: IliasKind | null;
+}
+
+export type IliasKind = "slides" | "script" | "sheet" | "sheet_solution" | "exam" | "exam_solution" | "tutorial" | "link" | "other";
+
+/** Stand des PFERD-Containers (GET /ilias/status) */
+export interface PferdStatus {
+  available: boolean;
+  state: "unbekannt" | "wartet" | "laeuft" | "fehler" | "pausiert" | "haengt" | "ohne-config";
+  ok: boolean | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  nextRunAt: string | null;
+  intervalMinutes: number | null;
+  trigger: "zeitplan" | "manuell" | "start" | null;
+  added: number;
+  changed: number;
+  deleted: number;
+  addedFiles: string[];
+  problem: { code: string; title: string; hint: string } | null;
+  tail: string[];
+  runRequested: boolean;
+  textBacklog: number;
 }
 
 export interface CalendarEvent {

@@ -43,7 +43,7 @@ Lieber von Hand:
 
 ```sh
 cd ~/orbit
-mkdir -p data ilias          # wichtig: vor dem ersten Start anlegen, damit die Ordner dir gehören
+mkdir -p data ilias pferd-status   # wichtig: vor dem ersten Start anlegen, damit die Ordner dir gehören
 cp .env.example .env
 nano .env                    # ORBIT_PASSWORD setzen, Rest folgt in den nächsten Schritten
 ```
@@ -131,7 +131,17 @@ Jede Nacht um 22:30 Uhr markiert Orbit verpasste Blöcke und verteilt den Rest n
 
 ## 8. ILIAS mit PFERD (optional)
 
-PFERD lädt deine ILIAS-Kurse in den Ordner `ilias/`. Orbit zeigt neue Dateien im Briefing und schlägt aus Vorlesungsfolien Themen vor.
+[PFERD](https://github.com/Garmelon/PFERD) lädt deine ILIAS-Kurse in den Ordner `ilias/`. Orbit liest ihn ein und macht daraus:
+
+- **Neu und geändert:** Unter **Mehr → ILIAS-Dateien** stehen neue Dateien je Kurs, ungelesen fett. Eine neue Folienversion zählt wieder als neu.
+- **Art der Datei:** Orbit erkennt an Datei- und Ordnernamen Folien, Skripte, Übungsblätter, Lösungen, Klausuren und Tutoriumsmaterial (Filter oben auf der Seite). Links (`.url`) zeigt es, meldet sie aber nicht als neu.
+- **Mitteilung:** Kommt etwas Neues zu einem Fach, schickt Orbit eine Mitteilung, z. B. „Neues Übungsblatt in OS“ oder gesammelt „Neu in ILIAS: OS: 1 Übungsblatt und 2 Foliensätze · TGI: 1 Klausur“. Ruhezeiten gelten. Beim Neuabgleich mit mehr als 40 Dateien auf einmal (erste Synchronisation, Sicherung eingespielt) gibt es keine Mitteilung.
+- **Blätter von allein:** Aus einem neuen Übungsblatt legt Orbit ein Blatt unter **Übungsblätter** an: Fach aus dem Ordner, Nummer aus dem Namen („Blatt 5“), und wenn im PDF „Abgabe: 12.11.2026, 12:00 Uhr“ o. Ä. steht, auch der Abgabetermin (mit Hinweis in der Notiz, bitte prüfen). Gibt es das Blatt schon, bleibt es, nur ein fehlender Termin wird ergänzt. Dateien aus dem allerersten Abgleich (alte Semester) werden nicht nachträglich zu Blättern. Bei jeder Übungsblatt-Datei auf der ILIAS-Seite gibt es außerdem **+ Blatt** zum Anlegen von Hand.
+- **Suche im Inhalt:** Orbit liest den Text der PDFs (bis 25 MB, im Hintergrund, ein paar Dateien alle drei Minuten) und findet Wörter daraus in der Suche (**Strg K**). Eingescannte Seiten ohne Text bleiben ohne Treffer.
+- **Altklausuren und Lösungen:** PDFs mit „Klausur“ im Datei- oder Ordnernamen erscheinen beim Fach unter **Altklausuren → Im ILIAS-Ordner**, mit Link zur Lösung (siehe unten).
+- **Status:** Oben auf der ILIAS-Seite steht, wann PFERD zuletzt lief, wie viele neue Dateien es gab, wann der nächste Lauf kommt, und bei Problemen eine Meldung auf Deutsch (z. B. „ILIAS lehnt die Anmeldung ab“, wenn das KIT-Passwort abgelaufen ist). Mit **Jetzt prüfen** startet PFERD sofort. Bei neuen Problemen schickt Orbit einmal eine Mitteilung.
+
+### Einrichten
 
 ```sh
 cd ~/orbit
@@ -140,18 +150,56 @@ nano pferd/pferd.cfg          # Kurs-IDs eintragen (Zahl hinter ref_id= in der I
 cp pferd/login.example.txt pferd/login.txt
 nano pferd/login.txt          # KIT-Kürzel und Passwort
 chmod 600 pferd/login.txt
+mkdir -p pferd-status
 
 # einmal von Hand testen:
 docker compose --profile pferd run --rm pferd pferd --config /config/pferd.cfg
 ```
 
-Dann dauerhaft (alle 3 Stunden, nachts nicht): in der `.env` `COMPOSE_PROFILES=tunnel,pferd` setzen (oder `./scripts/einrichten.sh` erneut starten, es erkennt die PFERD-Dateien) und `docker compose up -d --build`.
+Dann dauerhaft: in der `.env` `COMPOSE_PROFILES=tunnel,pferd` setzen (oder `./scripts/einrichten.sh` erneut starten, es erkennt die PFERD-Dateien) und `docker compose up -d --build`. PFERD läuft dann alle 3 Stunden (`PFERD_INTERVAL_MINUTES`), nachts zwischen 1 und 6 Uhr nicht, und jedes Mal mit einer zufälligen Verzögerung von bis zu 10 Minuten, damit ILIAS nicht immer zur vollen Stunde belastet wird. Das Zeitfenster stellst du mit `PFERD_QUIET_FROM` und `PFERD_QUIET_TO` (volle Stunden) ein, die Verzögerung mit `PFERD_JITTER_MINUTES`.
 
-Das KIT-Passwort liegt dabei im Klartext auf dem Pi. Halte den Pi deshalb aktuell und nur mit SSH-Schlüssel erreichbar. Falls dein KIT-Login einen zweiten Faktor verlangt, kann PFERD nicht unbeaufsichtigt laufen. Dann startest du den Abgleich bei Bedarf von Hand (Befehl oben mit `-it`) und gibst den Code ein.
+**Update von einer älteren Version:** Der PFERD-Container hat ein neues Programm (`run.py`) und einen zusätzlichen Ordner `pferd-status/`, über den Orbit den Stand liest. Nach `git pull` also `mkdir -p pferd-status` und `docker compose up -d --build` (baut Orbit und PFERD neu). Die `pferd.cfg` läuft unverändert weiter. Die neuen Voreinstellungen aus `pferd.example.cfg` (siehe unten) musst du dort von Hand übernehmen, wenn du sie willst.
 
-Die Ordnernamen (Abschnitte `[crawl:…]`) ordnet Orbit über das Suchmuster des Fachs zu, z. B. „Betriebssysteme|OS“. Das Muster lässt sich unter Mehr → Fächer ändern.
+Das KIT-Passwort liegt dabei im Klartext auf dem Server. Halte ihn deshalb aktuell und nur mit SSH-Schlüssel erreichbar. Orbit selbst sieht `pferd/` nicht: in den Orbit-Container wird nur `ilias/` (nur lesen) und `pferd-status/` (Status und der Auftrag „Jetzt prüfen“) eingebunden. Die Dateien aus ILIAS liefert Orbit nur an angemeldete Nutzer aus, nie öffentlich. Falls dein KIT-Login einen zweiten Faktor verlangt, kann PFERD nicht unbeaufsichtigt laufen. Dann startest du den Abgleich bei Bedarf von Hand (Befehl oben mit `-it`) und gibst den Code ein.
 
-**Altklausuren:** PDFs mit „Klausur“ im Datei- oder Ordnernamen zeigt Orbit beim Fach unter **Altklausuren → Im ILIAS-Ordner**, mit Link zur Lösung, wenn es eine gleichnamige mit „Lösung“ gibt. Für WT liegen die Altklausuren laut Institut im ILIAS-Klausurarchiv. Trag es als eigenen Abschnitt ein (Vorlage am Ende von `pferd.example.cfg`), z. B. `[crawl:Wahrscheinlichkeitstheorie Klausuren]`.
+**Wenn die Anmeldung abgelehnt wird:** PFERD pausiert dann, bis du `pferd/login.txt` änderst (oder „Jetzt prüfen“ drückst), und versucht es nicht alle drei Stunden mit dem falschen Passwort erneut. Sonst würde das KIT das Konto nach ein paar Fehlversuchen sperren.
+
+### Wie Orbit die Ordner zuordnet
+
+Die Ordnernamen (Abschnitte `[crawl:…]`) ordnet Orbit über das Suchmuster des Fachs zu, z. B. „Betriebssysteme|OS“. Das Muster lässt sich unter Mehr → Fächer ändern. Ordner ohne passendes Fach listet die ILIAS-Seite oben („Keinem Fach zugeordnet“). Für Mitteilungen und Blätter muss die Datei einem Fach gehören.
+
+### Voreinstellungen in `pferd.example.cfg`
+
+Alle Optionen stehen in der [PFERD-Dokumentation](https://github.com/Garmelon/PFERD/blob/master/CONFIG.md). Die Vorlage setzt für jeden Kurs:
+
+| Option | Wert | Wirkung |
+|---|---|---|
+| `on_conflict` | `no-delete` | Es wird nie etwas Lokales gelöscht. Ändert sich eine Datei in ILIAS, wird sie überschrieben. Der PFERD-Standard `prompt` würde im Container ohne Tastatur hängen. |
+| `redownload` | `never-smart` | Schon geladene Dateien werden nur neu geladen, wenn sie sich offenbar geändert haben (Standard, hier ausdrücklich). |
+| `videos` | `no` | Keine Vorlesungsvideos (sehr groß). Mit `yes` lädt PFERD auch die Opencast-Videos. |
+| `forums` | `no` | Keine Forenbeiträge. |
+| `links` | `internet-shortcut` | Links als `.url`-Datei. |
+| `tasks`, `task_delay` | `1`, `0.5` | Rücksicht auf ILIAS: eine Anfrage nach der anderen mit einer halben Sekunde Pause. Die PFERD-Doku bittet darum, nicht mehr als einen Task zu nutzen. |
+| `skip` | (aus) | `skip = yes` lässt einen Kurs aus, z. B. nach der Klausur. Die Dateien bleiben liegen. |
+| `transform` | (Beispiel) | Umbenennen und Auslassen: Der Beispielblock lässt Ordner wie „Klausuranmeldung“ und „Videos“ aus und benennt „Übungsblätter“ in „Übung“ um. Der Befehl `… pferd --config /config/pferd.cfg --debug-transforms` zeigt, welche Regel wann greift. |
+
+Als Vorlage ist außerdem ein Abschnitt für **alle abonnierten Kurse** (`target = desktop`) vorbereitet: Neue Semester kommen dann ohne Kurs-IDs. Er lädt aber alles, was du abonniert hast.
+
+### Altklausuren
+
+PDFs mit „Klausur“ im Datei- oder Ordnernamen zeigt Orbit beim Fach unter **Altklausuren → Im ILIAS-Ordner**, mit Link zur Lösung, wenn es eine gleichnamige mit „Lösung“ gibt. Für WT liegen die Altklausuren laut Institut im ILIAS-Klausurarchiv. Trag es als eigenen Abschnitt ein (Vorlage am Ende von `pferd.example.cfg`), z. B. `[crawl:Wahrscheinlichkeitstheorie Klausuren]`. Klausurtermine, Anmeldung, Einsicht und Ergebnisse zählen nicht als Altklausur.
+
+### Wenn etwas nicht klappt
+
+| Meldung auf der ILIAS-Seite | Was tun |
+|---|---|
+| ILIAS lehnt die Anmeldung ab | `pferd/login.txt` prüfen (KIT-Passwort abgelaufen?), neues Passwort eintragen, **Jetzt prüfen**. |
+| ILIAS will eine neue Datenfreigabe | Einmal im Browser bei ILIAS anmelden und die Freigabe bestätigen. |
+| Die Zugangsdatei fehlt oder ist falsch aufgebaut | `pferd/login.txt` hat genau zwei Zeilen: `username=…` und `password=…`. |
+| Die PFERD-Einstellungen enthalten einen Fehler | `pferd/pferd.cfg` mit `pferd.example.cfg` vergleichen, der Text von PFERD steht aufgeklappt darunter. |
+| PFERD hat sich noch nicht gemeldet | Läuft der Container? `docker compose ps`, `COMPOSE_PROFILES` mit `pferd`, `pferd-status/` angelegt? |
+| PFERD läuft nicht mehr nach Plan / antwortet nicht mehr | `docker compose restart pferd`, danach `docker compose logs pferd`. |
+| Orbit kann den Auftrag nicht ablegen | `chmod 777 pferd-status`, dann `docker compose restart pferd`. |
 
 ## 9. Notion verbinden (optional)
 
@@ -183,7 +231,7 @@ Das Widget zeigt den nächsten Termin oder Lernblock, den Klausur-Countdown, off
 
 ### Auf dem Laptop
 
-- **Strg K** (Mac: ⌘K) oder **/** öffnet die Suche über Aufgaben, Themen, Klausuren, Notion-Notizen und ILIAS-Dateien. Dort kannst du auch direkt eine Aufgabe anlegen oder einen Timer starten.
+- **Strg K** (Mac: ⌘K) oder **/** öffnet die Suche über Aufgaben, Themen, Klausuren, Notion-Notizen und ILIAS-Dateien (auch im Text der PDFs). Dort kannst du auch direkt eine Aufgabe anlegen oder einen Timer starten.
 - **N** neue Aufgabe, **T** Timer starten oder stoppen, **1** bis **5** für Heute, Lernen, Zeit, Aufgaben und Mensa, **R** Wochenrückblick, **K** Karteikarten lernen, **?** zeigt alle Kürzel.
 - Beim Karteikarten-Lernen deckt die **Leertaste** die Antwort auf, **1** bis **4** bewerten (Nochmal, Schwer, Gut, Leicht).
 
@@ -216,7 +264,7 @@ docker compose logs --tail 50 orbit   # die letzten Meldungen von Orbit
 | Problem | Lösung |
 |---|---|
 | `Permission denied` beim Skript | `chmod +x scripts/*.sh` im Orbit-Ordner (passiert, wenn der Ordner ohne Zip kopiert wurde). |
-| `Kann die Datenbank … nicht anlegen` | `mkdir -p data ilias` im Orbit-Ordner, dann `docker compose up -d`. Falls die Ordner root gehören: `sudo chown -R $USER data`. |
+| `Kann die Datenbank … nicht anlegen` | `mkdir -p data ilias pferd-status` im Orbit-Ordner, dann `docker compose up -d`. Falls die Ordner root gehören: `sudo chown -R $USER data`. |
 | Login klappt nicht | `ORBIT_PASSWORD` in der `.env` prüfen, `docker compose up -d` (übernimmt das neue Passwort). |
 | Keine Mitteilungen auf dem iPhone | Orbit muss vom Home-Bildschirm geöffnet sein, über HTTPS laufen und unter Einstellungen → Mitteilungen → Orbit erlaubt sein. Ruhezeit in Orbit prüfen. |
 | Google: `redirect_uri_mismatch` | Die Weiterleitungs-URI in der Google Console muss exakt `ORBIT_PUBLIC_URL` + `/api/google/callback` sein. |

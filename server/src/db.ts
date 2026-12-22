@@ -362,6 +362,16 @@ const MIGRATIONS: string[] = [
     line TEXT NOT NULL,
     PRIMARY KEY (meetup_id, account)
   );
+  `,  // 17: ILIAS: Art der Datei (Folien, Übungsblatt, Klausur …), Blatt aus der Datei anlegen, Text der PDFs für die Suche
+  `
+  ALTER TABLE ilias_files ADD COLUMN kind TEXT;
+  ALTER TABLE ilias_files ADD COLUMN auto_sheet TEXT;
+  CREATE TABLE IF NOT EXISTS ilias_text (
+    file_id INTEGER PRIMARY KEY REFERENCES ilias_files(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    pages INTEGER NOT NULL DEFAULT 0,
+    indexed_at TEXT NOT NULL
+  );
   `,
 ];
 

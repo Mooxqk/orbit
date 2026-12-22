@@ -46,7 +46,7 @@ Alle sind freiwillig und stehen unter **Einstellungen › Verbindungen**:
 
 - **Google Kalender:** Orbit liest deine Termine und trägt die Lernblöcke in einen eigenen Kalender „Orbit Lernen“ ein.
 - **Notion:** Aufgaben, Übungsblätter mit Punkten und Schein-Ziel und Notizen.
-- **ILIAS** (über PFERD): neue Folien und Altklausuren.
+- **ILIAS** (über PFERD): neue Folien, Übungsblätter und Altklausuren je Fach mit Mitteilung, Blätter mit Abgabetermin, Suche im PDF-Text und Status samt „Jetzt prüfen“.
 
 **Einstellungen › Einrichtung** zeigt, was schon läuft und was noch fehlt.
 

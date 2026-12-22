@@ -10,7 +10,7 @@ import { buildBriefing, eventsFor, pushText, saveBriefing } from "./briefing.js"
 import { lunchWindow, rainHints } from "./hints.js";
 import { inQuietHours, sendPush } from "./push.js";
 import { refreshMensa, shortTitle } from "./mensa.js";
-import { scanIlias } from "./ilias.js";
+import { processIlias, syncIlias, watchPferd } from "./ilias-sync.js";
 import { applyPlan, markMissed, NIGHTLY_AT, replanIfCalendarChanged, StudyBlock } from "./study.js";
 import { runningEntry } from "./timetracking.js";
 import { Task } from "./tasks.js";
@@ -422,14 +422,17 @@ export function startJobs(db: Db) {
     new Cron("* * * * *", opts, () => safe("tick", () => tick(db))),
     new Cron("15 6,10 * * 1-5", opts, () => safe("Mensa", () => refreshMensa(db))),
     new Cron("*/30 * * * *", opts, () => safe("Wetter", () => getWeather(db, 25))),
-    new Cron("*/15 * * * *", opts, () => safe("ILIAS", () => config.iliasDir && scanIlias(db))),
+    new Cron("*/15 * * * *", opts, () => safe("ILIAS", () => config.iliasDir && syncIlias(db))),
+    // PDF-Text für die Suche in kleinen Häppchen, und PFERD beobachten (fertiger Lauf, abgelaufenes Passwort)
+    new Cron("*/3 * * * *", opts, () => safe("ILIAS-Text", () => config.iliasDir && processIlias(db))),
+    new Cron("* * * * *", opts, () => safe("PFERD", () => config.pferdDir && watchPferd(db))),
     new Cron("*/10 * * * *", opts, () => safe("Notion", () => notionConfigured() && syncNotion(db))),
     new Cron("7,22,37,52 6-21 * * *", opts, () => safe("Kalender-Abgleich", () => calendarWatch(db))),
   ];
   // Beim Start einmal Daten holen
   void safe("Start-Mensa", () => refreshMensa(db));
   void safe("Start-Wetter", () => getWeather(db, 25));
-  if (config.iliasDir) void safe("Start-ILIAS", () => scanIlias(db));
+  if (config.iliasDir) void safe("Start-ILIAS", () => syncIlias(db));
   if (notionConfigured()) void safe("Start-Notion", () => syncNotion(db));
   void startOfDay;
   return jobs;
