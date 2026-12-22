@@ -11,6 +11,7 @@ import { lunchWindow, rainHints } from "./hints.js";
 import { inQuietHours, sendPush } from "./push.js";
 import { refreshMensa, shortTitle } from "./mensa.js";
 import { scanIlias } from "./ilias.js";
+import { syncMeetupsToGoogle } from "./meetup-sync.js";
 import { applyPlan, markMissed, NIGHTLY_AT, replanIfCalendarChanged, StudyBlock } from "./study.js";
 import { runningEntry } from "./timetracking.js";
 import { Task } from "./tasks.js";
@@ -364,6 +365,7 @@ export async function tick(db: Db, now = new Date()) {
 
   // Nachts: verpasste Blöcke markieren und neu planen
   if (time >= NIGHTLY_AT && once(db, "nightly", today)) {
+    await safe("Treffen in Google", () => syncMeetupsToGoogle(db, { now, scanOrphans: true }));
     await safe("Nachtlauf", async () => {
       const missed = markMissed(db, now);
       const auto = db.getSetting<boolean>("planner.autoReplan", true);
@@ -383,6 +385,9 @@ export async function tick(db: Db, now = new Date()) {
  */
 export async function calendarWatch(db: Db, now = new Date()) {
   if (isIdle(db, now)) return;
+  // Treffen mit Freunden nachholen, falls ein früherer Abgleich mit Google gescheitert ist (ohne Aufruf, wenn nichts zu tun ist)
+  const sync = await syncMeetupsToGoogle(db, { now });
+  if (!sync.ok && !/nicht verbunden/.test(sync.error ?? "")) console.warn("[jobs] Treffen in Google:", sync.error);
   const r = await replanIfCalendarChanged(db, now);
   if (!r.changed || !r.result) return;
   const text = calendarChangeText(db, r, now);

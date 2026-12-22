@@ -44,7 +44,7 @@ Profil (Bild, Name, Passwort) und Einstellungen findest du im Menü, am Laptop l
 
 Alle sind freiwillig und stehen unter **Einstellungen › Verbindungen**:
 
-- **Google Kalender:** Orbit liest deine Termine und trägt die Lernblöcke in einen eigenen Kalender „Orbit Lernen“ ein.
+- **Google Kalender:** Orbit liest deine Termine und trägt die Lernblöcke in einen eigenen Kalender „Orbit Lernen“ ein. Zugesagte Treffen mit Freunden landen dort auch, mit Ort und Namen, und folgen, wenn ein Treffen verschoben oder abgesagt wird. Jedes Konto trägt nur in sein eigenes Google ein. Abschalten unter **Einstellungen › Verbindungen › Treffen in Google Kalender eintragen**.
 - **Notion:** Aufgaben, Übungsblätter mit Punkten und Schein-Ziel und Notizen.
 - **ILIAS** (über PFERD): neue Folien und Altklausuren.
 

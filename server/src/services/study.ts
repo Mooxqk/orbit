@@ -614,7 +614,7 @@ export function namePracticeBlocks(db: Db, blocks: PlannedBlock[]) {
  * Kalender überlappen sich Lernblöcke.
  */
 let queue: Promise<unknown> = Promise.resolve();
-function serialized<T>(fn: () => Promise<T>): Promise<T> {
+export function serialized<T>(fn: () => Promise<T>): Promise<T> {
   const run = queue.then(fn, fn);
   queue = run.catch(() => undefined);
   return run;
