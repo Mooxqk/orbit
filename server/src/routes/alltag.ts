@@ -114,6 +114,8 @@ export function alltagRoutes(db: Db) {
   });
   // Das Buchungsskript meldet nach jedem Lauf, was es getan hat und wie lange die Anmeldung gilt
   api.post("/library/status", async (c) => {
+    // Das Skript auf dem Server schickt den Ablauf der Anmeldung als `sitzungBis`, Orbit selbst nennt ihn `sessionUntil`: beide Namen gelten
+    const datum = z.string().datetime({ offset: true }).nullable();
     const b = await body(
       c,
       z.object({
@@ -121,10 +123,12 @@ export function alltagRoutes(db: Db) {
         waiting: z.number().int().min(0).max(99),
         skipped: z.number().int().min(0).max(99),
         errors: z.number().int().min(0).max(99),
-        sessionUntil: z.string().datetime({ offset: true }).nullable(),
+        sessionUntil: datum.optional(),
+        sitzungBis: datum.optional(),
       }),
     );
-    return c.json(setScriptStatus(db, b));
+    const { sitzungBis, sessionUntil, ...rest } = b;
+    return c.json(setScriptStatus(db, { ...rest, sessionUntil: sessionUntil ?? sitzungBis ?? null }));
   });
   // Das Buchungsskript meldet ein Problem (Anmeldung abgelaufen, Buchung gescheitert): Push aufs Handy
   api.post("/library/problem", async (c) => {

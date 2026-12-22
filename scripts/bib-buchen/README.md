@@ -1,5 +1,20 @@
 # Bib-Platz automatisch buchen
 
+## Brauche ich das Skript noch? (Cron auf dem Server)
+
+Orbit kann selbst buchen. Welcher Weg gilt, entscheidet allein, ob in Orbit eine Anmeldung bei anny hinterlegt ist (Bib-Platz → „Anmeldung bei anny“):
+
+| Stand in Orbit | Wer bucht | Cron-Job auf dem Server |
+| --- | --- | --- |
+| Anmeldung bei anny **ist hinterlegt** | Orbit selbst, ohne Skript | Nicht mehr nötig. Das Skript meldet „Orbit bucht für dieses Konto selbst“, tut nichts und meldet auch keinen Stand mehr. Den Cron-Eintrag (`crontab -e`) kannst du löschen. |
+| Keine Anmeldung in Orbit | Das Skript, mit `sitzung.json` | Nötig. Ohne den Cron-Job bucht niemand automatisch. |
+
+Orbit und Skript buchen nie beide: Zwei Erneuerer entwerten sich gegenseitig die Anmeldung. Wer zum Orbit-eigenen Buchen wechselt, hinterlegt die Anmeldung in Orbit und nimmt danach den Cron-Job heraus. Wer zurück zum Skript will, entfernt die Anmeldung in Orbit wieder (und legt `sitzung.json` neu auf den Server, weil Orbit die Schlüssel inzwischen erneuert hat).
+
+Meldet das Skript seinen Stand, nennt es den Ablauf der Anmeldung `sitzungBis`. Orbit nimmt diesen Namen und `sessionUntil` an (frühere Orbit-Versionen kannten nur `sessionUntil` und antworteten mit „400: `sessionUntil` fehlt“).
+
+## So arbeitet das Skript
+
 Das Skript holt von Orbit, welche Bib-Zeiten noch offen sind, bucht sie bei anny und meldet jede Buchung an Orbit zurück. Orbit markiert den Tag dann als gebucht und lässt die Lernblöcke darin beim Neuplanen liegen. Es läuft auf dem Server, auch wenn dein Rechner aus ist.
 
 Welche Zeiten gebucht werden, legst du in Orbit unter **Bib-Platz → Einstellungen → Feste Bib-Zeiten pro Woche** fest, zum Beispiel Montag 9:45–14:00 (höchstens 5 Stunden je Zeit). Ohne feste Zeiten richtet sich das Skript nach deinen Lernblöcken.
