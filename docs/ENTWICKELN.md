@@ -45,3 +45,13 @@ npm run build:demo -w web   # dist-demo/ (mehrere Dateien) und dist-demo/orbit-b
 # Daten neu aufnehmen, gegen einen laufenden Demo-Server mit Uhr auf demselben Zeitpunkt (braucht playwright-core):
 BASE=http://localhost:8100 NOW=2027-01-12T10:05:00+01:00 node web/beispiel/aufnehmen.mjs
 ```
+
+## Laden und Warten anzeigen
+
+Alles läuft über den API-Client (`web/src/lib/api.ts`) und den Zähler `web/src/lib/busy.ts`:
+
+- Jede Anfrage meldet sich beim Zähler an. Erst wenn eine länger als 0,4 s dauert, erscheint oben die schmale Leiste (`BusyBar` in `components/Busy.tsx`), damit nichts flackert.
+- Lange Aktionen (Planen, Kalender-, Notion-Abgleich, ILIAS-Scan, Sicherung, Bib-Buchen) stehen mit Text in der Liste `LABELS` in `busy.ts`. Neue Langläufer dort eintragen: Sie bekommen dann den Text („Lernplan wird berechnet …“), eine Sperre gegen Doppeltippen (zweiter Aufruf wartet auf dieselbe Antwort) und bei Fehlern eine Meldung mit „Wiederholen“. Solche Fehler zeigt die Leiste, `toastError` (statt `toast(errorText(e))`) lässt den Toast dann weg.
+- Knöpfe: `<BusyButton op="POST /plan/sync">` (oder `busy={…}`) zeigt sofort einen Spinner und ist gesperrt. `useAction()` sperrt eigene Abläufe, `useBusy()` und `useRunning(schlüssel)` lesen den Zustand.
+- Erste Ladevorgänge: `<PageSkeleton />` statt `<Spinner />` (Heute, Lernen, Bib-Platz, Aufgaben).
+- Barrierefrei: `role="status"` für Ansagen, `aria-busy` am Hauptbereich, `prefers-reduced-motion` stoppt Bewegung (nur sanftes Pulsieren). Ein Test für den Zähler steht in `server/test/busy.test.ts`.

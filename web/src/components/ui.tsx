@@ -34,7 +34,7 @@ export function PageHead({ title, sub, children, backTo, gear = true }: { title:
 }
 
 export function Spinner() {
-  return <div className="spinner" aria-label="Lädt" />;
+  return <div className="spinner" role="status" aria-label="Lädt" />;
 }
 
 export function Empty({ children }: { children: ReactNode }) {

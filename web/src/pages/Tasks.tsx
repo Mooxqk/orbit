@@ -6,7 +6,8 @@ import { useApi, useDebounced } from "../lib/useApi";
 import { useStore } from "../lib/store";
 import { navigate, useLocation } from "../lib/router";
 import { fromLocalInput, hm, RECURRENCE_LABEL, relDay, toLocalInput, ymd } from "../lib/format";
-import { Empty, Field, PageHead, Seg, Sheet, Spinner, SubjectChip, Toggle } from "../components/ui";
+import { Empty, Field, PageHead, Seg, Sheet, SubjectChip, Toggle } from "../components/ui";
+import { PageSkeleton } from "../components/Skeleton";
 
 import { IconCheck, IconRepeat, IconSparkle } from "../components/Icons";
 import type { AiStatus } from "./settings/AiSettings";
@@ -96,7 +97,7 @@ export function Tasks() {
         <div>
           <PendingTasks />
           {!tasks ? (
-            <Spinner />
+            <PageSkeleton kind="list" />
           ) : tasks.length === 0 ? (
             <div className="card">
               <Empty>Keine Aufgaben. Leg oben die erste an.</Empty>

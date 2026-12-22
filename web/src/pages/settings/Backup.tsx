@@ -3,6 +3,8 @@ import { act, post } from "../../lib/api";
 import { useApi } from "../../lib/useApi";
 import { relDay, hm } from "../../lib/format";
 import { Empty, PageHead, Spinner } from "../../components/ui";
+import { BusyButton } from "../../components/Busy";
+
 import { IconDownload } from "../../components/Icons";
 
 interface BackupInfo {
@@ -29,17 +31,19 @@ export function BackupPage() {
               Orbit sichert jede Nacht um 3:30 die ganze Datenbank (Zeiten, Themen, Karten, Aufgaben, Einstellungen) in den Ordner <code>data/backups</code> und behält{" "}
               {data?.keep ?? 14} Tage. Vor jedem Update, das die Datenbank umstellt, legt Orbit zusätzlich eine Kopie an.
             </p>
-            <button
+            <BusyButton
               className="btn mt"
-              disabled={busy}
+              busy={busy}
+              op="POST /backup"
+              busyText="Sichere …"
               onClick={async () => {
                 setBusy(true);
                 await act(() => post("/backup"), "Gesichert");
                 setBusy(false);
               }}
             >
-              {busy ? "Sichere…" : "Jetzt sichern"}
-            </button>
+              Jetzt sichern
+            </BusyButton>
           </div>
           <div className="card">
             <div className="card-title">Kopie auf dieses Gerät</div>

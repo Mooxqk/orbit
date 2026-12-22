@@ -4,6 +4,7 @@ import { act, api, errorText, post, put, toast } from "../../lib/api";
 import { useApi } from "../../lib/useApi";
 import { Empty, ErrorBox, Field, PageHead, Spinner, Toggle } from "../../components/ui";
 import { IconRefresh } from "../../components/Icons";
+import { BusyButton } from "../../components/Busy";
 
 const when = (iso: string) => new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
@@ -13,9 +14,9 @@ export function NotionSettings() {
     <>
       <PageHead title="Notion" sub={st?.bot ? `Verbunden mit ${st.bot.workspace ?? st.bot.name}` : st && !st.configured ? "Nicht verbunden" : undefined}>
         {st?.configured && (
-          <button className="icon-btn" aria-label="Jetzt abgleichen" onClick={() => void act(() => post("/notion/sync"), "Mit Notion abgeglichen")}>
+          <BusyButton className="icon-btn" op="POST /notion/sync" aria-label="Jetzt abgleichen" onClick={() => void act(() => post("/notion/sync"), "Mit Notion abgeglichen")}>
             <IconRefresh />
-          </button>
+          </BusyButton>
         )}
       </PageHead>
       {error && !st && <ErrorBox error={error} />}

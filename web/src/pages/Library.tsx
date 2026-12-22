@@ -3,7 +3,9 @@ import { useState } from "react";
 import { useApi } from "../lib/useApi";
 import { act, del, post, put } from "../lib/api";
 import { addDays, hm, parseYmd, shortDate, weekdayShort } from "../lib/format";
-import { Empty, ErrorBox, Field, PageHead, Spinner, Toggle } from "../components/ui";
+import { Empty, ErrorBox, Field, PageHead, Toggle } from "../components/ui";
+import { PageSkeleton } from "../components/Skeleton";
+import { BusyButton } from "../components/Busy";
 import { IconCheck, IconExternal } from "../components/Icons";
 import { AnnyBookings } from "../components/AnnyBookings";
 
@@ -187,9 +189,9 @@ function AnnyLogin({ room, busy, token, setToken, send, upload }: { room: string
         </ol>
       </div>
       <input className="input" value={token} placeholder="Wert von anny_shop_refresh_token" autoComplete="off" spellCheck={false} onChange={(e) => setToken(e.target.value)} />
-      <button className="btn primary block" disabled={busy || !token.trim()} onClick={() => void send(token)}>
-        {busy ? "Prüfe bei anny …" : "Anmeldung speichern"}
-      </button>
+      <BusyButton className="btn primary block" busy={busy} busyText="Prüfe bei anny …" disabled={!token.trim()} onClick={() => void send(token)}>
+        Anmeldung speichern
+      </BusyButton>
       <div className="muted">Am Handy geht das nicht, dort fehlen die Entwicklerwerkzeuge. Nimm dafür einmal einen Computer.</div>
       <details>
         <summary>Alternative für Entwickler: Skript und Datei sitzung.json</summary>
@@ -252,9 +254,11 @@ function AnnyCard({ anny, onChange }: { anny: AnnyStatus; onChange: () => void }
               Angemeldet. {anny.until ? `Die Anmeldung wird bei jedem Lauf verlängert und gilt zurzeit bis ${shortDate(anny.until)}.` : ""} Orbit sieht morgens um 6:02 und abends ab 20:01 nach offenen Zeiten.
             </div>
             <div className="hstack" style={{ flexWrap: "wrap" }}>
-              <button
+              <BusyButton
                 className="btn primary"
-                disabled={busy}
+                busy={busy}
+                op="POST /library/anny/run"
+                busyText="Einen Moment …"
                 onClick={async () => {
                   setBusy(true);
                   try {
@@ -268,8 +272,8 @@ function AnnyCard({ anny, onChange }: { anny: AnnyStatus; onChange: () => void }
                   }
                 }}
               >
-                {busy ? "Einen Moment …" : "Jetzt nachsehen und buchen"}
-              </button>
+                Jetzt nachsehen und buchen
+              </BusyButton>
               <button className="btn" aria-expanded={renew} onClick={() => setRenew(!renew)}>
                 Neu anmelden
               </button>
@@ -290,7 +294,7 @@ function AnnyCard({ anny, onChange }: { anny: AnnyStatus; onChange: () => void }
 
 export function Library() {
   const { data, error, reload } = useApi<{ prefs: LibraryPrefs; days: SeatDay[]; script?: ScriptView | null; anny?: AnnyStatus }>("/library");
-  if (!data) return error ? <ErrorBox error={error} onRetry={() => void reload()} /> : <Spinner />;
+  if (!data) return error ? <ErrorBox error={error} onRetry={() => void reload()} /> : <><PageHead title="Bib-Platz" sub="Lernplätze in der KIT-Bibliothek über anny" /><PageSkeleton /></>;
   return (
     <>
       <PageHead title="Bib-Platz" sub="Lernplätze in der KIT-Bibliothek über anny" />

@@ -5,6 +5,8 @@ import { useApi } from "../../lib/useApi";
 import { useStore } from "../../lib/store";
 import { relDay } from "../../lib/format";
 import { Empty, PageHead, Spinner, Toggle } from "../../components/ui";
+import { BusyButton } from "../../components/Busy";
+
 import { IconFile, IconRefresh } from "../../components/Icons";
 
 function size(b: number) {
@@ -23,9 +25,9 @@ export function Ilias() {
   return (
     <>
       <PageHead title="ILIAS-Dateien" sub={data?.lastScan ? `Zuletzt geprüft ${new Date(data.lastScan.at).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : undefined}>
-        <button className="icon-btn" aria-label="Jetzt prüfen" onClick={() => void act(() => post("/ilias/scan"), "Ordner geprüft")}>
+        <BusyButton className="icon-btn" op="POST /ilias/scan" aria-label="Jetzt prüfen" onClick={() => void act(() => post("/ilias/scan"), "Ordner geprüft")}>
           <IconRefresh />
-        </button>
+        </BusyButton>
       </PageHead>
       {!data ? (
         <Spinner />
