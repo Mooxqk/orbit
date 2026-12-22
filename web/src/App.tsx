@@ -6,6 +6,9 @@ import { useLocation } from "./lib/router";
 import { StoreProvider } from "./lib/store";
 import { Shell } from "./components/Shell";
 import { Spinner, Toaster } from "./components/ui";
+import { BusyBar, BusyButton } from "./components/Busy";
+import { PageSkeleton } from "./components/Skeleton";
+import { OUTBOX_KEY } from "./lib/busy";
 import { Login } from "./pages/Login";
 import { Today } from "./pages/Today";
 import { Tasks } from "./pages/Tasks";
@@ -113,7 +116,7 @@ function Router() {
   }
   return (
     <ErrorBoundary key={path}>
-      <Suspense fallback={<Spinner />}>{page}</Suspense>
+      <Suspense fallback={<PageSkeleton />}>{page}</Suspense>
     </ErrorBoundary>
   );
 }
@@ -214,7 +217,7 @@ export function App() {
     <StoreProvider name={auth.name}>
       <Shell>
         {(offline || pending > 0) && (
-          <div className="warn-box hstack between" style={{ marginBottom: 12, flexWrap: "nowrap" }}>
+          <div className="warn-box hstack between" role="status" style={{ marginBottom: 12, flexWrap: "nowrap" }}>
             <span>
               {offline
                 ? navigator.onLine
@@ -224,9 +227,9 @@ export function App() {
               {pending > 0 && ` ${pending === 1 ? "Eine gemerkte Aktion wird" : `${pending} gemerkte Aktionen werden`} gesendet, sobald es wieder geht.`}
             </span>
             {pending > 0 && !offline && (
-              <button className="btn small" style={{ flex: "none" }} onClick={() => void flushOutbox().then(() => setPending(readOutbox().length))}>
+              <BusyButton className="btn small" style={{ flex: "none" }} op={OUTBOX_KEY} busyText="Sende …" onClick={() => void flushOutbox().then(() => setPending(readOutbox().length))}>
                 Senden
-              </button>
+              </BusyButton>
             )}
           </div>
         )}
@@ -236,6 +239,7 @@ export function App() {
       <PracticeSheetHost />
       <BlockDoneSheetHost />
       <LongTimerSheetHost />
+      <BusyBar />
       <Toaster />
     </StoreProvider>
   );

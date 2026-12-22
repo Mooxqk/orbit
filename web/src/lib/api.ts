@@ -1,6 +1,9 @@
+import { busy, busyKey, busyLabel, OUTBOX_KEY } from "./busy";
 import { enqueue, newRequestId, queueLabel, readOutbox, removeFromOutbox, type Method, type OutboxItem } from "./outbox";
 
 export class ApiError extends Error {
+  /** Die Fehlermeldung steht schon in der Leiste oben (mit „Wiederholen“), ein Toast wäre doppelt. */
+  reported = false;
   constructor(
     public status: number,
     message: string,
@@ -22,7 +25,48 @@ function unreachable(res: Response) {
   return res.status >= 500 && !ct.includes("application/json");
 }
 
-export async function api<T = unknown>(path: string, opts: { method?: Method; body?: unknown } = {}): Promise<T> {
+type ApiOpts = { method?: Method; body?: unknown };
+
+/** Lange Aktionen (Planen, Abgleich, Sicherung …), die gerade laufen: ein zweites Antippen wartet auf dieselbe Antwort. */
+const inflight = new Map<string, Promise<unknown>>();
+
+/**
+ * Ruft die API auf. Dauert die Anfrage länger als etwa 0,4 s, zeigt die Leiste oben das an (lib/busy.ts);
+ * bei langen Aktionen mit Text, Sperre gegen Doppeltippen und „Wiederholen“ bei Fehlern.
+ */
+export function api<T = unknown>(path: string, opts: ApiOpts = {}): Promise<T> {
+  const method: Method = opts.method ?? (opts.body !== undefined ? "POST" : "GET");
+  const label = busyLabel(path, method);
+  const key = busyKey(path, method);
+  const same = label ? `${path}|${JSON.stringify(opts.body ?? null)}` : "";
+  if (label) {
+    const running = inflight.get(same);
+    if (running) return running as Promise<T>;
+  }
+  const h = busy.begin(key, label);
+  const p = send<T>(path, opts).then(
+    (r) => {
+      h.done();
+      return r;
+    },
+    (e: unknown) => {
+      if (e instanceof QueuedError) h.cancel();
+      else {
+        if (label && e instanceof ApiError) e.reported = true;
+        h.fail(errorText(e), () => void api(path, opts).then(() => refreshAll(), () => undefined));
+      }
+      throw e;
+    },
+  );
+  if (label) {
+    inflight.set(same, p);
+    const clear = () => void inflight.delete(same);
+    p.then(clear, clear);
+  }
+  return p;
+}
+
+async function send<T>(path: string, opts: ApiOpts): Promise<T> {
   const method: Method = opts.method ?? (opts.body !== undefined ? "POST" : "GET");
   const rid = method === "GET" ? undefined : newRequestId();
   const headers: Record<string, string> = {};
@@ -72,6 +116,12 @@ export function errorText(e: unknown) {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** Zeigt einen Fehler als Toast, außer die Leiste oben meldet ihn schon (lange Aktionen). */
+export function toastError(e: unknown) {
+  if (e instanceof ApiError && e.reported) return;
+  toast(errorText(e));
+}
+
 /** Ergebnis einer gemerkten Aktion: hat keine Daten, zählt aber als angenommen. */
 export const QUEUED = Object.freeze({ queued: true });
 
@@ -83,7 +133,7 @@ export async function act<T>(fn: () => Promise<T>, success?: string): Promise<T 
     refreshAll();
     return r;
   } catch (e) {
-    toast(errorText(e));
+    toastError(e);
     // Ohne Netz gemerkt: für den Aufrufer wie Erfolg (Eingabe leeren, Fenster schließen)
     if (e instanceof QueuedError) return QUEUED as T;
     return undefined;
@@ -98,6 +148,7 @@ let flushing: Promise<number> | null = null;
  */
 export function flushOutbox(): Promise<number> {
   if (flushing) return flushing;
+  const h = busy.begin(OUTBOX_KEY, { text: "Gemerkte Änderungen werden gesendet …" });
   flushing = (async () => {
     let sent = 0;
     const failed: string[] = [];
@@ -139,6 +190,7 @@ export function flushOutbox(): Promise<number> {
     return sent;
   })().finally(() => {
     flushing = null;
+    h.done();
   });
   return flushing;
 }

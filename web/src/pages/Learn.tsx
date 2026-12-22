@@ -6,7 +6,8 @@ import { Link, navigate } from "../lib/router";
 import { daysLeftText, dayDiff, hours, hm, relDay } from "../lib/format";
 import { themed } from "../lib/palette";
 import { ProjectOverviewCard } from "../components/Project";
-import { ErrorBox, PageHead, Progress, Seg, Spinner, StatusChip } from "../components/ui";
+import { ErrorBox, PageHead, Progress, Seg, StatusChip } from "../components/ui";
+import { PageSkeleton } from "../components/Skeleton";
 import { IconCards, IconChevron } from "../components/Icons";
 import { Plan } from "./Plan";
 
@@ -51,7 +52,7 @@ function Subjects() {
   return (
     <>
       {error && !subjects && <ErrorBox error={error} onRetry={reload} />}
-      {!subjects && !error && <Spinner />}
+      {!subjects && !error && <PageSkeleton />}
       {subjects && (
         <div className="grid grid-2" style={{ alignItems: "start" }}>
           <div className="grid">

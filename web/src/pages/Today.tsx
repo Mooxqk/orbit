@@ -1,7 +1,8 @@
 import type { Briefing } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { BriefingBody, WeatherBadge } from "../components/BriefingView";
-import { ErrorBox, PageHead, Spinner } from "../components/ui";
+import { ErrorBox, PageHead } from "../components/ui";
+import { PageSkeleton } from "../components/Skeleton";
 import { useStore } from "../lib/store";
 
 function greeting(name: string) {
@@ -24,7 +25,7 @@ export function Today() {
         )}
       </PageHead>
       {error && !b && <ErrorBox error={error} onRetry={reload} />}
-      {!b && !error && <Spinner />}
+      {!b && !error && <PageSkeleton />}
       {b && <BriefingBody b={b} live />}
     </>
   );
