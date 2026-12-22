@@ -255,4 +255,34 @@ describe("API", () => {
     const setup = await req("GET", "/api/setup");
     expect(setup.json.checks.find((c: any) => c.id === "topics").detail).toContain("Vorlage");
   });
+
+  it("storniert bei anny nur mit Bestätigung und eingerichteter Anmeldung", async () => {
+    const start = "2027-01-13T09:00:00.000Z";
+    // ohne ausdrückliche Bestätigung geschieht nichts
+    expect((await req("POST", "/api/library/anny/bookings/7/cancel", { start })).status).toBe(400);
+    expect((await req("POST", "/api/library/anny/bookings/7/cancel", { start, confirm: false })).status).toBe(400);
+    // ohne Anmeldung bei anny gibt es nichts zu stornieren (und kein Netzzugriff)
+    const r = await req("POST", "/api/library/anny/bookings/7/cancel", { start, confirm: true });
+    expect(r.status).toBe(400);
+    expect(r.json.error).toMatch(/nicht eingerichtet/);
+    expect((await req("GET", "/api/library/anny/bookings")).json).toMatchObject({ configured: false, bookings: [], past: [] });
+  });
+
+  it("nimmt den Stand des Bib-Skripts mit beiden Namen für den Ablauf der Anmeldung an", async () => {
+    const bis = "2027-01-18T20:01:00.000Z";
+    const stand = { booked: 1, waiting: 0, skipped: 0, errors: 0 };
+    // altes Skript auf dem Server: sitzungBis
+    const alt = await req("POST", "/api/library/status", { ...stand, sitzungBis: bis });
+    expect(alt.status).toBe(200);
+    expect(alt.json.sessionUntil).toBe(bis);
+    // Orbit selbst: sessionUntil
+    const neu = await req("POST", "/api/library/status", { ...stand, sessionUntil: "2027-01-20T10:00:00.000Z" });
+    expect(neu.status).toBe(200);
+    expect(neu.json.sessionUntil).toBe("2027-01-20T10:00:00.000Z");
+    // unbekannt (null) und ganz ohne Angabe
+    expect((await req("POST", "/api/library/status", { ...stand, sitzungBis: null })).json.sessionUntil).toBeNull();
+    expect((await req("POST", "/api/library/status", stand)).json.sessionUntil).toBeNull();
+    // ein ungültiges Datum wird weiterhin abgelehnt
+    expect((await req("POST", "/api/library/status", { ...stand, sitzungBis: "morgen" })).status).toBe(400);
+  });
 });

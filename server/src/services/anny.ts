@@ -231,7 +231,8 @@ export interface Job {
   end: string;
 }
 export interface OwnBooking {
-  id: number;
+  /** anny nennt die Kennung eine UUID, ältere Antworten hatten Zahlen: beides geht */
+  id: number | string;
   number: string | null;
   start: string;
   end: string;
@@ -241,10 +242,24 @@ export interface OwnBooking {
   /** Buchungscode für den Check-in am Terminal (der Inhalt des QR-Codes), falls anny ihn liefert */
   code: string | null;
   checkedIn: boolean;
+  /** reserved, requested, accepted, rejected, canceled oder expired (verfallen: nicht rechtzeitig eingecheckt) */
+  status: string;
+  /** Raum oder Bereich über dem Platz („Lesesaal Naturwissenschaften“), wenn anny ihn mitliefert */
+  room: string | null;
+  /** gebuchter Dienst, wenn anny ihn mitliefert */
+  service: string | null;
+  /** Dauer in Minuten (bei anny abgerechnete Dauer, sonst Ende minus Beginn) */
+  durationMin: number;
+  checkedInAt: string | null;
+  checkedOutAt: string | null;
+  createdAt: string | null;
+  canceledAt: string | null;
+  /** deine eigene Notiz zur Buchung */
+  note: string | null;
 }
 export type BookResult =
-  | { kind: "booked"; seat: string; number: string | null; id: number | null; wish: boolean }
-  | { kind: "already"; seat: string; number: string | null; id: number | null }
+  | { kind: "booked"; seat: string; number: string | null; id: number | string | null; wish: boolean }
+  | { kind: "already"; seat: string; number: string | null; id: number | string | null }
   | { kind: "skipped"; reason: string };
 
 /** „A2.186 (Empore)“ → „A2.186“ */
@@ -295,7 +310,41 @@ export async function isFree(room: Room, seat: Seat, job: Job) {
 
 const INACTIVE = ["canceled", "cancelled", "expired", "rejected", "declined"];
 
-/** Deine kommenden, nicht stornierten Buchungen bei anny */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const nameOf = (x: any): string => String(x?.name ?? x?.attributes?.name ?? "").trim();
+const isoOrNull = (v: unknown): string | null => (typeof v === "string" && v && !Number.isNaN(Date.parse(v)) ? v : null);
+
+/** Eine Buchung aus der Antwort von anny. Liest die flache Form (wie anny sie liefert) und tolerant auch die mit „attributes“. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function mapBooking(raw: any): OwnBooking {
+  const b = raw?.attributes && typeof raw.attributes === "object" ? { ...raw.attributes, ...raw } : raw;
+  const start = String(b.start_date ?? "");
+  const end = String(b.end_date ?? "");
+  const minutes = Number(b.charged_duration);
+  const span = Math.round((Date.parse(end) - Date.parse(start)) / 60_000);
+  const seatName = nameOf(b.resource);
+  return {
+    id: b.id,
+    number: b.number ?? null,
+    start,
+    end,
+    seat: seatCode(seatName),
+    seatName,
+    code: typeof b.code === "string" && b.code ? b.code : null,
+    checkedIn: !!b.check_in_date,
+    status: String(b.status ?? ""),
+    room: nameOf(b.resource?.parent) || null,
+    service: nameOf(b.service) || null,
+    durationMin: Number.isFinite(minutes) && minutes > 0 ? minutes : Number.isFinite(span) && span > 0 ? span : 0,
+    checkedInAt: isoOrNull(b.check_in_date),
+    checkedOutAt: isoOrNull(b.check_out_date),
+    createdAt: isoOrNull(b.created_at),
+    canceledAt: isoOrNull(b.canceled_at),
+    note: typeof b.customer_note === "string" && b.customer_note.trim() ? b.customer_note.trim() : null,
+  };
+}
+
+/** Deine kommenden, nicht stornierten Buchungen bei anny (so schlank wie möglich: das Buchen verlässt sich darauf) */
 export async function ownBookings(session: Session): Promise<OwnBooking[]> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const all: any[] = [];
@@ -304,9 +353,58 @@ export async function ownBookings(session: Session): Promise<OwnBooking[]> {
     all.push(...l);
     if (l.length < 50) break;
   }
-  return all
-    .filter((b) => !INACTIVE.includes(b.status))
-    .map((b) => ({ id: b.id, number: b.number ?? null, start: b.start_date, end: b.end_date, seat: seatCode(b.resource?.name ?? ""), seatName: String(b.resource?.name ?? "").trim(), code: typeof b.code === "string" && b.code ? b.code : null, checkedIn: !!b.check_in_date }));
+  return all.filter((b) => !INACTIVE.includes(b.status)).map(mapBooking);
+}
+
+/**
+ * Holt Buchungen für die Übersicht (nur lesend). Fragt erst mit Raum und Dienst an; lehnt anny das ab oder fehlen dann die Plätze,
+ * folgt die schlanke Abfrage. So bleibt die Liste auch dann da, wenn anny die zusätzlichen Angaben nicht liefert.
+ */
+async function fetchBookings(session: Session, query: Record<string, string>, maxPages: number, stop?: (page: OwnBooking[]) => boolean): Promise<OwnBooking[]> {
+  const run = async (include: string) => {
+    const out: OwnBooking[] = [];
+    for (let page = 1; page <= maxPages; page++) {
+      const l = list(await api(session, "GET", "/bookings", { query: { ...query, include, "page[size]": "50", "page[number]": String(page) } })).map(mapBooking);
+      out.push(...l);
+      if (l.length < 50 || stop?.(l)) break;
+    }
+    return out;
+  };
+  try {
+    const rich = await run("resource,resource.parent,service");
+    if (!rich.length || rich.some((b) => b.seat)) return rich;
+  } catch (e) {
+    if (!(e instanceof AnnyError) || ![400, 422].includes(e.status ?? 0)) throw e;
+  }
+  return run("resource");
+}
+
+/** Kommende, nicht stornierte Buchungen mit allem, was anny dazu liefert */
+export async function upcomingBookings(session: Session): Promise<OwnBooking[]> {
+  const l = await fetchBookings(session, { "filter[upcoming_only]": "1" }, 5);
+  return l.filter((b) => !INACTIVE.includes(b.status));
+}
+
+/** Vergangene Buchungen der letzten Tage (auch stornierte und verfallene), die neuesten zuerst */
+export async function pastBookings(session: Session, now = new Date(), days = 60, max = 40): Promise<OwnBooking[]> {
+  const since = now.getTime() - days * 86_400_000;
+  // neueste zuerst; lehnt anny die Sortierung ab, bleibt die Sortierung von Orbit
+  const l = await fetchBookings(session, { sort: "-start_date" }, 3, (page) => page.length > 0 && page.every((b) => Date.parse(b.start) < since));
+  return l
+    .filter((b) => Date.parse(b.end) <= now.getTime() && Date.parse(b.end) >= since)
+    .sort((a, b) => Date.parse(b.start) - Date.parse(a.start))
+    .slice(0, max);
+}
+
+/**
+ * Storniert eine Buchung (dokumentiert: GET /bookings/{id}/cancel mit der Anmeldung des Kunden). Gibt den Status aus der Antwort zurück.
+ * Wirft bei Ablehnung einen AnnyError; bei unklarem Ausgang (Zeitüberschreitung) sieht der Aufrufer bei anny nach.
+ */
+export async function cancelBooking(session: Session, id: number | string): Promise<{ status: string | null }> {
+  const j = await api(session, "GET", `/bookings/${encodeURIComponent(String(id))}/cancel`);
+  const b = j?.data ?? j ?? {};
+  const status = b.status ?? b.attributes?.status;
+  return { status: typeof status === "string" ? status : null };
 }
 const overlaps = (b: { start: string; end: string }, job: Job) => Date.parse(b.start) < Date.parse(job.end) && Date.parse(b.end) > Date.parse(job.start);
 const covers = (b: { start: string; end: string }, job: Job) => Date.parse(b.start) <= Date.parse(job.start) && Date.parse(b.end) >= Date.parse(job.end);

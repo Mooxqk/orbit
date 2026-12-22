@@ -10,10 +10,10 @@ vi.mock("../src/services/push.js", () => ({
 }));
 
 const { Db } = await import("../src/db.js");
-const { setLibraryPrefs, seatDays, getScriptStatus, manualBookings } = await import("../src/services/library.js");
+const { setLibraryPrefs, seatDays, getScriptStatus, manualBookings, setBooked, bookDecisions } = await import("../src/services/library.js");
 const { setBookDecision } = await import("../src/services/library.js");
 const { SESSION_KEY, parseRefreshToken, parseSessionFile } = await import("../src/services/anny.js");
-const { annyBookingsView, autoBook, annyConfigured, annyStatus, dueRunTime, removeAnnySession, saveAnnySession } = await import("../src/services/bib-run.js");
+const { annyBookingsView, autoBook, annyConfigured, annyStatus, cancelAnnyBooking, dueRunTime, removeAnnySession, saveAnnySession } = await import("../src/services/bib-run.js");
 const { tick } = await import("../src/services/jobs.js");
 
 const at = (d: string, h: number, m = 0) => new Date(`${d}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00+01:00`);
@@ -42,8 +42,17 @@ let tokenStatus = 200;
 let posts: number[] = [];
 let postReply: (n: number) => Response = () => reply(200, { id: 5, number: "BB9" });
 let availability: Record<number, unknown> = {};
-let bookings: unknown[] = [];
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let bookings: any[] = [];
 let calls: string[] = [];
+let bookingsStatus = 200;
+/** Stornierungen, die bei der Attrappe ankamen („GET 7“). Die echte anny wird in keinem Test angesprochen. */
+let cancels: string[] = [];
+let cancelReply: (id: string) => Response = (id) => {
+  bookings = bookings.filter((b) => String(b.id) !== id);
+  return reply(200, { data: { id, status: "canceled" } });
+};
+const defaultCancelReply = cancelReply;
 
 beforeEach(() => {
   pushes.length = 0;
@@ -53,6 +62,9 @@ beforeEach(() => {
   availability = {};
   bookings = [];
   calls = [];
+  bookingsStatus = 200;
+  cancels = [];
+  cancelReply = defaultCancelReply;
   vi.stubGlobal("fetch", async (url: string | URL, opts: { body?: string; method?: string } = {}) => {
     const u = new URL(url);
     calls.push(`${opts.method ?? "GET"} ${u.hostname}${u.pathname}`);
@@ -64,7 +76,12 @@ beforeEach(() => {
       posts.push(JSON.parse(opts.body!).resource_id);
       return postReply(posts.length);
     }
-    if (u.pathname.endsWith("/bookings")) return reply(200, bookings);
+    if (/\/bookings\/[^/]+\/cancel$/.test(u.pathname)) {
+      const id = u.pathname.split("/").at(-2)!;
+      cancels.push(`${opts.method ?? "GET"} ${id}`);
+      return cancelReply(id);
+    }
+    if (u.pathname.endsWith("/bookings")) return reply(bookingsStatus, bookings);
     if (u.pathname.includes("/resources/")) return reply(200, { name: "Lesesaal" });
     throw new Error(`unerwarteter Aufruf ${url}`);
   });
@@ -274,10 +291,217 @@ describe("Bib-Platz in Orbit: Deine Buchungen bei anny", () => {
   });
 
   it("ist leer ohne Anmeldung und meldet Fehler von anny auf deutsch statt zu werfen", async () => {
-    expect(await annyBookingsView(new Db(":memory:"), now)).toEqual({ bookings: [], error: null });
+    expect(await annyBookingsView(new Db(":memory:"), now)).toMatchObject({ configured: false, bookings: [], past: [], error: null, expired: false });
     const db = await setup();
     tokenStatus = 400;
     removeAnnySession(db);
     expect((await annyBookingsView(db, now)).bookings).toEqual([]);
+  });
+});
+
+const wed = (h: number, m = 0) => `2027-01-13T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00+01:00`;
+const booking = (over: Record<string, unknown> = {}) => ({
+  id: 7,
+  number: "BB7",
+  start_date: wed(10),
+  end_date: wed(12),
+  status: "accepted",
+  code: "ABC123",
+  check_in_date: null,
+  charged_duration: 120,
+  created_at: "2027-01-10T20:02:00+01:00",
+  resource: { name: "A2.141 Einzelarbeitsplatz", parent: { name: "Lesesaal Naturwissenschaften" } },
+  service: { name: "Einzelplatz" },
+  ...over,
+});
+
+describe("Bib-Platz in Orbit: Übersicht der Buchungen bei anny", () => {
+  it("zeigt alles, was anny liefert: Raum, Dienst, Dauer, Status, Check-in-Frist", async () => {
+    const db = await setup();
+    bookings = [booking()];
+    const v = await annyBookingsView(db, now);
+    expect(v.configured).toBe(true);
+    expect(v.bookings).toHaveLength(1);
+    expect(v.bookings[0]).toMatchObject({
+      id: 7,
+      number: "BB7",
+      seat: "A2.141",
+      seatName: "A2.141 Einzelarbeitsplatz",
+      room: "Lesesaal Naturwissenschaften",
+      service: "Einzelplatz",
+      durationMin: 120,
+      status: "accepted",
+      code: "ABC123",
+      checkedIn: false,
+      createdAt: "2027-01-10T20:02:00+01:00",
+      canCancel: true,
+    });
+    // Check-in bis 15 Minuten nach Beginn (10:00 Uhr)
+    expect(v.bookings[0].checkinUntil).toBe(new Date(wed(10, 15)).toISOString());
+    expect(v.fetchedAt).toBe(now.toISOString());
+    expect(v.link).toBe("https://anny.eu/book/lesesaal");
+  });
+
+  it("zeigt vergangene Buchungen getrennt, mit stornierten und verfallenen, neueste zuerst", async () => {
+    const db = await setup();
+    bookings = [
+      booking({ id: 1, number: "BB1", start_date: "2027-01-05T09:00:00+01:00", end_date: "2027-01-05T12:00:00+01:00", check_in_date: "2027-01-05T09:02:00+01:00" }),
+      booking({ id: 2, number: "BB2", start_date: "2027-01-08T09:00:00+01:00", end_date: "2027-01-08T12:00:00+01:00", status: "expired" }),
+      booking({ id: 3, number: "BB3", start_date: "2027-01-07T09:00:00+01:00", end_date: "2027-01-07T12:00:00+01:00", status: "canceled", canceled_at: "2027-01-06T10:00:00+01:00" }),
+      booking({ id: 4, number: "BB4", start_date: "2026-09-01T09:00:00+02:00", end_date: "2026-09-01T12:00:00+02:00" }), // älter als 60 Tage
+      booking({ id: 5, number: "BB5" }),
+    ];
+    const v = await annyBookingsView(db, now);
+    expect(v.bookings.map((b) => b.number)).toEqual(["BB5"]);
+    expect(v.past.map((b) => [b.number, b.status])).toEqual([
+      ["BB2", "expired"],
+      ["BB3", "canceled"],
+      ["BB1", "accepted"],
+    ]);
+    expect(v.past.every((b) => !b.canCancel)).toBe(true);
+    expect(v.past.find((b) => b.number === "BB1")?.checkedInAt).toBe("2027-01-05T09:02:00+01:00");
+    expect(v.past.find((b) => b.number === "BB3")?.canceledAt).toBe("2027-01-06T10:00:00+01:00");
+    expect(v.pastError).toBeNull();
+  });
+
+  it("unterscheidet von Orbit gebucht und bei anny gebucht, und ob Orbit es vermerkt hat", async () => {
+    const db = await setup();
+    const r = await run(db);
+    expect(r.booked).toBe(1); // Mittwoch 13.1., 10–12 Uhr: die Attrappe antwortet mit Nummer BB9
+    bookings = [booking({ id: 5, number: "BB9" }), booking({ id: 6, number: "BB6", start_date: wed(14), end_date: wed(16) })];
+    const v = await annyBookingsView(db, now);
+    expect(v.bookings.map((b) => [b.number, b.origin, b.inOrbit])).toEqual([
+      ["BB9", "orbit", true],
+      ["BB6", "anny", false],
+    ]);
+  });
+
+  it("nennt eine abgelaufene Anmeldung klar und zeigt den letzten Stand weiter", async () => {
+    const db = await setup();
+    bookings = [booking()];
+    expect((await annyBookingsView(db, now)).bookings).toHaveLength(1);
+    bookingsStatus = 401;
+    const v = await annyBookingsView(db, new Date(now.getTime() + 5 * 60_000));
+    expect(v.expired).toBe(true);
+    expect(v.error).toMatch(/Anmeldung bei anny gilt nicht mehr/);
+  });
+
+  it("meldet einen Fehler bei den vergangenen Buchungen, ohne die kommenden zu verlieren", async () => {
+    const db = await setup();
+    // Die Attrappe antwortet auf die Abfrage der vergangenen Buchungen (mit sort) mit einem Serverfehler
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string | URL, opts?: { method?: string; body?: string }) => {
+      if (new URL(url).searchParams.has("sort")) return reply(500, { message: "kaputt" });
+      return base(url, opts as never);
+    });
+    bookings = [booking()];
+    const v = await annyBookingsView(db, now);
+    expect(v.error).toBeNull();
+    expect(v.bookings).toHaveLength(1);
+    expect(v.past).toEqual([]);
+    expect(v.pastError).toMatch(/vergangenen Buchungen/);
+  });
+
+  it("fällt auf die schlanke Abfrage zurück, wenn anny die zusätzlichen Angaben ablehnt", async () => {
+    const db = await setup();
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string | URL, opts?: { method?: string; body?: string }) => {
+      const u = new URL(url);
+      if (u.pathname.endsWith("/bookings") && u.searchParams.get("include")?.includes("service")) return reply(422, { message: "include ungültig" });
+      return base(url, opts as never);
+    });
+    bookings = [booking({ resource: { name: "A2.141" }, service: undefined })];
+    const v = await annyBookingsView(db, now);
+    expect(v.error).toBeNull();
+    expect(v.bookings.map((b) => [b.seat, b.room, b.service])).toEqual([["A2.141", null, null]]);
+  });
+});
+
+describe("Bib-Platz in Orbit: Stornieren", () => {
+  const withBooking = async () => {
+    const db = await setup();
+    bookings = [booking()];
+    // Orbit führt die Zeit als gebucht
+    setBooked(db, new Date(wed(10)), new Date(wed(12)), true, now);
+    return db;
+  };
+
+  it("storniert genau diese Buchung, markiert den Tag als offen und lehnt ihn ab, damit er nicht gleich neu gebucht wird", async () => {
+    const db = await withBooking();
+    const r = await cancelAnnyBooking(db, "7", new Date(wed(10)).toISOString(), now);
+    expect(r).toMatchObject({ seat: "A2.141", number: "BB7", date: "2027-01-13" });
+    expect(cancels).toEqual(["GET 7"]);
+    expect(manualBookings(db, now)).toEqual([]);
+    expect(bookDecisions(db, now)["2027-01-13"]).toBe("no");
+    // die Liste ist neu geladen, nicht aus dem Zwischenspeicher
+    expect((await annyBookingsView(db, now)).bookings).toEqual([]);
+    // der nächste Lauf bucht den Tag nicht neu
+    posts = [];
+    const lauf = await run(db);
+    expect(lauf.booked).toBe(0);
+    expect(posts).toEqual([]);
+    expect(calls.filter((c) => c.endsWith("/bookings/instant"))).toEqual([]);
+  });
+
+  it("verlangt, dass es die Buchung noch gibt und dass Beginn und Kennung stimmen", async () => {
+    const db = await withBooking();
+    await expect(cancelAnnyBooking(db, "99", new Date(wed(10)).toISOString(), now)).rejects.toMatchObject({ status: 404 });
+    await expect(cancelAnnyBooking(db, "7", new Date(wed(11)).toISOString(), now)).rejects.toMatchObject({ status: 409 });
+    expect(cancels).toEqual([]);
+    expect(manualBookings(db, now)).toHaveLength(1);
+    expect(bookDecisions(db, now)["2027-01-13"]).toBeUndefined();
+  });
+
+  it("storniert nichts, was schon eingecheckt oder vorbei ist", async () => {
+    const db = await setup();
+    bookings = [booking({ check_in_date: "2027-01-13T10:02:00+01:00" })];
+    await expect(cancelAnnyBooking(db, "7", new Date(wed(10)).toISOString(), now)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/eingecheckt/) });
+    bookings = [booking({ start_date: "2027-01-11T08:00:00+01:00", end_date: "2027-01-11T10:00:00+01:00" })];
+    // vorbei: wird auch dann nicht storniert, wenn anny sie noch unter „kommende“ liefert
+    await expect(cancelAnnyBooking(db, "7", new Date("2027-01-11T08:00:00+01:00").toISOString(), now)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/vorbei/) });
+    expect(cancels).toEqual([]);
+  });
+
+  it("lässt alles unverändert, wenn anny das Stornieren ablehnt", async () => {
+    const db = await withBooking();
+    cancelReply = () => reply(403, { message: "Cancellation not allowed" });
+    await expect(cancelAnnyBooking(db, "7", new Date(wed(10)).toISOString(), now)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/lässt das Stornieren nicht zu/) });
+    expect(cancels).toEqual(["GET 7"]);
+    expect(manualBookings(db, now)).toHaveLength(1);
+    expect(bookDecisions(db, now)["2027-01-13"]).toBeUndefined();
+  });
+
+  it("glaubt der Antwort nur, wenn sie „storniert“ sagt", async () => {
+    const db = await withBooking();
+    cancelReply = (id) => reply(200, { data: { id, status: "accepted" } });
+    await expect(cancelAnnyBooking(db, "7", new Date(wed(10)).toISOString(), now)).rejects.toMatchObject({ status: 409 });
+    expect(bookDecisions(db, now)["2027-01-13"]).toBeUndefined();
+  });
+
+  it("sieht bei unklarem Ausgang bei anny nach, statt blind zu raten", async () => {
+    // Zeitüberschreitung, Buchung noch da: nichts ändern, Fehler melden
+    let db = await withBooking();
+    cancelReply = () => {
+      throw new Error("Zeitüberschreitung");
+    };
+    await expect(cancelAnnyBooking(db, "7", new Date(wed(10)).toISOString(), now)).rejects.toMatchObject({ status: 502, message: expect.stringMatching(/Unklar/) });
+    expect(manualBookings(db, now)).toHaveLength(1);
+    expect(bookDecisions(db, now)["2027-01-13"]).toBeUndefined();
+    // Zeitüberschreitung, aber anny hat storniert: gilt als geschafft
+    db = await withBooking();
+    cancelReply = (id) => {
+      bookings = bookings.filter((b) => String(b.id) !== id);
+      throw new Error("Zeitüberschreitung");
+    };
+    await expect(cancelAnnyBooking(db, "7", new Date(wed(10)).toISOString(), now)).resolves.toMatchObject({ date: "2027-01-13" });
+    expect(bookDecisions(db, now)["2027-01-13"]).toBe("no");
+  });
+
+  it("braucht die Anmeldung bei anny und meldet eine abgelaufene klar", async () => {
+    await expect(cancelAnnyBooking(new Db(":memory:"), "7", new Date(wed(10)).toISOString(), now)).rejects.toMatchObject({ status: 400 });
+    const db = await withBooking();
+    bookingsStatus = 401;
+    await expect(cancelAnnyBooking(db, "7", new Date(wed(10)).toISOString(), now)).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/Anmeldung bei anny gilt nicht mehr/) });
+    expect(cancels).toEqual([]);
   });
 });
