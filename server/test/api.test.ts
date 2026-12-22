@@ -256,6 +256,18 @@ describe("API", () => {
     expect(setup.json.checks.find((c: any) => c.id === "topics").detail).toContain("Vorlage");
   });
 
+  it("storniert bei anny nur mit Bestätigung und eingerichteter Anmeldung", async () => {
+    const start = "2027-01-13T09:00:00.000Z";
+    // ohne ausdrückliche Bestätigung geschieht nichts
+    expect((await req("POST", "/api/library/anny/bookings/7/cancel", { start })).status).toBe(400);
+    expect((await req("POST", "/api/library/anny/bookings/7/cancel", { start, confirm: false })).status).toBe(400);
+    // ohne Anmeldung bei anny gibt es nichts zu stornieren (und kein Netzzugriff)
+    const r = await req("POST", "/api/library/anny/bookings/7/cancel", { start, confirm: true });
+    expect(r.status).toBe(400);
+    expect(r.json.error).toMatch(/nicht eingerichtet/);
+    expect((await req("GET", "/api/library/anny/bookings")).json).toMatchObject({ configured: false, bookings: [], past: [] });
+  });
+
   it("nimmt den Stand des Bib-Skripts mit beiden Namen für den Ablauf der Anmeldung an", async () => {
     const bis = "2027-01-18T20:01:00.000Z";
     const stand = { booked: 1, waiting: 0, skipped: 0, errors: 0 };

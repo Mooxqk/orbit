@@ -15,7 +15,7 @@ import { sendPush } from "../services/push.js";
 import { body } from "../lib/http.js";
 import { ymdSchema } from "./shared.js";
 import { HttpError } from "../lib/http.js";
-import { annyBookingsView, annyConfigured, annyStatus, autoBookNow, removeAnnySession, saveAnnySession } from "../services/bib-run.js";
+import { annyBookingsView, annyConfigured, annyStatus, autoBookNow, cancelAnnyBooking, removeAnnySession, saveAnnySession } from "../services/bib-run.js";
 
 export function alltagRoutes(db: Db) {
   const api = new Hono();
@@ -94,6 +94,12 @@ export function alltagRoutes(db: Db) {
   });
   // Deine Buchungen bei anny mit Platz, Zeit und Check-in-Code (nur für das eigene Konto)
   api.get("/library/anny/bookings", async (c) => c.json(await annyBookingsView(db)));
+  // Eine kommende Buchung bei anny stornieren (dokumentiert: GET /bookings/{id}/cancel). `confirm` und der Beginn schützen vor Versehen:
+  // die Oberfläche fragt vorher nach, der Server prüft, dass es genau die gezeigte Buchung ist. Der Tag gilt danach als „abgelehnt“.
+  api.post("/library/anny/bookings/:id/cancel", async (c) => {
+    const b = await body(c, z.object({ confirm: z.literal(true), start: z.string().datetime({ offset: true }) }));
+    return c.json(await cancelAnnyBooking(db, c.req.param("id"), b.start));
+  });
   api.delete("/library/anny/session", (c) => {
     removeAnnySession(db);
     return c.json(annyStatus(db));
