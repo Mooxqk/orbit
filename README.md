@@ -17,6 +17,7 @@ Du sagst Orbit einmal, welche Fächer und Klausuren du hast. Orbit verteilt dann
 ## Jeden Tag
 
 - **Morgens** kommt das Briefing als Mitteilung: Termine, Lernblöcke, Wetter, Mensa-Tipp und wann du losmusst. Ein Tipp darauf öffnet es ganz.
+- **Vorlesen:** Beim Briefing liest dich Orbit durch den Tag und sagt Uhrzeiten und Daten in Worten („vierzehn Uhr fünfzehn“). Unter **Einstellungen → Vorlesestimme** wählst du die Stimme (automatisch die beste deutsche des Geräts), Tempo, Tonhöhe und Lautstärke und hörst eine Probe. Orbit nutzt nur Stimmen deines Geräts. Auf dem iPhone klingen „Premium“- und „Erweitert“-Stimmen viel besser: Einstellungen → Bedienungshilfen → Gesprochene Inhalte → Stimmen → Deutsch.
 - **Tagsüber** startest du auf Heute bei „Als Nächstes“ den Timer, danach tippst du auf Erledigt. Aufgaben tippst du einfach ein, zum Beispiel „TGI Blatt 8 Fr 12 Uhr“.
 - **Ab 20 Uhr** hakst du im Abendcheck ab, was von heute noch offen ist. Was liegen bleibt, plant Orbit in der Nacht neu ein.
 

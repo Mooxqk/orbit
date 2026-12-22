@@ -87,6 +87,7 @@ export const SETTINGS: NavItem[] = [
   { to: "/mehr/benachrichtigungen", label: "Mitteilungen", sub: "Briefing-Zeiten, Erinnerungen, Ruhezeit", icon: IconBell },
   { to: "/mehr/mensa", label: "Mensa-Vorlieben", sub: "Uni-Tage, Lieblingsessen, ausgeblendete Linien", icon: IconMensa },
   { to: "/mehr/verbindungen", label: "Verbindungen", sub: "Google Calendar, ILIAS, Notion", friendSub: "Google Calendar und Kalender-Abo", icon: IconLink },
+  { to: "/mehr/stimme", label: "Vorlesestimme", sub: "Stimme wählen, Tempo, Hörprobe", icon: IconSpeaker },
   { to: "/mehr/ki", label: "KI", sub: "Aufgaben teilen, Karten aus Folien, frische Briefings", icon: IconSparkle },
   { to: "/mehr/kurzbefehle", label: "Siri und Kurzbefehle", sub: "Timer, Aufgaben und Briefing per Sprache", icon: IconSiri },
   { to: "/mehr/sicherung", label: "Sicherung", sub: "Jede Nacht automatisch, Kopie herunterladen", icon: IconDownload },
