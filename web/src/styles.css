@@ -190,6 +190,12 @@ label.field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; 
 .tl-body .t { font-size: 15px; font-weight: 600; }
 .tl-body .m { font-size: 13px; color: var(--text2); margin-top: 2px; }
 .tl-item.past { opacity: 0.45; }
+.tl-item.running { position: relative; }
+.tl-item.running > .tl-time { visibility: hidden; }
+.tl-live { position: absolute; left: 0; right: 0; display: grid; grid-template-columns: 52px 1fr; gap: 12px; align-items: center; transform: translateY(-50%); pointer-events: none; }
+.tl-live .tl-time { padding-top: 0; color: var(--bad); font-weight: 600; background: var(--bg, transparent); }
+.tl-live .line { height: 2px; background: var(--bad); border-radius: 1px; position: relative; }
+.tl-live .line::before { content: ""; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); }
 .tl-now { display: grid; grid-template-columns: 52px 1fr; gap: 12px; align-items: center; }
 .tl-now .line { height: 2px; background: var(--bad); border-radius: 1px; position: relative; }
 .tl-now .line::before { content: ""; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); }
