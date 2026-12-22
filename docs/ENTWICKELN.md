@@ -6,7 +6,7 @@ Für alle, die am Code arbeiten. Wie man Orbit benutzt, steht in der [README](..
 
 ```
 server/   Node 22 + TypeScript (Hono, eingebautes SQLite, Web Push, Cron-Jobs)
-  src/services/   mensa, weather, google, notion, planner, study, sheets und sheet-plan (Übungsblätter und ihre Lernblöcke), timetracking, tasks, cards, briefing, review, search, ics, push, ilias, jobs, library, anny, bib-run (Bib-Platz und Buchen), ai, ai-features, ai-briefing (KI auf Wunsch)
+  src/services/   mensa, weather, google, notion, planner, study, sheets und sheet-plan (Übungsblätter und ihre Lernblöcke), timetracking, tasks, cards, briefing, review, search, ics, push, ilias, jobs, library, anny, bib-run (Bib-Platz und Buchen), ai, ai-features, ai-briefing (KI auf Wunsch), cas, cas-ics, cas-notes
   src/routes/     REST-API unter /api
   src/doctor.ts   Einrichtungsprüfung im Terminal (docker compose exec orbit node dist/doctor.js)
   test/           Tests (Vitest), inkl. echtem Mensa-Ausschnitt als Testdaten
@@ -16,7 +16,7 @@ web/      React 19 + Vite, installierbare PWA mit Service Worker (offline, Push)
   public/orbit-widget.js   Widget-Skript für Scriptable
 pferd/    Container für die ILIAS-Synchronisation
 scripts/  einrichten.sh, backup.sh, zurueckspielen.sh, update.sh für den Server; bib-buchen/ (Skript zum Anmelden bei anny und alter Buchungsweg)
-docs/     Einrichtung und Screenshots
+docs/     Einrichtung, Campus-Anbindung (CAS.md) und Screenshots
 ```
 
 Alles läuft in einem Container. Daten liegen in `data/orbit.db` (SQLite). Externe Quellen: Speiseplan des Studierendenwerks Karlsruhe, Open-Meteo (Wetter), Google Calendar API, Notion API (Version 2025-09-03).

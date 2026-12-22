@@ -369,6 +369,15 @@ const MIGRATIONS: string[] = [
   ALTER TABLE study_blocks ADD COLUMN sheet_id INTEGER REFERENCES sheets(id) ON DELETE SET NULL;
   CREATE INDEX IF NOT EXISTS study_blocks_sheet ON study_blocks(sheet_id);
   `,
+  // 18: Campus Management (KIT): welche Kennung (M-/T-…) zu welchem Modul gehört, damit ein erneuter Import nichts doppelt anlegt
+  `
+  CREATE TABLE IF NOT EXISTS cas_links (
+    code TEXT PRIMARY KEY,
+    module_id INTEGER NOT NULL REFERENCES modules(id) ON DELETE CASCADE,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS cas_links_module ON cas_links(module_id);
+  `,
 ];
 
 export class Db {
