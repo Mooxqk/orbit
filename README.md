@@ -75,6 +75,12 @@ Für Entwickler gibt es als zweiten Weg das Skript: im Ordner `scripts/bib-buche
 
 Die Datei enthält nur anny-Zugangsschlüssel, nie dein KIT-Passwort. Orbit legt sie in der Datenbank deines Kontos ab, zeigt sie nie wieder an und nimmt sie nicht in die Sicherung zum Herunterladen auf. Wer Zugriff auf den Server hat, kann damit aber in deinem Namen buchen. Läuft die Anmeldung ab (Push „Bib-Platz nicht gebucht“), melde dich auf dem Rechner neu an und lade die Datei erneut hoch. Hat ein Konto die Anmeldung in Orbit hinterlegt, tut das Skript `bib-buchen.mjs` nichts mehr; den Cron-Job dafür kannst du abschalten.
 
+### Deine Buchungen bei anny sehen und stornieren
+
+Ist die Anmeldung hinterlegt, zeigt die Bib-Seite oben einen Überblick: die nächste Buchung groß, den Check-in-Hinweis (bis 15 Minuten nach Beginn am Terminal, kurz vor Beginn rot), was heute noch offen ist, ob das automatische Buchen läuft und wie lange die Anmeldung gilt. Darunter stehen **Deine Buchungen bei anny** mit Platz, Raum, Dauer, Status, Buchungsnummer, Check-in-Code (als QR-Code) und dem Hinweis, ob Orbit sie selbst gebucht hat oder sie bei anny (von Hand oder per Skript) entstanden sind. Vergangene Buchungen der letzten 60 Tage, auch stornierte und verfallene, sind eingeklappt. Orbit liest nur, was anny über die Schnittstelle herausgibt: eine Auslastung oder freie Plätze gehören nicht dazu, und die Buchungsseite bei anny gibt es nur für den Lesesaal, nicht für die einzelne Buchung.
+
+**Stornieren** geht mit dem Knopf an der Buchung, nach einer Rückfrage („Platz A2.186 am Mo 21.12., 9:45–14:00 wirklich stornieren? Das lässt sich nicht rückgängig machen.“). Orbit sieht vorher bei anny nach, dass es genau diese Buchung noch gibt, storniert über die dokumentierte Schnittstelle, führt den Tag danach wieder als offen und setzt ihn auf „Nein“, damit der nächste Lauf ihn nicht sofort neu bucht. „Doch buchen“ bei dem Tag nimmt das zurück. Schon eingecheckte Buchungen und vorbeigegangene lassen sich nicht stornieren.
+
 ## Für Freunde
 
 Wer den Server betreibt, legt unter **Einstellungen › Konten für Freunde** Konten an. Jedes Konto hat eigene Fächer und einen eigenen Plan. Freunde sehen voneinander nur Name, Profilbild, Status und gemeinsame Treffen.
